@@ -33,8 +33,7 @@ class ComputeFluxes
     using NonIdealElectricField_t = Dispatchers_t::NonIdealElectricField_t;
     using NonIdealInfo_t          = NonIdealElectricField_t::info_type;
 
-    using ToPrimitiveConverter_t    = Dispatchers_t::ToPrimitiveConverter_t;
-    using ToConservativeConverter_t = Dispatchers_t::ToConservativeConverter_t;
+    using ToPrimitiveConverter_t = Dispatchers_t::ToPrimitiveConverter_t;
 
     using VecField    = MHDModel::vecfield_type;
     using Equations_t = FVMethod_t::Equations_t;
@@ -46,7 +45,6 @@ public:
         , nonIdealInfo_{NonIdealInfo_t::FROM(dict["fv_method"])}
         , constrainedTransportInfo_{ConstrainedTransportInfo_t::FROM(dict["constrained_transport"])}
         , to_primitive_gamma_{dict["to_primitive"]["heat_capacity_ratio"]}
-        , to_conservative_gamma_{dict["to_conservative"]["heat_capacity_ratio"]}
     {
         // eta/nu are duplicated into both info structs
         assert(nonIdealInfo_.eta == constrainedTransportInfo_.eta
@@ -68,10 +66,6 @@ public:
 
         FVMethod_t{level, model, fVMethodInfo_}(ct_, non_ideal_electric_state_, state, fluxes);
         TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.J);
-
-        // unecessary if we decide to store both primitive and conservative variables
-        ToConservativeConverter_t{level, model}(state, to_conservative_gamma_);
-        TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.rhoV, state.Etot);
 
         ConstrainedTransport_t{level, model,
                                constrainedTransportInfo_}(ct_, non_ideal_electric_state_, state);
@@ -99,7 +93,6 @@ private:
     core::UpwindConstrainedTransportState<VecField> ct_{};
     core::NonIdealElectricFieldState<VecField> non_ideal_electric_state_{nonIdealInfo_.isNonIdeal};
     double to_primitive_gamma_;
-    double to_conservative_gamma_;
 };
 } // namespace PHARE::solver
 
