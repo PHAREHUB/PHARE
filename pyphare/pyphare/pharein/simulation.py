@@ -678,6 +678,40 @@ def check_mhd_parameters(**kwargs):
     return reconstruction, limiter, riemann, mhd_timestepper
 
 
+def check_mhd_order(**kwargs):
+    if "MHDModel" not in kwargs["model_options"]:
+        # the order of the MHD solver, which a run without it would ignore
+        if "mhd_order" in kwargs:
+            raise ValueError("Error: mhd_order is an MHDModel option, this run has no MHDModel")
+        return 2
+
+    mhd_order = kwargs.get("mhd_order", 2)
+    if not isinstance(mhd_order, int) or isinstance(mhd_order, bool) or mhd_order not in (2, 4):
+        raise ValueError(f"Error: mhd_order must be 2 or 4, got {mhd_order}")
+
+    if mhd_order == 4:
+        if kwargs.get("reconstruction", "") not in ("WENOZ", "MP5"):
+            raise ValueError("Error: fourth-order MHD reconstruction must be WENOZ or MP5")
+        if kwargs.get("mhd_timestepper", "") not in ("TVDRK3", "SSPRK4_5"):
+            raise ValueError("Error: fourth-order MHD timestepper must be TVDRK3 or SSPRK4_5")
+        if "HybridModel" in kwargs["model_options"]:
+            raise ValueError("Error: mixed MHDModel/HybridModel simulations are second order only")
+        if kwargs["max_nbr_levels"] > 1:
+            raise ValueError("Error: fourth-order MHD supports a single level only")
+        if kwargs.get("nu", 0.0) > 0.0:
+            raise ValueError(
+                "Error: fourth-order MHD does not accept hyper-resistivity (nu > 0): it adds a "
+                "second-order term that caps the scheme at second order"
+            )
+        if kwargs.get("hall", False):
+            raise ValueError(
+                "Error: fourth-order MHD does not support the Hall term yet: its edge field is "
+                "second order"
+            )
+
+    return mhd_order
+
+
 def check_refinement_operator(**kwargs):
     """Selects the field-refinement (prolongation) operator order.
 
@@ -737,6 +771,7 @@ def checker(func):
             "limiter",
             "riemann",
             "mhd_timestepper",
+            "mhd_order",
             "refinement_order",
         ]
 
@@ -841,6 +876,7 @@ def checker(func):
         kwargs["mhd_timestepper"] = mhd_timestepper
 
         kwargs["model_options"] = check_model_options(**kwargs)
+        kwargs["mhd_order"] = check_mhd_order(**kwargs)
 
         kwargs["refinement_order"] = check_refinement_operator(**kwargs)
 
@@ -1167,6 +1203,7 @@ class Simulation:
         * **limiter** (``str``), slope limiter used with the reconstruction scheme (e.g. "None").
         * **riemann** (``str``), Riemann solver used at cell interfaces (e.g. "Rusanov").
         * **mhd_timestepper** (``str``), mandatory for an MHD simulation, time integration scheme for the MHD solver (e.g. "TVDRK3").
+        * **mhd_order** (``int``), default=2, order of the MHD scheme, 2 or 4; each order is its own build (``O2``/``O4`` in the permutation line). Fourth order needs WENOZ or MP5 and TVDRK3 or SSPRK4_5; the error message names any other option it does not support.
 
         `reconstruction`, `limiter` and `riemann` select which pre-compiled MHD module is
         loaded, so their combination must be one that was built (see ``res/sim/all.txt``).

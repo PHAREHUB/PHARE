@@ -127,7 +127,7 @@ class MHDOnlyThroughTestHelperTest(SimulatorTest):
         sim = self.mhd_simulation()
         self.assertEqual(sim.interp_order, 0)  # internal, C++-facing value
         self.assertEqual(sim.refined_particle_nbr, 0)
-        self.assertEqual(simulator_id(sim), "1_Linear_VanLeer_Rusanov")
+        self.assertEqual(simulator_id(sim), "1_O2_Linear_VanLeer_Rusanov")
 
     def test_hall_is_not_in_the_permutation_line(self):
         self.assertEqual(
@@ -135,7 +135,7 @@ class MHDOnlyThroughTestHelperTest(SimulatorTest):
             permutation_line(self.mhd_simulation(hall=False)),
         )
         self.assertEqual(
-            permutation_line(self.mhd_simulation()), "1,Linear,VanLeer,Rusanov"
+            permutation_line(self.mhd_simulation()), "1,O2,Linear,VanLeer,Rusanov"
         )
 
     def test_hyper_resistivity_without_hall_is_rejected(self):

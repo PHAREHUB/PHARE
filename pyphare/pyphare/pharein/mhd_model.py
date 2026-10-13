@@ -82,8 +82,9 @@ class MHDModel:
         bz = self.defaulter(bz, 0.0)
         p = self.defaulter(p, 1.0)
 
-        # conserved closures, sampled directly by the C++ init: converting discretized primitives
-        # would build Etot from B projected from its faces, an O(h^2) error
+        # conserved closures, sampled directly by the C++ init (Gauss-Legendre averaged at fourth
+        # order): converting discretized primitives would build Etot from B projected from its
+        # faces and, at fourth order, multiply cell averages, an O(h^2) error
         gamma = global_vars.sim.gamma
 
         def _mul(f, g):

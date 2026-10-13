@@ -17,7 +17,7 @@ namespace PHARE
 namespace core
 {
 
-    template<typename VecFieldT>
+    template<typename VecFieldT, InitRepresentation Representation = InitRepresentation::PointValue>
     class MHDState : public IPhysicalState
     {
     public:
@@ -111,12 +111,13 @@ namespace core
         void initialize(GridLayout const& layout)
         {
             // conserved variables come from analytic closures, not from converted primitives: the
-            // conversion would build Etot from B projected from its faces, an O(h^2) error. V and
-            // P are derived later.
-            FieldUserFunctionInitializer::initialize(rho, layout, rhoinit_);
-            rhoVinit_.initialize(rhoV, layout);
-            Binit_.initialize(B, layout);
-            FieldUserFunctionInitializer::initialize(Etot, layout, Etotinit_);
+            // conversion would build Etot from B projected from its faces and, at fourth order,
+            // multiply cell averages (<rho><V> is not <rho V>), an O(h^2) error. V and P are
+            // derived later.
+            FieldUserFunctionInitializer::initialize<Representation>(rho, layout, rhoinit_);
+            rhoVinit_.template initialize<Representation>(rhoV, layout);
+            Binit_.template initialize<Representation>(B, layout);
+            FieldUserFunctionInitializer::initialize<Representation>(Etot, layout, Etotinit_);
         }
 
         field_type rho;
