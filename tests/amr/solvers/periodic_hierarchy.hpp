@@ -10,10 +10,13 @@
 #include <SAMRAI/tbox/SAMRAI_MPI.h>
 
 #include <memory>
+#include <string>
 #include <vector>
 
-// single-level, single-patch, fully periodic 3D hierarchy on [0,1]^3
-inline std::shared_ptr<SAMRAI::hier::PatchHierarchy> makePeriodicHierarchy3D(int nCells)
+// single-patch level 0 of a fully periodic 3D hierarchy on [0,1]^3, which can hold `maxLevels`
+// levels at ratio 2 (addCubeLevel)
+inline std::shared_ptr<SAMRAI::hier::PatchHierarchy> makePeriodicHierarchy3D(int nCells,
+                                                                             int maxLevels = 1)
 {
     auto const dim = SAMRAI::tbox::Dimension{3};
 
@@ -33,7 +36,11 @@ inline std::shared_ptr<SAMRAI::hier::PatchHierarchy> makePeriodicHierarchy3D(int
     geomDB->putIntegerArray("periodic_dimension", periodicity, 3);
 
     auto hierDB = std::make_shared<SAMRAI::tbox::MemoryDatabase>("Hall3DHierarchyDB");
-    hierDB->putInteger("max_levels", 1);
+    hierDB->putInteger("max_levels", maxLevels);
+    auto ratioDB = hierDB->putDatabase("ratio_to_coarser");
+    int ratio[3] = {2, 2, 2};
+    for (int ln = 1; ln < maxLevels; ++ln)
+        ratioDB->putIntegerArray("level_" + std::to_string(ln), ratio, 3);
 
     auto geometry
         = std::make_shared<SAMRAI::geom::CartesianGridGeometry>(dim, "Hall3DGeom", geomDB);
@@ -68,6 +75,28 @@ inline std::shared_ptr<SAMRAI::hier::PatchHierarchy> makePeriodicHierarchy3D(int
     hierarchy->makeNewPatchLevel(0, level0);
 
     return hierarchy;
+}
+
+// a single-patch level `levelNumber` on the cube [lower, upper]^3 of its own index space. It has
+// no periodic images: a schedule on it would not see across the periodic boundary.
+inline void addCubeLevel(SAMRAI::hier::PatchHierarchy& hierarchy, int const levelNumber,
+                         int const lower, int const upper)
+{
+    auto const dim        = SAMRAI::tbox::Dimension{3};
+    static int boxCounter = 0;
+    auto const rank       = SAMRAI::tbox::SAMRAI_MPI::getSAMRAIWorld().getRank();
+    SAMRAI::hier::Box box{dim};
+    box.setBlockId(SAMRAI::hier::BlockId{0});
+    box.setId(
+        SAMRAI::hier::BoxId{SAMRAI::hier::GlobalId{SAMRAI::hier::LocalId{boxCounter++}, rank}});
+    box.setLower(SAMRAI::hier::Index{std::vector<int>{lower, lower, lower}});
+    box.setUpper(SAMRAI::hier::Index{std::vector<int>{upper, upper, upper}});
+
+    SAMRAI::hier::BoxContainer boxes;
+    boxes.push_back(box);
+    SAMRAI::hier::BoxLevel level{boxes, SAMRAI::hier::IntVector{dim, 1 << levelNumber},
+                                 hierarchy.getGridGeometry()};
+    hierarchy.makeNewPatchLevel(levelNumber, level);
 }
 
 #endif
