@@ -2,20 +2,29 @@
 #include "simulator/simulator_def.hpp"
 
 #include "amr/messenger_registration.hpp"
+#include "amr/messengers/mc2011_temporal_transfer.hpp"
 #include "amr/messengers/mhd_messenger.hpp"
+#include "amr/messengers/mhd_temporal_transfer.hpp"
 #include "amr/resources_manager/amr_utils.hpp"
 #include "amr/resources_manager/resources_manager.hpp"
 #include "amr/solvers/mhd_resolver.hpp"
 #include "amr/solvers/solver_mhd.hpp"
 #include "amr/solvers/time_integrator/point_value_approximation.hpp"
+#include "core/models/mhd_conserved_state.hpp"
 #include "core/numerics/constrained_transport/upwind_constrained_transport_utils.hpp"
+#include "core/numerics/rk_stage_context.hpp"
+#include "simulator/simulator.hpp"
 #include "tests/amr/solvers/convergence/hall_convergence_test_common.hpp"
 #include "tests/amr/solvers/periodic_hierarchy.hpp"
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -50,19 +59,87 @@ struct MHDTestTypes
     using Approx = typename PHARE::solver::MHDResolver<opts, Model>::PointValueApproximation;
 };
 
-TEST(MHDProfileResources, O2HasNoPointValueResources)
+inline PHARE::initializer::PHAREDict
+makeSolverDict(PHARE::MHDOpts::TimeIntegratorType const integrator)
 {
-    using Types  = MHDTestTypes<O2Opts>;
-    using Approx = Types::Approx;
+    auto dict                    = makeHall3DComputeFluxDict();
+    dict["time_integrator_type"] = static_cast<int>(integrator);
+    return dict;
+}
+
+// A model, solver and messenger registered on the root level of a periodic single-level
+// hierarchy, as the simulator wires them.
+template<auto opts, typename Transfer>
+struct SolverFixture
+{
+    using Types     = MHDTestTypes<opts>;
+    using Model     = typename Types::Model;
+    using Messenger = PHARE::amr::MHDMessenger<Model, Transfer>;
+    using Stepper   = typename PHARE::solver::MHDResolver<opts, Model, Messenger>::MHDTimeStepper_t;
+    using Solver    = PHARE::solver::SolverMHD<Model, PHARE::amr::SAMRAI_Types, Stepper>;
+
+    SolverFixture(int const nCells, PHARE::MHDOpts::TimeIntegratorType const integrator)
+        : hierarchy{makePeriodicHierarchy3D(nCells)}
+        , level{hierarchy->getPatchLevel(0)}
+        , rm{std::make_shared<typename Types::ResourcesManager>()}
+        , model{makeHall3DMHDModelDict(), rm}
+        , solver{makeSolverDict(integrator)}
+        , messenger{rm, model.boundaryManager, 0}
+    {
+        rm->registerResources(model.state);
+        solver.registerResources(model);
+        PHARE::solver::MessengerRegistration::registerQuantities<PHARE::amr::SAMRAI_Types>(
+            messenger, model, model, solver);
+        messenger.registerLevel(hierarchy, 0);
+        for (auto& patch : *level)
+        {
+            model.allocate(*patch, 0.0);
+            solver.allocate(model, *patch, 0.0);
+            messenger.allocate(*patch, 0.0);
+        }
+    }
+
+    std::shared_ptr<SAMRAI::hier::PatchHierarchy> hierarchy;
+    std::shared_ptr<SAMRAI::hier::PatchLevel> level;
+    std::shared_ptr<typename Types::ResourcesManager> rm;
+    Model model;
+    Solver solver;
+    Messenger messenger;
+};
+
+TEST(MHDProfileResources, O2HasNoPointValueOrTemporalTransferResources)
+{
+    using Types    = MHDTestTypes<O2Opts>;
+    using Approx   = Types::Approx;
+    using Transfer = PHARE::amr::Linear2TemporalTransfer<Types::Model>;
 
     static_assert(
         std::tuple_size_v<decltype(std::declval<Approx const&>().getCompileTimeResourcesViewList())>
         == 0);
+    static_assert(std::tuple_size_v<
+                      decltype(std::declval<Transfer const&>().getCompileTimeResourcesViewList())>
+                  == 0);
 
-    auto rm = std::make_shared<typename Types::ResourcesManager>();
+    SolverFixture<O2Opts, Transfer> f{8, PHARE::MHDOpts::TimeIntegratorType::TVDRK3};
     Approx approximation;
-    rm->registerResources(approximation);
-    EXPECT_FALSE(rm->getID("point_value_rho").has_value());
+    f.rm->registerResources(approximation);
+    for (auto& patch : *f.level)
+        f.rm->allocate(approximation, *patch, 0.0);
+
+    EXPECT_FALSE(f.rm->getID("point_value_rho").has_value());
+    EXPECT_FALSE(f.rm->getID("mc2011_assembled_rho").has_value());
+
+    // the solver's old state publishes one key per conserved quantity: rhoV and B are
+    // TensorFields, registered under their own name, not per component
+    auto const names = PHARE::core::MHDStateNames{"MHDSolver_stateOld"};
+    auto const ids   = f.rm->getIDsList(names.rho(), names.rhoV(), names.Etot(), names.B());
+    auto const uniqueIDs
+        = std::set<int>{std::get<0>(ids), std::get<1>(ids), std::get<2>(ids), std::get<3>(ids)};
+    EXPECT_EQ(uniqueIDs.size(), 4u);
+    for (auto& patch : *f.level)
+        for (auto const id : uniqueIDs)
+            EXPECT_TRUE(patch->checkAllocated(id));
+    EXPECT_FALSE(f.rm->getID(names.rhoV() + "_x").has_value());
 }
 
 TEST(MHDProfileResources, O4AllocatesPointValueResources)
@@ -156,38 +233,20 @@ void expectPeriodicGhostValues(Layout const& layout, Field& field, Fn&& fn, std:
     EXPECT_EQ(mismatched, std::size_t{0}) << name << ": max error " << maxErr;
 }
 
-// Root level of a periodic single-level hierarchy: the ghost schedules, whose time refiners read
-// the solver's old state, must fill the whole ghost layer from the level's periodic images.
-template<auto opts>
-void expectRootConservativeGhostsFilledPeriodically(int const nCells)
+// Root level of a periodic single-level hierarchy: the ghost schedules must fill the whole ghost
+// layer from the level's periodic images, for either temporal transfer.
+template<auto opts, typename Transfer>
+void expectRootConservativeGhostsFilledPeriodically(
+    int const nCells, PHARE::MHDOpts::TimeIntegratorType const integrator)
 {
-    using Types     = MHDTestTypes<opts>;
-    using Model     = typename Types::Model;
-    using Layout    = typename Types::Layout;
-    using Messenger = PHARE::amr::MHDMessenger<Model>;
-    using Stepper   = typename PHARE::solver::MHDResolver<opts, Model>::MHDTimeStepper_t;
-    using Solver    = PHARE::solver::SolverMHD<Model, PHARE::amr::SAMRAI_Types, Stepper>;
+    using Layout = typename MHDTestTypes<opts>::Layout;
 
     SCOPED_TRACE("nCells=" + std::to_string(nCells));
 
-    auto hierarchy = makePeriodicHierarchy3D(nCells);
-    auto level     = hierarchy->getPatchLevel(0);
-    auto rm        = std::make_shared<typename Types::ResourcesManager>();
-    Model model{makeHall3DMHDModelDict(), rm};
-    Solver solver{makeHall3DComputeFluxDict()};
-    Messenger messenger{rm, model.boundaryManager, 0};
-
-    rm->registerResources(model.state);
-    solver.registerResources(model);
-    PHARE::solver::MessengerRegistration::registerQuantities<PHARE::amr::SAMRAI_Types>(
-        messenger, model, model, solver);
-    messenger.registerLevel(hierarchy, 0);
-    for (auto& patch : *level)
-    {
-        model.allocate(*patch, 0.0);
-        solver.allocate(model, *patch, 0.0);
-        messenger.allocate(*patch, 0.0);
-    }
+    SolverFixture<opts, Transfer> f{nCells, integrator};
+    auto& rm    = f.rm;
+    auto& level = f.level;
+    auto& model = f.model;
 
     auto const rhoVx = [](double x, double y, double z) {
         return ExactHall3D::rho(x, y, z) * ExactHall3D::vx(x, y, z);
@@ -213,7 +272,8 @@ void expectRootConservativeGhostsFilledPeriodically(int const nCells)
         fillUsableField(layout, model.state.B(Component::Z), ExactHall3D::bz);
     }
 
-    messenger.fillStateGhosts(model.state, *level, 0.0);
+    f.messenger.fillConservativeGhosts(model.state, *level, 0.0,
+                                       PHARE::core::RKStageContext::endOfStep(0.0));
 
     constexpr double tol = 1.e-12;
     for (auto& patch : *level)
@@ -233,8 +293,196 @@ void expectRootConservativeGhostsFilledPeriodically(int const nCells)
 
 TEST(MHDRootGhostFill, O2FillsEveryConservativeGhostFromPeriodicImages)
 {
-    expectRootConservativeGhostsFilledPeriodically<O2Opts>(8);
-    expectRootConservativeGhostsFilledPeriodically<O2Opts>(32);
+    using Transfer = PHARE::amr::Linear2TemporalTransfer<MHDTestTypes<O2Opts>::Model>;
+    for (auto const n : {8, 32})
+        expectRootConservativeGhostsFilledPeriodically<O2Opts, Transfer>(
+            n, PHARE::MHDOpts::TimeIntegratorType::TVDRK3);
+}
+
+TEST(MHDRootGhostFill, O4MC2011FillsEveryConservativeGhostFromPeriodicImages)
+{
+    using Transfer = PHARE::amr::MC2011TemporalTransfer<MHDTestTypes<O4Opts>::Model>;
+    for (auto const n : {8, 32})
+        expectRootConservativeGhostsFilledPeriodically<O4Opts, Transfer>(
+            n, PHARE::MHDOpts::TimeIntegratorType::SSPRK4_5);
+}
+
+TEST(MC2011TemporalTransfer, RequiresPublishedOwnersAndOnlyAllocatesAssembledScratch)
+{
+    using Types    = MHDTestTypes<O4Opts>;
+    using State    = PHARE::core::MHDConservedState<typename Types::VecField>;
+    using Transfer = PHARE::amr::MC2011TemporalTransfer<Types::Model>;
+
+    auto rm = std::make_shared<typename Types::ResourcesManager>();
+    State old{"owned_old"}, s1{"owned_s1"}, s2{"owned_s2"}, s3{"owned_s3"}, s4{"owned_s4"},
+        unp1{"owned_final"};
+    for (auto* state : {&old, &s1, &s2, &s3, &s4, &unp1})
+        rm->registerResources(*state);
+
+    PHARE::amr::MHDMessengerInfo info;
+    info.oldState = old.names;
+    info.ssprk54History
+        = PHARE::amr::SSPRK54HistoryNames{{s1.names, s2.names, s3.names, s4.names}, unp1.names};
+
+    Transfer transfer{rm};
+    rm->registerResources(transfer);
+    transfer.registerQuantities(info);
+    EXPECT_TRUE(transfer.hasCoarseFine());
+    EXPECT_EQ(rm->getID(info.oldState.rho()), rm->getID(old.rho.name()));
+    auto const stage3B = rm->getID(s3.B.name());
+    ASSERT_TRUE(stage3B.has_value());
+    EXPECT_EQ(rm->getID(info.ssprk54History->stages[2].B()), stage3B);
+    EXPECT_NE(rm->getID(transfer.assembledStateNames().rho()), rm->getID(info.oldState.rho()));
+
+    // without the SSPRK(5,4) stage history (any other integrator) the transfer is inactive, not
+    // an error: MHDMessenger refuses finer levels in that case
+    auto noHistory           = info;
+    noHistory.ssprk54History = std::nullopt;
+    Transfer inactive{rm};
+    inactive.registerQuantities(noHistory);
+    EXPECT_FALSE(inactive.hasCoarseFine());
+
+    auto unowned                      = info;
+    unowned.ssprk54History->stages[0] = PHARE::core::MHDStateNames{"unowned"};
+    Transfer missingOwner{rm};
+    EXPECT_THROW(missingOwner.registerQuantities(unowned), std::invalid_argument);
+}
+
+// MC2011TemporalTransfer on a three-level hierarchy, as MHDMessenger drives it: every level's
+// stage history, its target and the transfer's scratch allocated at `time` on every patch.
+struct ThreeLevelTransfer
+{
+    using Types    = MHDTestTypes<O4Opts>;
+    using State    = PHARE::core::MHDConservedState<typename Types::VecField>;
+    using Transfer = PHARE::amr::MC2011TemporalTransfer<Types::Model>;
+
+    explicit ThreeLevelTransfer(double const time)
+    {
+        // level 1 covers level-0 cells 2..5, level 2 level-1 cells 6..9
+        addCubeLevel(*hierarchy, 1, 4, 11);
+        addCubeLevel(*hierarchy, 2, 12, 19);
+
+        for (auto* state : {&old, &s1, &s2, &s3, &s4, &unp1, &target})
+            rm->registerResources(*state);
+        PHARE::amr::MHDMessengerInfo info;
+        info.oldState = old.names;
+        info.ssprk54History
+            = PHARE::amr::SSPRK54HistoryNames{{s1.names, s2.names, s3.names, s4.names}, unp1.names};
+        rm->registerResources(transfer);
+        transfer.registerQuantities(info);
+
+        for (int ln = 0; ln < 3; ++ln)
+            for (auto& patch : level(ln))
+            {
+                for (auto* state : {&old, &s1, &s2, &s3, &s4, &unp1, &target})
+                    rm->allocate(*state, *patch, time);
+                rm->allocate(transfer, *patch, time);
+            }
+    }
+
+    SAMRAI::hier::PatchLevel& level(int const levelNumber)
+    {
+        return *hierarchy->getPatchLevel(levelNumber);
+    }
+
+    // a stage fill of the target on `levelNumber`, in its step [start, start + duration]
+    void fill(int const levelNumber, double const start, double const duration)
+    {
+        transfer.prepareTarget(target, level(levelNumber),
+                               PHARE::core::RKStageContext{0, start, duration});
+    }
+
+    std::shared_ptr<SAMRAI::hier::PatchHierarchy> hierarchy = makePeriodicHierarchy3D(8, 3);
+    std::shared_ptr<typename Types::ResourcesManager> rm
+        = std::make_shared<typename Types::ResourcesManager>();
+    State old{"owned_old"}, s1{"owned_s1"}, s2{"owned_s2"}, s3{"owned_s3"}, s4{"owned_s4"},
+        unp1{"owned_final"}, target{"target"};
+    Transfer transfer{rm};
+};
+
+// A fine level's stage fill reads the coarse-time bracket recorded at its first step and the
+// step duration of each coarser level, recorded by that level's own stage fills. A removed level
+// takes its records with it: a level made again in its place has none until its first step, then
+// the bracket of that step.
+TEST(MC2011TemporalTransfer, aRemovedLevelLeavesNoTimeRecord)
+{
+    ThreeLevelTransfer t{0.0};
+    auto& transfer = t.transfer;
+
+    // level 0 steps over [0, 1], level 1 is in its second substep [0.5, 1]
+    t.fill(0, 0.0, 1.0);
+    transfer.firstStep(t.level(1), t.hierarchy, 0.0, 1.0);
+    t.fill(1, 0.5, 0.5);
+    transfer.firstStep(t.level(2), t.hierarchy, 0.5, 1.0);
+    EXPECT_NO_THROW(t.fill(2, 0.75, 0.25));
+
+    transfer.removeLevel(2);
+    EXPECT_THROW(t.fill(2, 0.75, 0.25), std::out_of_range);
+
+    // made again with another bracket, its fills follow that bracket only
+    transfer.firstStep(t.level(2), t.hierarchy, 0.0, 0.5);
+    EXPECT_NO_THROW(t.fill(2, 0.25, 0.25));
+    EXPECT_THROW(t.fill(2, 0.75, 0.25), std::invalid_argument);
+
+    // without level 1's step duration, level 2 has no coarse step to read
+    transfer.removeLevel(1);
+    EXPECT_THROW(t.fill(2, 0.25, 0.25), std::out_of_range);
+    transfer.firstStep(t.level(1), t.hierarchy, 0.0, 1.0);
+    t.fill(1, 0.0, 0.5);
+    EXPECT_NO_THROW(t.fill(2, 0.25, 0.25));
+}
+
+// Counts the messenger's calls into the transfer, per SSPRK(5,4) stage.
+template<typename Model>
+class CountingTransfer : public PHARE::amr::MC2011TemporalTransfer<Model>
+{
+    using Base = PHARE::amr::MC2011TemporalTransfer<Model>;
+
+public:
+    using Base::Base;
+    static inline std::size_t outsideStages = 0;
+    static inline std::array<std::size_t, 5> perStage{};
+
+    static void reset()
+    {
+        outsideStages = 0;
+        perStage.fill(0);
+    }
+
+    template<typename State, typename Level>
+    void prepareTarget(State& state, Level const& level, PHARE::core::RKStageContext const& context)
+    {
+        if (context.stepDuration == 0.0)
+            ++outsideStages;
+        else
+            ++perStage.at(context.stageIndex);
+        Base::prepareTarget(state, level, context);
+    }
+};
+
+TEST(SSPRK54ConservativeGhosts, RealMessengerPreparesExactlyOncePerStage)
+{
+    using Transfer = CountingTransfer<MHDTestTypes<O4Opts>::Model>;
+
+    SolverFixture<O4Opts, Transfer> f{8, PHARE::MHDOpts::TimeIntegratorType::SSPRK4_5};
+    f.model.initialize(*f.level);
+    f.solver.prepareStep(f.model, *f.level, 0.0);
+
+    Transfer::reset();
+    f.solver.advanceLevel(*f.hierarchy, 0, f.model, f.messenger, 0.0, 1.e-4);
+
+    EXPECT_EQ(Transfer::outsideStages, 0u);
+    EXPECT_EQ(Transfer::perStage, (std::array<std::size_t, 5>{1, 1, 1, 1, 1}));
+}
+
+TEST(RefinementConfigFor, followsTheCompiledProfile)
+{
+    EXPECT_EQ(PHARE::refinementConfigFor<O2Opts>().order, PHARE::amr::FieldRefinementOrder::Linear);
+    EXPECT_EQ(PHARE::refinementConfigFor<O4Opts>().order, PHARE::amr::FieldRefinementOrder::Cubic);
+
+    constexpr PHARE::SimOpts hybridOnly{1, 1};
+    EXPECT_EQ(PHARE::refinementConfigFor<hybridOnly>().order,
+              PHARE::amr::FieldRefinementOrder::Linear);
 }
 } // namespace
 
