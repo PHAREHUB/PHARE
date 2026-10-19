@@ -958,7 +958,13 @@ class TestMasterTables(unittest.TestCase):
         for table in (phareh5._HYBRID_KEYS, phareh5._MHD_KEYS):
             for name, key in table.items():
                 self.assertEqual(field_qties[name], key, name)
-        hybrid = {n for n, k in field_qties.items() if not k.startswith("mhd") and n != "tags"}
+        mhd_only = {"EM_B1_x", "EM_B1_y", "EM_B1_z"}
+        self.assertLessEqual(mhd_only, set(phareh5._MHD_KEYS))
+        hybrid = {
+            n
+            for n, k in field_qties.items()
+            if not k.startswith("mhd") and n != "tags" and n not in mhd_only
+        }
         self.assertEqual(hybrid, set(phareh5._HYBRID_KEYS))
 
     def test_short_keys_are_masters(self):
