@@ -171,12 +171,13 @@ void PerQuantityTaggerStrategy<Derived, Model, Parameters>::tag(Model& model,
 
     // build the recentered views of all quantities' components
     std::vector<TaggedQuantityRecenteredComponents> quantities;
+    tagging::ComponentBuffers buffers;
     for (auto const& [components, threshold, parameters] : quantities_)
     {
         auto& quantity      = quantities.emplace_back();
         quantity.threshold  = threshold;
         quantity.parameters = &parameters;
-        for (auto const& component : components(model))
+        for (auto const& component : components(model, layout, buffers))
             quantity.recenteredFields.emplace_back(component, allDual, layout);
     }
 

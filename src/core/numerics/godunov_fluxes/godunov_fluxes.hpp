@@ -89,9 +89,9 @@ public:
     {
     }
 
-    template<typename State, typename Fluxes>
+    template<typename State, typename VecFieldT, typename Fluxes>
     void operator()(auto& ct_state, auto const& non_ideal_electric_state, State& state,
-                    Fluxes& fluxes)
+                    VecFieldT const* b0, Fluxes& fluxes)
     {
         constexpr auto directions = getDirections<dimension>();
 
@@ -104,7 +104,7 @@ public:
                 fluxes.template expose_centering<direction>(),
                 getGrow<direction, dimension>(Reconstruction_t::nghosts), [&](auto&... indices) {
                     auto&& [uL, uR]
-                        = Reconstructor_t::template reconstruct<direction>(state, {indices...});
+                        = Reconstructor_t::template reconstruct<direction>(state, b0, {indices...});
                     auto&& u = std::forward_as_tuple(uL, uR);
 
                     auto const& [fL, fR] = for_N<2, for_N_R_mode::make_tuple>([&](auto i) {
@@ -123,9 +123,9 @@ public:
                                   [&](auto&... indices) {
                                       auto F = fluxes.template get_dir<direction>({indices...});
                                       auto const [Et, Bt] = transverse_on_face_<direction>(
-                                          non_ideal_electric_state.E(), state.B, {indices...});
+                                          non_ideal_electric_state.E(), state.B1, {indices...});
                                       equations_.template non_ideal_contributions<direction>(
-                                          Et, Bt, F.B, F.Etot());
+                                          Et, Bt, F.B1, F.Etot());
                                   });
         });
     }
