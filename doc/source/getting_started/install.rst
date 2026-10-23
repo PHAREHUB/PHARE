@@ -67,13 +67,16 @@ The Python packages PHARE needs are listed in ``pyproject.toml`` and
 others). Choose one of these three ways, from inside the ``PHARE`` folder.
 They install only the packages PHARE needs, not PHARE itself: after
 :doc:`build`, you still tell Python where PHARE is with ``PYTHONPATH``.
+To build and install PHARE itself with ``pip install .`` instead, skip this
+step and :doc:`build`, and go to :doc:`pip_install`.
 
 With `uv <https://docs.astral.sh/uv/>`_ (creates a virtual environment in
-``.venv``):
+``.venv``; a plain ``uv sync`` would also build and install PHARE, see
+:doc:`pip_install`):
 
 .. code-block:: bash
 
-   uv sync
+   uv sync --no-install-project
    source .venv/bin/activate
 
 With ``pip``, in a virtual environment:
