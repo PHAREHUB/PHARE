@@ -37,6 +37,11 @@ public:
     {
     }
 
+    template<typename State, typename Hierarchy, typename Level>
+    void prepareRefill(State&, std::shared_ptr<Hierarchy> const&, Level const&, double const) const
+    {
+    }
+
     void removeLevel(int const) const {}
 
     NO_DISCARD auto getCompileTimeResourcesViewList() { return std::tuple{}; }
