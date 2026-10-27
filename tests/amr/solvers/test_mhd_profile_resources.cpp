@@ -432,6 +432,23 @@ TEST(MC2011TemporalTransfer, aRemovedLevelLeavesNoTimeRecord)
     EXPECT_NO_THROW(t.fill(2, 0.25, 0.25));
 }
 
+// A level refilled within the steps of its coarser levels takes each of them at the refill time
+// from its latest step, recorded by its stage fills. A removed level takes that record with it.
+TEST(MC2011TemporalTransfer, aRefillWithinTheCoarserStepsReadsTheirStepRecords)
+{
+    // the coarser levels' model state is at the end of their step, t = 1
+    ThreeLevelTransfer t{1.0};
+    auto& transfer = t.transfer;
+
+    t.fill(0, 0.0, 1.0);
+    transfer.firstStep(t.level(1), t.hierarchy, 0.0, 1.0);
+    t.fill(1, 0.5, 0.5);
+    EXPECT_NO_THROW(transfer.prepareRefill(t.target, t.hierarchy, t.level(2), 0.75));
+
+    transfer.removeLevel(1);
+    EXPECT_THROW(transfer.prepareRefill(t.target, t.hierarchy, t.level(2), 0.75), std::logic_error);
+}
+
 // Counts the messenger's calls into the transfer, per SSPRK(5,4) stage.
 template<typename Model>
 class CountingTransfer : public PHARE::amr::MC2011TemporalTransfer<Model>

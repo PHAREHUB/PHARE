@@ -245,7 +245,9 @@ namespace amr
                     "MHDMessenger: this temporal transfer has no coarse-fine path (fourth-order "
                     "MHD on refined levels needs the SSPRK4_5 time integrator)");
 
-            // the level is new: drop the schedules of the level it replaces, rebuild same-level
+            // the level is new: drop the schedules and time records of the level it replaces,
+            // rebuild same-level
+            temporalTransfer_.removeLevel(levelNumber);
             sameLevelBuiltOn_.erase(levelNumber);
             interLevelBuiltOn_.erase(levelNumber);
             removeInterLevelSchedules_(levelNumber);
@@ -496,17 +498,14 @@ namespace amr
 
         // The init and regrid schedules interpolate in space only and read the coarser levels at
         // their latest time. A level made partway through a coarser step thus gets ghosts from
-        // coarser data ahead of its own time. Its ghosts are refilled with time interpolation, as
-        // in a step, by onHierarchyChanged once the schedules for it are built. The refill reads
-        // the coarser levels' old data, which their solver sets when they are made and again
-        // after their own refill (MultiPhysicsIntegrator).
+        // coarser data ahead of its own time. Its ghosts are refilled in time, as in a step, by
+        // onHierarchyChanged once the whole regrid pass is over and the schedules for it are
+        // built. At second order the refill reads the coarser levels' old data, which their
+        // solver sets when they are made and again after their own refill
+        // (MultiPhysicsIntegrator); at fourth order, see MC2011TemporalTransfer::prepareRefill.
         void fillGhostsAtInitTime_(MHDModel& model, level_t& level, double const initDataTime)
         {
-            if (level.getLevelNumber() == rootLevelNumber)
-                return;
-            // at fourth order, the ghosts of a level made between two syncs of its coarser level
-            // keep their init fill: the MC2011 transfer has no coarse step to bracket it with
-            if constexpr (linearInTime)
+            if (level.getLevelNumber() != rootLevelNumber)
                 pendingGhostRefills_[level.getLevelNumber()] = {&model, initDataTime};
         }
 
@@ -520,8 +519,9 @@ namespace amr
             pendingGhostRefills_.erase(pending);
 
             auto& level = *hierarchy->getPatchLevel(levelNumber);
-            fillConservativeGhosts(model->state, level, initDataTime,
-                                   core::RKStageContext::endOfStep(initDataTime));
+            setNaNsOnConservativeGhosts_(model->state, level);
+            temporalTransfer_.prepareRefill(model->state, hierarchy, level, initDataTime);
+            fillConservativeGhosts_(model->state, level, initDataTime);
         }
 
         // Select the field-refinement operators once at construction. The composite runtime
