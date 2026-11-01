@@ -26,8 +26,6 @@ public:
         auto const GeneralisedPressure = P + 0.5 * (B.x * B.x + B.y * B.y + B.z * B.z);
 
         // HD-only energy: kinetic + thermal. No magnetic terms.
-        // All magnetic energy transport (B²V - (V·B)B = E×B in ideal MHD) is
-        // provided by the CT Poynting correction in apply_poynting_correction().
         // Including B² here would double-count with the Poynting flux.
         auto const Ehd = 0.5 * rho * (V.x * V.x + V.y * V.y + V.z * V.z) + P / (gamma_ - 1.0);
 

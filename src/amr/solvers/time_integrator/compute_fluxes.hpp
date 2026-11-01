@@ -24,8 +24,6 @@ class ComputeFluxes
     using FVMethod_t     = Dispatchers_t::template FVMethod_t<FVMethodStrategy>;
     using FVMethodInfo_t = FVMethod_t::info_type;
 
-    using PoyntingCorrection_t = Dispatchers_t::template PoyntingCorrection_t<FVMethodStrategy>;
-
     template<typename T>
     using Rec = FVMethod_t::template Rec<T>;
 
@@ -34,6 +32,8 @@ class ComputeFluxes
 
     using NonIdealElectricField_t = Dispatchers_t::NonIdealElectricField_t;
     using NonIdealInfo_t          = NonIdealElectricField_t::info_type;
+
+    using PoyntingCorrection_t = Dispatchers_t::template PoyntingCorrection_t<Rec>;
 
     using ToPrimitiveConverter_t    = Dispatchers_t::ToPrimitiveConverter_t;
     using ToConservativeConverter_t = Dispatchers_t::ToConservativeConverter_t;
@@ -79,7 +79,7 @@ public:
 
         bc.fillElectricGhosts(state.E, level, newTime);
 
-        PoyntingCorrection_t{level, model, fVMethodInfo_}(ct_, state, fluxes);
+        PoyntingCorrection_t{level, model}(ct_, state, fluxes);
     }
 
     void registerResources(MHDModel& model)
