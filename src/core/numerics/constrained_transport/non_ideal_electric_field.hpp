@@ -2,7 +2,6 @@
 #define PHARE_CORE_NUMERICS_CONSTRAINED_TRANSPORT_NON_IDEAL_ELECTRIC_FIELD_HPP
 
 #include "core/def.hpp"
-#include "core/numerics/external_field_projection.hpp"
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/numerics/differential_operators.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
@@ -56,7 +55,7 @@ public:
     {
     }
 
-    void operator()(auto& non_ideal_electric_state, auto const& mhd_state, auto const* B0) const
+    void operator()(auto& non_ideal_electric_state, auto const& mhd_state, auto const& B0) const
     {
         auto& E         = non_ideal_electric_state.E();
         auto const& J   = mhd_state.J;
@@ -107,7 +106,7 @@ private:
 
     // constant or spatial nu is chosen here, once, so the edge loop is compiled for one mode
     template<auto component>
-    void writeHyperResistive_(auto const& write, auto const& Jc, auto const& B1, auto const* B0,
+    void writeHyperResistive_(auto const& write, auto const& Jc, auto const& B1, auto const& B0,
                               auto const& rho) const
     {
         if (hyper_mode == HyperMode::constant)
@@ -120,7 +119,7 @@ private:
 
     // -nu_eff laplacian(J_c), nu_eff = nu (constant) or nu dx^2 (|B| / rho + 1) (spatial)
     template<auto component, HyperMode hyper>
-    auto hyperResistiveTerm_(auto const& Jc, auto const& B1, auto const* B0, auto const& rho) const
+    auto hyperResistiveTerm_(auto const& Jc, auto const& B1, auto const& B0, auto const& rho) const
     {
         return [&, this](auto const& idx) {
             return -hyper_coef_<component, hyper>(B1, B0, rho, idx) * laplacian(layout_, Jc, idx);
@@ -139,7 +138,7 @@ private:
     // their contributions to sum_edges J.E cancel: the Hall field does no work.
     // See doc/source/numerics/mhd_finite_volume.rst.
     template<Component dst, Component a, Component b>
-    static double jbOverRho_(auto const& J, auto const& B1, auto const* B0, auto const& rho,
+    static double jbOverRho_(auto const& J, auto const& B1, auto const& B0, auto const& rho,
                              MeshIndex<dimension> idx)
     {
         constexpr auto Ja   = MHDQuantity::J()[static_cast<std::size_t>(a)];
@@ -150,7 +149,7 @@ private:
         auto const onBFace = [&](MeshIndex<dimension> const& p) {
             auto const ja        = toFace_<Ja, Bb>(J(a), p); // J_a averaged onto the B_b face
             auto const rhoOnFace = toFace_<Rho, Bb>(rho, p); // rho averaged onto the B_b face
-            auto const bb        = B1(b)(p) + projectB0<GridLayout, Bb, Bb>(B0, b, p);
+            auto const bb        = B1(b)(p) + B0(b)(p);
             return ja * bb / rhoOnFace;
         };
         return GridLayout::template project<Bb, Edst>(onBFace, idx);
@@ -159,7 +158,7 @@ private:
     // Hall field (J x B) / rho on the edges of E_c:
     // (J x B)_c = J_a B_b - J_b B_a, with (c, a, b) cyclic: (X,Y,Z), (Y,Z,X), (Z,X,Y).
     template<Component c>
-    double hall_(auto const& J, auto const& B1, auto const* B0, auto const& rho,
+    double hall_(auto const& J, auto const& B1, auto const& B0, auto const& rho,
                  MeshIndex<dimension> idx) const
     {
         constexpr auto a = static_cast<Component>((static_cast<std::size_t>(c) + 1) % 3);
@@ -168,7 +167,7 @@ private:
     }
 
     template<auto component, HyperMode hyper>
-    double hyper_coef_(auto const& B1, auto const* B0, auto const& rho,
+    double hyper_coef_(auto const& B1, auto const& B0, auto const& rho,
                        MeshIndex<dimension> idx) const
     {
         if constexpr (hyper == HyperMode::constant)
@@ -181,14 +180,17 @@ private:
             using Scalar = MHDQuantity::Scalar;
 
             auto coef = [&]<auto dst>() {
-                auto const bx = GridLayout::template project<Scalar::Bx, dst>(B1(Component::X), idx)
-                                + projectB0<GridLayout, Scalar::Bx, dst>(B0, Component::X, idx);
-                auto const by = GridLayout::template project<Scalar::By, dst>(B1(Component::Y), idx)
-                                + projectB0<GridLayout, Scalar::By, dst>(B0, Component::Y, idx);
-                auto const bz = GridLayout::template project<Scalar::Bz, dst>(B1(Component::Z), idx)
-                                + projectB0<GridLayout, Scalar::Bz, dst>(B0, Component::Z, idx);
-                auto const n  = GridLayout::template project<Scalar::rho, dst>(rho, idx);
-                auto const b  = std::sqrt(bx * bx + by * by + bz * bz);
+                auto const bx
+                    = GridLayout::template project<Scalar::Bx, dst>(B1(Component::X), idx)
+                      + GridLayout::template project<Scalar::Bx, dst>(B0(Component::X), idx);
+                auto const by
+                    = GridLayout::template project<Scalar::By, dst>(B1(Component::Y), idx)
+                      + GridLayout::template project<Scalar::By, dst>(B0(Component::Y), idx);
+                auto const bz
+                    = GridLayout::template project<Scalar::Bz, dst>(B1(Component::Z), idx)
+                      + GridLayout::template project<Scalar::Bz, dst>(B0(Component::Z), idx);
+                auto const n = GridLayout::template project<Scalar::rho, dst>(rho, idx);
+                auto const b = std::sqrt(bx * bx + by * by + bz * bz);
                 return nu * dx * dx * (b / n + 1);
             };
 
