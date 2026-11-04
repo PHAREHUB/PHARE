@@ -180,8 +180,7 @@ namespace solver
                 messenger.depositLevelGhostParticlesOld(ions, level);
 
             // nodes on ghost box overlaps lack the neighbours' contributions: += them
-            messenger.fillFluxBorders(ions, level, time);
-            messenger.fillDensityBorders(ions, level, time);
+            messenger.fillIonPopBorders(ions, level, time);
 
             // every domain node complete, the totals
             for (auto& patch : rm.enumerate(level, ions))
