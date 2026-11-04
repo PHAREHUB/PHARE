@@ -109,6 +109,8 @@ public:
         boundaryManager    = std::make_shared<boundary_manager_type>(
             has_bcs ? dict["grid"]["domain_boundaries"] : PHARE::initializer::PHAREDict{},
             scalarQuantities, vectorQuantities, gamma_);
+
+        resourcesManager->excludeFromRestarts(tmpField_, tmpVec_); // temporaries
     }
 
     void initializeExternalField(level_t& level, double time) override
