@@ -59,8 +59,8 @@ public:
 
         h5File.write_attribute("/phare", "time", timestamp);
         h5File.write_attribute(
-            "/phare", "resources_hash",
-            properties.fileAttributes["resources_hash"].template to<std::string>());
+            "/phare", "resource_names",
+            properties.fileAttributes["resource_names"].template to<std::vector<std::string>>());
 
         mpi::barrier();
     }
