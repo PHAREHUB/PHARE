@@ -93,6 +93,8 @@ public:
     {
         model.resourcesManager->registerResources(ct_);
         model.resourcesManager->registerResources(non_ideal_electric_state_);
+        // rewritten at every stage
+        model.resourcesManager->excludeFromRestarts(ct_, non_ideal_electric_state_);
     }
 
     void allocate(MHDModel& model, auto& patch, double const allocateTime) const
