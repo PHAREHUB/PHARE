@@ -49,11 +49,20 @@ while(THIS_FILE)
         message(FATAL_ERROR "PHARE permutation line '${LINE}' is not dim,interp (hybrid), dim,mhd<g> (MHD) or dim,interp,mhd<g> (coupled)")
     endif()
 
+    list(LENGTH LINE_LIST _FIELDS)
+    set(_HAS_MHD FALSE)
+    if(_FIELDS EQUAL 3)
+        set(_HAS_MHD TRUE)
+    endif()
+
     string(REPLACE "," "_" OUT ${LINE})
     SET(MOD_STR "cpp_${OUT}")
     list(JOIN LINE_LIST "," LINE) # semicolon separated list to csv
 
     pybind11_add_module(${MOD_STR} cpp_simulator.cpp)
+    if(_HAS_MHD)
+        target_sources(${MOD_STR} PRIVATE cpp_mhd_solver.cpp)
+    endif()
     target_link_libraries(${MOD_STR} PUBLIC phare_simulator)
     target_compile_options(${MOD_STR} PRIVATE
         ${PHARE_WERROR_FLAGS}
