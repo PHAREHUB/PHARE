@@ -3,16 +3,21 @@
 
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/utilities/meta/for_N.hpp"
+#include "core/utilities/numeric.hpp"
+#include "core/data/ndarray/ndarray_vector.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/utilities/point/point.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 #include "core/numerics/godunov_fluxes/godunov_utils.hpp"
 #include "core/numerics/reconstructions/reconstructor.hpp"
+#include "core/numerics/reconstructions/stencil.hpp"
 
 #include "initializer/data_provider.hpp"
 
+#include <array>
 #include <limits>
+#include <vector>
 #include <utility>
 #include <tuple>
 #include <cstddef>
@@ -101,51 +106,271 @@ public:
 
         constexpr auto num_directions = std::tuple_size_v<std::decay_t<decltype(directions)>>;
 
+        double const* const centred = cell_centred_(state);
+
         for_N<num_directions>([&](auto i) {
             constexpr Direction direction = std::get<i>(directions);
 
-            layout_.evalOnBiggerBox(
-                fluxes.template expose_centering<direction>(),
-                getGrow<direction, dimension>(Reconstruction_t::nghosts), [&](auto&... indices) {
-                    auto&& [uL, uR]
-                        = Reconstructor_t::template reconstruct<direction>(state, {indices...});
-                    auto&& u = std::forward_as_tuple(uL, uR);
-
-                    auto const& [fL, fR] = for_N<2, for_N_R_mode::make_tuple>([&](auto i) {
-                        return equations_.template compute<direction>(std::get<i>(u));
-                    });
-
-                    fluxes.template get_dir<direction>({indices...})
-                        = riemann_.template solve<direction>(uL, uR, fL, fR);
-
-                    ct_state.template save<direction>(riemann_.vt, riemann_.uct_coefs,
-                                                      {indices...});
-                });
+            riemann_fluxes_<direction>(ct_state, state, fluxes, centred);
 
             if (non_ideal_electric_state.active())
-                layout_.evalOnBox(fluxes.template expose_centering<direction>(),
-                                  [&](auto&... indices) {
-                                      auto F = fluxes.template get_dir<direction>({indices...});
-                                      auto const [Et, Bt] = transverse_on_face_<direction>(
-                                          non_ideal_electric_state.E(), state.B, {indices...});
-                                      equations_.template non_ideal_contributions<direction>(
-                                          Et, Bt, F.B, F.Etot());
-                                  });
+                layout_.evalOnBox(
+                    fluxes.template expose_centering<direction>(), [&](auto&... indices) {
+                        auto F              = fluxes.template get_dir<direction>({indices...});
+                        auto const [Et, Bt] = transverse_on_face_<direction>(
+                            non_ideal_electric_state.E(), state.B, {indices...});
+                        equations_.template non_ideal_contributions<direction>(Et, Bt, F.Etot);
+                    });
         });
     }
 
 private:
+    // the face loop's flux outputs, fetched out of line: when GCC sees how these pointers
+    // derive from the fluxes, the face loop it builds runs markedly slower (clang is unaffected)
+    template<auto direction>
+    [[gnu::noinline]] static std::array<double*, 5> flux_pointers_(auto& fluxes,
+                                                                   MeshIndex<dimension> f0)
+    {
+        auto F0 = fluxes.template get_dir<direction>(f0);
+        return {&F0.rho, &F0.rhoV.x, &F0.rhoV.y, &F0.rhoV.z, &F0.Etot};
+    }
+
+    // B projected to cell centres, one patch-shaped slot per component (Bx By Bz), shared by
+    // the directions: each reads its transverse B.
+    // The face states of every direction reach the same cells, the physical ones and the
+    // reconstruction's ghosts around them (primal and dual indexes start together).
+    double const* cell_centred_(auto const& state) const
+    {
+        constexpr int ng         = Reconstruction_t::nghosts;
+        constexpr std::size_t nC = 3;
+
+        auto const shape    = state.rho.shape();
+        std::size_t const N = product(shape, std::size_t{1});
+        static thread_local std::vector<double> buffer;
+        if (buffer.size() < nC * N)
+            buffer.resize(nC * N);
+        double* const scratch = buffer.data(); // one thread_local lookup, not one per access
+
+        std::array<int, dimension> lo, hi;
+        for (std::size_t i = 0; i < dimension; ++i)
+        {
+            auto const [start, end]
+                = layout_.physicalStartToEnd(state.rho, static_cast<Direction>(i));
+            lo[i] = static_cast<int>(start) - ng;
+            hi[i] = static_cast<int>(end) + ng;
+        }
+        auto lineHi           = hi;
+        lineHi[dimension - 1] = lo[dimension - 1];
+        std::uint32_t const n
+            = static_cast<std::uint32_t>(hi[dimension - 1] - lo[dimension - 1] + 1);
+
+        for_each_index<dimension>(lo, lineHi, [&](MeshIndex<dimension> const& c) {
+            auto const o = NdArrayViewer<dimension>::idx(shape, c);
+            auto project = [&]<auto src>(auto const& F, std::size_t const slot) {
+                auto const p = GridLayout::template projectLine<src, Scalar::rho>(F, c);
+                double* dst  = scratch + slot * N + o;
+                PHARE_VECTORIZE_IVDEP
+                for (std::uint32_t k = 0; k < n; ++k)
+                    dst[k] = p(k);
+            };
+            if constexpr (dimension > 1) // a 1D Bx is normal to every face
+                project.template operator()<Scalar::Bx>(state.B[Component::X], 0);
+            project.template operator()<Scalar::By>(state.B[Component::Y], 1);
+            project.template operator()<Scalar::Bz>(state.B[Component::Z], 2);
+        });
+        return scratch;
+    }
+
+    // Face states come from a cell pass: each cell reconstructs the values at both of its faces
+    // from one stencil (Reconstruction::cell_faces), and the face pass reads its left cell's
+    // upper value and its right cell's lower value. The transverse B, not cell-centred, is read
+    // from its projection to cell centres (cell_centred_).
+    template<auto direction>
+    void riemann_fluxes_(auto& ct_state, auto const& state, auto& fluxes,
+                         double const* const centred)
+    {
+        constexpr auto d           = static_cast<std::size_t>(direction);
+        constexpr int ng           = Reconstruction_t::nghosts;
+        constexpr std::size_t nCt  = 2;       // projected to cell centres: Bt0 Bt1
+        constexpr std::size_t nRec = 5 + nCt; // rho Vx Vy Vz P, then the projected ones
+
+        constexpr auto transverse = []() {
+            if constexpr (direction == Direction::X)
+                return std::array{Direction::Y, Direction::Z};
+            else if constexpr (direction == Direction::Y)
+                return std::array{Direction::X, Direction::Z};
+            else
+                return std::array{Direction::X, Direction::Y};
+        }();
+
+        auto const& faces = fluxes.template expose_centering<direction>();
+        std::array<int, dimension> lo, hi;
+        for (std::size_t i = 0; i < dimension; ++i)
+        {
+            auto const [start, end] = layout_.physicalStartToEnd(faces, static_cast<Direction>(i));
+            lo[i]                   = static_cast<int>(start) - (i == d ? 0 : ng);
+            hi[i]                   = static_cast<int>(end) + (i == d ? 0 : ng);
+        }
+        auto cellLo = lo;
+        cellLo[d] -= 1; // cells on both sides of the faces
+
+        auto const shape    = state.rho.shape();
+        std::size_t const N = product(shape, std::size_t{1});
+        // cells per line along the last dimension; also the variable stride in a line buffer
+        int const n = hi[dimension - 1] - cellLo[dimension - 1] + 1;
+        // two line buffers of nRec lower and nRec upper face values, so face states stay in
+        // cache between the cell and face passes
+        static thread_local std::vector<double> buffer;
+        if (buffer.size() < 4 * nRec * n)
+            buffer.resize(4 * nRec * n);
+        double* const scratch = buffer.data(); // one thread_local lookup, not one per access
+        std::array<double*, 2> lines{scratch, scratch + 2 * nRec * n};
+
+        // cell pass of one contiguous line (last dimension) starting at cell c, into a line buffer
+        std::array<double const*, nRec> src{state.rho.data(), state.V[Component::X].data(),
+                                            state.V[Component::Y].data(),
+                                            state.V[Component::Z].data(), state.P.data()};
+        src[5] = centred + static_cast<std::size_t>(transverse[0]) * N;
+        src[6] = centred + static_cast<std::size_t>(transverse[1]) * N;
+        std::ptrdiff_t stride = 1; // between neighbours along direction, all arrays share shape
+        for (std::size_t i = d + 1; i < dimension; ++i)
+            stride *= shape[i];
+        auto cell_line = [&](MeshIndex<dimension> const& c, double* line) {
+            auto const o = NdArrayViewer<dimension>::idx(shape, c);
+            for (std::size_t v = 0; v < nRec; ++v)
+                cell_faces_line<Reconstruction_t>(src[v] + o, stride, n, line + v * n,
+                                                  line + (nRec + v) * n);
+        };
+
+        // face pass of one contiguous line (last dimension) starting at face f0, from the upper
+        // values of its left cells (up) and the lower values of its right cells (lw). Every array
+        // is read and written through a pointer to the line start, so consecutive faces are
+        // consecutive elements whatever each array's shape; the Riemann solver is copied so the
+        // per-face state it keeps in members (vt, uct_coefs) lives in registers.
+        auto const& Bn = state.B[static_cast<Component>(direction)];
+        auto const ct  = [&]() {
+            if constexpr (direction == Direction::X)
+                return std::forward_as_tuple(ct_state.vt_x, ct_state.aL_x, ct_state.aR_x,
+                                              ct_state.dL_x, ct_state.dR_x);
+            else if constexpr (direction == Direction::Y)
+                return std::forward_as_tuple(ct_state.vt_y, ct_state.aL_y, ct_state.aR_y,
+                                              ct_state.dL_y, ct_state.dR_y);
+            else
+                return std::forward_as_tuple(ct_state.vt_z, ct_state.aL_z, ct_state.aR_z,
+                                              ct_state.dL_z, ct_state.dR_z);
+        }();
+        auto faceHi           = hi;
+        faceHi[dimension - 1] = lo[dimension - 1];
+        int const nf          = hi[dimension - 1] - lo[dimension - 1] + 1;
+
+        auto face_line = [&](MeshIndex<dimension> const& f0, double const* up, double const* lw) {
+            double const* bn = &Bn(f0);
+
+            auto const fp = flux_pointers_<direction>(fluxes, f0);
+            double* fRho  = fp[0];
+            double* fVx   = fp[1];
+            double* fVy   = fp[2];
+            double* fVz   = fp[3];
+            double* fE    = fp[4];
+
+            auto& [vT, aL, aR, dL, dR] = ct;
+            double* vtx                = &vT[Component::X](f0);
+            double* vty                = &vT[Component::Y](f0);
+            double* vtz                = &vT[Component::Z](f0);
+            double* aLp                = &aL(f0);
+            double* aRp                = &aR(f0);
+            double* dLp                = &dL(f0);
+            double* dRp                = &dR(f0);
+
+            auto riemann = riemann_;
+
+            auto state_at = [&](double const* p, int k) PHARE_LAMBDA_ALWAYS_INLINE {
+                auto const B = [&]() -> PerIndexVector<double> {
+                    if constexpr (direction == Direction::X)
+                        return {bn[k], p[5 * n + k], p[6 * n + k]};
+                    else if constexpr (direction == Direction::Y)
+                        return {p[5 * n + k], bn[k], p[6 * n + k]};
+                    else
+                        return {p[5 * n + k], p[6 * n + k], bn[k]};
+                }();
+                return PerIndex{p[k], {p[n + k], p[2 * n + k], p[3 * n + k]}, B, p[4 * n + k]};
+            };
+            // in 3D the constrained transport reads only the transverse components of the face
+            // velocity: the normal one is not stored
+            constexpr bool storeX = dimension < 3 || direction != Direction::X;
+            constexpr bool storeY = dimension < 3 || direction != Direction::Y;
+            constexpr bool storeZ = dimension < 3 || direction != Direction::Z;
+
+            auto store = [&](int k, auto const& F) PHARE_LAMBDA_ALWAYS_INLINE {
+                fRho[k] = F.rho;
+                fVx[k]  = F.V.x;
+                fVy[k]  = F.V.y;
+                fVz[k]  = F.V.z;
+                fE[k]   = F.P;
+                if constexpr (storeX)
+                    vtx[k] = riemann.vt.x;
+                if constexpr (storeY)
+                    vty[k] = riemann.vt.y;
+                if constexpr (storeZ)
+                    vtz[k] = riemann.vt.z;
+                aLp[k]  = riemann.uct_coefs[0];
+                aRp[k]  = riemann.uct_coefs[1];
+                dLp[k]  = riemann.uct_coefs[2];
+                dRp[k]  = riemann.uct_coefs[3];
+            };
+
+            PHARE_VECTORIZE_IVDEP
+            for (int k = 0; k < nf; ++k)
+            {
+                auto uL = state_at(up, k);
+                auto uR = state_at(lw, k);
+
+                auto const fL = equations_.template compute<direction>(uL);
+                auto const fR = equations_.template compute<direction>(uR);
+
+                store(k, riemann.template solve<direction>(uL, uR, fL, fR));
+            }
+        };
+
+        if constexpr (d == dimension - 1)
+        {
+            // faces and their two cells share a line: face k sits between cells k and k + 1
+            for_each_index<dimension>(lo, faceHi, [&](MeshIndex<dimension> const& f0) {
+                cell_line(GridLayout::template previous<direction>(f0), lines[0]);
+                face_line(f0, lines[0] + nRec * n, lines[0] + 1);
+            });
+        }
+        else
+        {
+            // the lines along direction are walked in order, so a face line reads the upper
+            // values of the previous cell line and the lower values of the current one
+            auto outerHi = faceHi;
+            outerHi[d]   = lo[d];
+            for_each_index<dimension>(lo, outerHi, [&](MeshIndex<dimension> const& f) {
+                auto c = GridLayout::template previous<direction>(f);
+                cell_line(c, lines[0]);
+                for (int i = lo[d]; i <= hi[d]; ++i)
+                {
+                    c[d] = i;
+                    std::swap(lines[0], lines[1]);
+                    cell_line(c, lines[0]);
+                    face_line(c, lines[1] + nRec * n, lines[0]);
+                }
+            });
+        }
+    }
+
     template<auto direction>
     auto transverse_on_face_(auto const& E, auto const& B, MeshIndex<dimension> idx) const
     {
         auto constexpr nan = std::numeric_limits<double>::quiet_NaN();
 
-        auto const& Ex = E(Component::X);
-        auto const& Ey = E(Component::Y);
-        auto const& Ez = E(Component::Z);
-        auto const& Bx = B(Component::X);
-        auto const& By = B(Component::Y);
-        auto const& Bz = B(Component::Z);
+        auto const& Ex = E[Component::X];
+        auto const& Ey = E[Component::Y];
+        auto const& Ez = E[Component::Z];
+        auto const& Bx = B[Component::X];
+        auto const& By = B[Component::Y];
+        auto const& Bz = B[Component::Z];
 
         if constexpr (direction == Direction::X)
             return std::make_pair(
