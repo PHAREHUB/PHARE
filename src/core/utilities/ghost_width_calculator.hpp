@@ -58,7 +58,7 @@ constexpr std::uint32_t nbrGhostsFromInterpOrder()
  * There is no layer for J: ampere computes it on the ghost box shrinked by one, and only the
  * non-ideal electric field reads it, on the domain edges: resistivity at the edge, Hall and the
  * hyper-resistive Laplacian one cell away. The flux contributions project that field to the face,
- * so they stay within the domain. See NonIdealElectricField and Godunov::transverse_on_face_.
+ * so they stay within the domain. See NonIdealElectricField and Godunov::non_ideal_energy_flux_.
  */
 template<std::uint32_t reconstruction_nghosts>
 constexpr std::uint32_t nbrGhostsFromReconstruction()
