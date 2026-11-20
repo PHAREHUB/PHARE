@@ -7,7 +7,7 @@ struct VanLeerLimiter
 {
     static auto limit(auto const& Dil, auto const& Dir)
     {
-        return Dil * Dir > 0.0 ? 2.0 * Dil * Dir / (Dil + Dir) : 0.0;
+        return Dil * Dir > 0.0 ? 2.0 * Dil * Dir / (Dil + Dir) : decltype(Dil / Dir){0.0};
     }
 };
 } // namespace PHARE::core

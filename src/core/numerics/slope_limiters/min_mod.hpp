@@ -1,6 +1,8 @@
 #ifndef CORE_NUMERICS_SLOPE_LIMITER_MIN_MOD_HPP
 #define CORE_NUMERICS_SLOPE_LIMITER_MIN_MOD_HPP
 
+#include "core/utilities/fixed_fma.hpp"
+
 #include <algorithm>
 #include <cstdlib>
 #include <type_traits>
@@ -23,6 +25,12 @@ struct MinModLimiter
         auto min_abs = [](auto a, auto b) { return std::abs(a) < std::abs(b); };
 
         return std::min({first, rest...}, min_abs);
+    }
+
+    template<Fixed T, typename... Args>
+    static auto limit(T const& first, Args const&... rest)
+    {
+        return fixed_fma(limit(raw(first), raw(rest)...));
     }
 };
 } // namespace PHARE::core

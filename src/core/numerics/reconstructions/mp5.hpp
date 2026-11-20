@@ -4,6 +4,7 @@
 #include "core/data/vecfield/vecfield_component.hpp"
 #include "core/numerics/slope_limiters/min_mod.hpp"
 #include "core/utilities/index/index.hpp"
+#include "core/numerics/reconstructions/stencil.hpp"
 #include <utility>
 
 namespace PHARE::core
@@ -55,6 +56,20 @@ public:
                               recons_mp5_R_(u_2, u_1, u, u1, u2));
     }
 
+    // values at the lower and upper faces of cell `index`, from the one stencil centred on it
+    template<auto direction, typename Field>
+    static auto cell_faces(Field const& F, MeshIndex<Field::dimension> index)
+    {
+        return faces_of(centred_stencil<GridLayout, nghosts - 1, direction>(F, index));
+    }
+
+    // lower and upper face values of the centre cell of a 2 * (nghosts - 1) + 1 stencil
+    static auto faces_of(auto const& u)
+    {
+        return std::make_pair(recons_mp5_R_(u[0], u[1], u[2], u[3], u[4]),
+                              recons_mp5_L_(u[0], u[1], u[2], u[3], u[4]));
+    }
+
 private:
     static auto recons_mp5_L_(auto ull, auto ul, auto u, auto ur, auto urr)
     {
@@ -82,9 +97,12 @@ private:
         auto const dil     = Dil - (v_m1 - v_m2);
         auto const d4im1_2 = MinModLimiter::limit(4. * dil - di, 4. * di - dil, dil, di);
         auto const fLC     = u + Dil / 2. + (4. / 3.) * d4im1_2;
-        auto const fmin    = std::max(std::min({u, v_p1, fMD}), std::min({u, fUL, fLC}));
-        auto const fmax    = std::min(std::max({u, v_p1, fMD}), std::max({u, fUL, fLC}));
-        return (fi1_2 - u) * (fi1_2 - fMP) < 0.0 ? fi1_2 : std::clamp(fi1_2, fmin, fmax);
+        auto const fmin             = std::max(std::min({raw(u), raw(v_p1), raw(fMD)}),
+                                               std::min({raw(u), raw(fUL), raw(fLC)}));
+        auto const fmax             = std::min(std::max({raw(u), raw(v_p1), raw(fMD)}),
+                                               std::max({raw(u), raw(fUL), raw(fLC)}));
+        double const value          = raw(fi1_2);
+        return (fi1_2 - u) * (fi1_2 - fMP) < 0.0 ? value : std::clamp(value, fmin, fmax);
     }
 };
 
