@@ -138,6 +138,35 @@ public:
 
 private:
     void mhdNaNCheck_(MHDModel& state, level_t const& level, double time);
+
+    // where the first non-finite wave speed of computeStableDt sits, and its cell's state
+    void logNonFiniteWaveSpeed_(GridLayout const& layout, level_t const& level, auto const& state,
+                                core::MeshIndex<dimension> const& index) const
+    {
+        auto const r  = state.rho(index);
+        auto const vx = state.rhoV(core::Component::X)(index) / r;
+        auto const vy = state.rhoV(core::Component::Y)(index) / r;
+        auto const vz = state.rhoV(core::Component::Z)(index) / r;
+        auto const bx = GridLayout::template project<Scalar::Bx, Scalar::rho>(
+            state.B(core::Component::X), index);
+        auto const by = GridLayout::template project<Scalar::By, Scalar::rho>(
+            state.B(core::Component::Y), index);
+        auto const bz = GridLayout::template project<Scalar::Bz, Scalar::rho>(
+            state.B(core::Component::Z), index);
+        auto const P = core::eosEtotToP(gamma_, r, vx, vy, vz, bx, by, bz, state.Etot(index));
+
+        core::Point<std::uint32_t, dimension> local;
+        for (std::size_t d = 0; d < dimension; ++d)
+            local[d] = static_cast<std::uint32_t>(index[d]);
+        auto const position = layout.fieldNodeCoordinates(state.rho, layout.localToAMR(local));
+        std::stringstream ss;
+        ss << "non-finite wave speed on level " << level.getLevelNumber() << ": cell at (";
+        for (std::size_t d = 0; d < dimension; ++d)
+            ss << (d ? ", " : "") << position[d];
+        ss << "): rho = " << r << ", P = " << P
+           << ", |B| = " << std::sqrt(bx * bx + by * by + bz * bz);
+        PHARE_LOG_ERROR(ss.str());
+    }
 };
 
 // -----------------------------------------------------------------------------
@@ -411,55 +440,94 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
         auto const& By    = B(core::Component::Y);
         auto const& Bz    = B(core::Component::Z);
 
-        // wave cfl constraint
-        layout.evalOnBox(rho, [&](auto&... args) mutable {
-            core::MeshIndex<dimension> const index{args...};
+        // wave cfl constraint: invDtWave and wave / invDtWave for the cells of a line, then
+        // the minimum over its finite ones
+        static thread_local std::vector<double> lineDt;
+        layout.evalOnLines(rho, [&](core::MeshIndex<dimension> const& first,
+                                    std::uint32_t const n) {
+            if (lineDt.size() < 2 * n)
+                lineDt.resize(2 * n);
+            double* const dtl = lineDt.data();
+            double* const inv = dtl + n;
 
-            auto const r  = rho(index);
-            auto const vx = rhoVx(index) / r;
-            auto const vy = rhoVy(index) / r;
-            auto const vz = rhoVz(index) / r;
-
-            auto const bx = GridLayout::template project<Scalar::Bx, Scalar::rho>(Bx, index);
-            auto const by = GridLayout::template project<Scalar::By, Scalar::rho>(By, index);
-            auto const bz = GridLayout::template project<Scalar::Bz, Scalar::rho>(Bz, index);
-
-            auto const P     = core::eosEtotToP(gamma_, r, vx, vy, vz, bx, by, bz, Etot(index));
-            auto const BdotB = bx * bx + by * by + bz * bz;
-
-            std::array<double, 3> const v{vx, vy, vz};
-            std::array<double, 3> const b{bx, by, bz};
-
-            // sum_d (|v_d| + c_fast_d + v_w_d - v_A) / dx_d over simulated directions
-            double invDtWave = 0;
-            for (std::size_t d = 0; d < dimension; ++d)
-            {
-                auto const cfast = core::compute_fast_magnetosonic_(gamma_, r, b[d], BdotB, P);
-                // Hall whistler
-                auto const cw = isHall_ ? core::compute_whistler_(1.0 / meshSize[d], r, BdotB)
-                                              - std::sqrt(BdotB / r)
-                                        : 0.0;
-                invDtWave += (std::abs(v[d]) + cfast + cw) / meshSize[d];
-            }
-            if (!std::isfinite(invDtWave))
-            {
-                if (!nonFiniteCellLogged)
+            auto const at = [&](auto const& F) -> double const* { return &F(first); };
+            // GridLayout::project's weights to the cell centre, and its points as pointers along
+            // the line
+            auto const projection = [&]<auto src>(auto const& F) {
+                constexpr auto wps = core::recenteringStencil<GridLayout::centering(src),
+                                                              GridLayout::centering(Scalar::rho)>();
+                std::array<double, wps.size()> coefs;
+                std::array<double const*, wps.size()> points;
+                for (std::size_t w = 0; w < wps.size(); ++w)
                 {
-                    auto const amrIndex
-                        = layout.localToAMR(core::Point<std::uint32_t, dimension>{args...});
-                    auto const position = layout.fieldNodeCoordinates(rho, amrIndex);
-                    std::stringstream ss;
-                    ss << "non-finite wave speed on level " << level.getLevelNumber()
-                       << ": cell at (";
-                    for (std::size_t d = 0; d < dimension; ++d)
-                        ss << (d ? ", " : "") << position[d];
-                    ss << "): rho = " << r << ", P = " << P << ", |B| = " << std::sqrt(BdotB);
-                    PHARE_LOG_ERROR(ss.str());
+                    coefs[w]  = wps[w].coef;
+                    points[w] = &F(first + wps[w].indexes);
+                }
+                return std::make_pair(coefs, points);
+            };
+            auto const [cx, px] = projection.template operator()<Scalar::Bx>(Bx);
+            auto const [cy, py] = projection.template operator()<Scalar::By>(By);
+            auto const [cz, pz] = projection.template operator()<Scalar::Bz>(Bz);
+            double const *pr = at(rho), *pvx = at(rhoVx), *pvy = at(rhoVy), *pvz = at(rhoVz),
+                         *pE = at(Etot);
+
+            PHARE_VECTORIZE_IVDEP
+            for (std::uint32_t k = 0; k < n; ++k)
+            {
+                auto const r  = pr[k];
+                auto const vx = pvx[k] / r;
+                auto const vy = pvy[k] / r;
+                auto const vz = pvz[k] / r;
+
+                // pack expansions, so that the loop over k is the innermost one
+                auto const projected
+                    = [&]<std::size_t... w>(auto const& coefs, auto const& points,
+                                            std::index_sequence<w...>) PHARE_LAMBDA_ALWAYS_INLINE {
+                          double value = 0.;
+                          ((value += coefs[w] * points[w][k]), ...);
+                          return value;
+                      };
+                auto const bx = projected(
+                    cx, px, std::make_index_sequence<std::tuple_size_v<decltype(cx)>>{});
+                auto const by = projected(
+                    cy, py, std::make_index_sequence<std::tuple_size_v<decltype(cy)>>{});
+                auto const bz = projected(
+                    cz, pz, std::make_index_sequence<std::tuple_size_v<decltype(cz)>>{});
+
+                auto const P     = core::eosEtotToP(gamma_, r, vx, vy, vz, bx, by, bz, pE[k]);
+                auto const BdotB = bx * bx + by * by + bz * bz;
+
+                std::array<double, 3> const v{vx, vy, vz};
+                std::array<double, 3> const b{bx, by, bz};
+
+                // sum_d (|v_d| + c_fast_d + v_w_d - v_A) / dx_d over simulated directions
+                auto const waveRate = [&](std::size_t d) PHARE_LAMBDA_ALWAYS_INLINE {
+                    auto const cfast = core::compute_fast_magnetosonic_(gamma_, r, b[d], BdotB, P);
+                    // Hall whistler
+                    auto const cw = isHall_ ? core::compute_whistler_(1.0 / meshSize[d], r, BdotB)
+                                                  - std::sqrt(BdotB / r)
+                                            : 0.0;
+                    return (std::abs(v[d]) + cfast + cw) / meshSize[d];
+                };
+                double invDtWave = 0;
+                [&]<std::size_t... d>(std::index_sequence<d...>) PHARE_LAMBDA_ALWAYS_INLINE {
+                    ((invDtWave += waveRate(d)), ...);
+                }(std::make_index_sequence<dimension>{});
+                inv[k] = invDtWave;
+                dtl[k] = wave / invDtWave;
+            }
+            for (std::uint32_t k = 0; k < n; ++k)
+            {
+                if (std::isfinite(inv[k]))
+                    dt = std::min(dt, dtl[k]);
+                else if (!nonFiniteCellLogged)
+                {
+                    auto index = first;
+                    index[dimension - 1] += k;
+                    logNonFiniteWaveSpeed_(layout, level, mhdModel.state, index);
                     nonFiniteCellLogged = true; // print only the first one
                 }
-                return;
             }
-            dt = std::min(dt, wave / invDtWave);
         });
     }
 
