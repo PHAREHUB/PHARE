@@ -98,6 +98,8 @@ public:
     template<typename T>
     using Rec = core_type::template Rec<T>;
 
+    constexpr static auto uct_coefficients = core_type::uct_coefficients;
+
     explicit FVMethodTransformer(level_t& level, auto& model, info_type const& info)
         : level{level}
         , model{model}
@@ -195,11 +197,12 @@ public:
 
 
 
-template<typename GridLayout, typename Model, template<typename> typename Reconstruction>
+template<typename GridLayout, typename Model, template<typename> typename Reconstruction,
+         auto UCTCoefs>
 class ConstrainedTransportTransformer
 {
     using level_t   = Model::amr_types::level_t;
-    using core_type = core::UpwindConstrainedTransport<GridLayout, Reconstruction>;
+    using core_type = core::UpwindConstrainedTransport<GridLayout, Reconstruction, UCTCoefs>;
 
 public:
     using info_type = core_type::Info_t;
@@ -272,9 +275,9 @@ struct Dispatchers : FieldEvolverDispatchers<Model>
 
     using NonIdealElectricField_t = NonIdealElectricFieldTransformer<Model>;
 
-    template<template<typename> typename Reconstruction>
+    template<template<typename> typename Reconstruction, auto UCTCoefs>
     using ConstrainedTransport_t
-        = ConstrainedTransportTransformer<GridLayout, Model, Reconstruction>;
+        = ConstrainedTransportTransformer<GridLayout, Model, Reconstruction, UCTCoefs>;
 
     using RKUtils_t = RKUtilsTransformer<Model>;
 };

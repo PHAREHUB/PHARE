@@ -159,7 +159,8 @@ struct UpwindConstrainedTransportTest : public ::testing::Test
 
         Godunov<Layout, Param::template Reconstruction, typename Param::RiemannSolver,
                 MHDEquations>{GodunovInfo{gamma}, layout}(ct.view, nonIdeal, state, fluxes.view);
-        UpwindConstrainedTransport<Layout, Param::template Reconstruction>{
+        UpwindConstrainedTransport<Layout, Param::template Reconstruction,
+                                   Param::RiemannSolver::uct_coefficients>{
             UpwindConstrainedTransportInfo{0., 0., HyperMode::constant}, layout}(ct.view, nonIdeal,
                                                                                  state);
     }
