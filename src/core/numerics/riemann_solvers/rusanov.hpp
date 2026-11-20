@@ -4,6 +4,7 @@
 #include "core/def.hpp"
 #include "core/numerics/godunov_fluxes/godunov_utils.hpp"
 #include "core/numerics/riemann_solvers/mhd_speeds.hpp"
+#include "core/numerics/riemann_solvers/uct_coefficients.hpp"
 
 namespace PHARE::core
 {
@@ -13,6 +14,9 @@ namespace PHARE::core
 class Rusanov
 {
 public:
+    static constexpr UCTCoefficients uct_coefficients{.halfAdvective  = true,
+                                                      .equalDiffusive = true};
+
     Rusanov(double const gamma)
         : gamma_{gamma}
     {
