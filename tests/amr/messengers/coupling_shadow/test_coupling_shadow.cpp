@@ -132,6 +132,8 @@ struct Event
     std::string fineBox;        // patch box (refine) or fill box (pre/post) or patch box (bc)
     std::array<int, 4> fill{};  // pre/post: fill box, xlo xhi ylo yhi
     std::array<int, 4> patch{}; // pre/post: fine patch box
+    int fineLn   = -99;         // Patch::getPatchLevelNumber() of the fine / coarse patch
+    int coarseLn = -99;
 };
 std::array<int, 4> arr(SAMRAI::hier::Box const& b)
 {
@@ -157,7 +159,9 @@ public:
                 int const src, SAMRAI::hier::BoxOverlap const& overlap,
                 SAMRAI::hier::IntVector const& ratio) const override
     {
-        g_log.push_back({tag_, "refine", levelOf(fine), levelOf(coarse), dst, str(fine.getBox())});
+        g_log.push_back({tag_, "refine", levelOf(fine), levelOf(coarse), dst, str(fine.getBox()),
+                         arr(fine.getBox()), arr(fine.getBox()), fine.getPatchLevelNumber(),
+                         coarse.getPatchLevelNumber()});
         inner_->refine(fine, coarse, dst, src, overlap, ratio);
     }
 
@@ -188,7 +192,9 @@ public:
     void preprocessRefine(SAMRAI::hier::Patch& fine, SAMRAI::hier::Patch const& coarse,
                           SAMRAI::hier::Box const& box, SAMRAI::hier::IntVector const& r) override
     {
-        g_log.push_back({tag_, "pre", levelOf(fine), levelOf(coarse), -1, str(box)});
+        g_log.push_back({tag_, "pre", levelOf(fine), levelOf(coarse), -1, str(box), arr(box),
+                         arr(fine.getBox()), fine.getPatchLevelNumber(),
+                         coarse.getPatchLevelNumber()});
         if (inner_)
             inner_->preprocessRefine(fine, coarse, box, r);
     }
@@ -196,7 +202,8 @@ public:
                            SAMRAI::hier::Box const& box, SAMRAI::hier::IntVector const& r) override
     {
         g_log.push_back({tag_, "post", levelOf(fine), levelOf(coarse), -1, str(box), arr(box),
-                         arr(fine.getBox())});
+                         arr(fine.getBox()), fine.getPatchLevelNumber(),
+                         coarse.getPatchLevelNumber()});
         if (inner_)
             inner_->postprocessRefine(fine, coarse, box, r);
     }
@@ -204,6 +211,57 @@ public:
 private:
     std::string tag_;
     std::shared_ptr<SAMRAI::xfer::RefinePatchStrategy> inner_;
+};
+
+
+// F2: emulates a spawn from the fluid into the recursion frame. In every postprocessRefine whose
+// fine patch is NOT on the schedule's destination level (a coarse-interp temporary), adds 4
+// particles per fill-box cell to the temporary's domainParticles, the bucket the next split reads.
+template<typename ParticleArray>
+class RecursionSpawnStrategy : public SAMRAI::xfer::RefinePatchStrategy
+{
+public:
+    RecursionSpawnStrategy(int partId, int dstLevelNumber, int dstRefinementLevel)
+        : partId_{partId}
+        , dstLn_{dstLevelNumber}
+        , dstRes_{dstRefinementLevel}
+    {
+    }
+    void setPhysicalBoundaryConditions(SAMRAI::hier::Patch&, double const,
+                                       SAMRAI::hier::IntVector const&) override
+    {
+    }
+    SAMRAI::hier::IntVector getRefineOpStencilWidth(SAMRAI::tbox::Dimension const& d) const override
+    {
+        return SAMRAI::hier::IntVector::getZero(d);
+    }
+    void preprocessRefine(SAMRAI::hier::Patch&, SAMRAI::hier::Patch const&,
+                          SAMRAI::hier::Box const&, SAMRAI::hier::IntVector const&) override
+    {
+    }
+    void postprocessRefine(SAMRAI::hier::Patch& fine, SAMRAI::hier::Patch const& coarse,
+                           SAMRAI::hier::Box const& box, SAMRAI::hier::IntVector const&) override
+    {
+        bool const temporary = levelOf(fine) != dstRes_; // resolution test, see report F2
+        g_log.push_back({"spawn.strat", temporary ? "post(temporary)" : "post(destination)",
+                         levelOf(fine), levelOf(coarse), -1, str(box), arr(box), arr(fine.getBox()),
+                         fine.getPatchLevelNumber(), coarse.getPatchLevelNumber()});
+        if (!temporary)
+            return;
+        auto pd
+            = std::dynamic_pointer_cast<ParticlesData<ParticleArray>>(fine.getPatchData(partId_));
+        for (int i = box.lower(0); i <= box.upper(0); ++i)
+            for (int j = box.lower(1); j <= box.upper(1); ++j)
+                for (double dxp : {0.25, 0.75})
+                    for (double dyp : {0.25, 0.75})
+                        pd->domainParticles.push_back(typename ParticleArray::value_type{
+                            1.0, {i, j}, {dxp, dyp}, {0., 0., 0.}});
+        spawned_ += 4 * box.size();
+    }
+    std::size_t spawned_ = 0;
+
+private:
+    int partId_, dstLn_, dstRes_;
 };
 
 struct LogSummary
@@ -955,7 +1013,8 @@ struct Q2Row
 
 template<typename T>
 std::vector<Q2Row> runL1toL2(Layout const& lay, int b, L0Mirror mirror, bool l0Particles,
-                             std::vector<std::string> const& which, bool verbose = false)
+                             std::vector<std::string> const& which, bool verbose = false,
+                             bool spawnInRecursion = false)
 {
     auto const& ids = idsFor<T>();
     Ops<T> ops;
@@ -1005,7 +1064,10 @@ std::vector<Q2Row> runL1toL2(Layout const& lay, int b, L0Mirror mirror, bool l0P
     auto bGhostStrat = ops.hybStrategy(ids.hB, "hybBGhost.strat");
     auto bInitStrat  = ops.hybStrategy(ids.hB, "hybBInit.strat");
     auto eStrat      = std::make_shared<LoggingStrategy>("hybE.strat");
-    auto pStrat      = std::make_shared<LoggingStrategy>("hybPart.strat");
+    std::shared_ptr<SAMRAI::xfer::RefinePatchStrategy> pStrat
+        = spawnInRecursion ? std::shared_ptr<SAMRAI::xfer::RefinePatchStrategy>{std::make_shared<
+                                 RecursionSpawnStrategy<typename T::ParticleArray>>(ids.part, 2, 2)}
+                           : std::make_shared<LoggingStrategy>("hybPart.strat");
     bGhost.registerRefine(ids.hB, ids.hB, ids.hB, ops.hB, ops.tfNonOverwrite);
     eGhost.registerRefine(ids.hE, ids.hE, ids.hE, ops.hE, ops.tfNonOverwrite);
     bInit.registerRefine(ids.hB, ids.hB, ids.hB, ops.hB, ops.tfOverwrite);
@@ -1111,7 +1173,7 @@ void runQ2Q3(Layout const& lay)
 // schedule
 // ------------------------------------------------------------------------------------------------
 template<typename T>
-void runQ4(bool perturbOldLevel)
+void runQ4(bool perturbOldLevel, bool restrictToL0 = false)
 {
     auto const& ids = idsFor<T>();
     Ops<T> ops;
@@ -1135,7 +1197,8 @@ void runQ4(bool perturbOldLevel)
 
     std::string const head
         = std::string{"Q4 interp="} + std::to_string(T::interp_order)
-          + (perturbOldLevel ? " oldL1=perturbed(div-free)" : " oldL1=as-refined");
+          + (perturbOldLevel ? " oldL1=perturbed(div-free)" : " oldL1=as-refined")
+          + (restrictToL0 ? "+restrictedOntoL0(E-reflux-equivalent)" : "");
     emit(head + " divB L0 (interior) = "
          + std::to_string(maxDivB<typename T::MVecData>(l0, ids.mB, true)));
 
@@ -1148,7 +1211,7 @@ void runQ4(bool perturbOldLevel)
             auto d = std::dynamic_pointer_cast<typename T::MVecData>(patch->getPatchData(ids.mB));
             auto const& layout  = d->gridLayout;
             auto const [dx, dy] = layout.meshSize();
-            auto ap             = [](double x, double y) {
+            auto ap             = [](double x, double y) { // keep in sync with restriction below
                 return 0.3 * std::sin(2 * std::numbers::pi * 5 * x / L)
                        * std::sin(2 * std::numbers::pi * 7 * y / L);
             };
@@ -1163,6 +1226,62 @@ void runQ4(bool perturbOldLevel)
                 });
             }
         }
+    }
+    if (perturbOldLevel && restrictToL0)
+    {
+        // Coarse B under L1 as a real run leaves it: master has no B coarsen op; the MHD
+        // messenger coarsens the time-summed fine E onto coarse edges (refluxAlgo_,
+        // ElectricFieldCoarsenOp, mhd_messenger.hpp:218,357-361) and the coarse level redoes
+        // Faraday. In 2D that adds to L0 the curl of the fine node potential sampled at the coarse
+        // nodes under L1 (boundary nodes included): face averages of the fine B under L1, and the
+        // matching change of the outer coarse faces that share a boundary node (div B stays 0).
+        auto ap = [](double x, double y) {
+            return 0.3 * std::sin(2 * std::numbers::pi * 5 * x / L)
+                   * std::sin(2 * std::numbers::pi * 7 * y / L);
+        };
+        int const nlo = oldBox[0] / 2, nhi = (oldBox[1] + 1) / 2; // coarse nodes under L1, x
+        int const mlo = oldBox[2] / 2, mhi = (oldBox[3] + 1) / 2; // y
+        auto apC = [&](int I, int J) {
+            return (I >= nlo && I <= nhi && J >= mlo && J <= mhi) ? ap(I * 1.0, J * 1.0) : 0.0;
+        };
+        for (auto& patch : l0)
+        {
+            auto d = std::dynamic_pointer_cast<typename T::MVecData>(patch->getPatchData(ids.mB));
+            auto const& layout = d->gridLayout;
+            for (int c : {0, 1})
+            {
+                auto& f = d->grids[c];
+                core::for_each_point(layout.AMRBoxFor(f), [&](auto const& q) {
+                    int const I = q[0], J = q[1];
+                    f(layout.AMRToLocal(q))
+                        += c == 0 ? (apC(I, J + 1) - apC(I, J)) : -(apC(I + 1, J) - apC(I, J));
+                });
+            }
+        }
+        // check: coarse faces under L1 now equal the face average of the fine faces
+        double maxRestrictErr = 0;
+        for (auto& cp : l0)
+            for (auto& fp : *oldL1)
+            {
+                auto dc = std::dynamic_pointer_cast<typename T::MVecData>(cp->getPatchData(ids.mB));
+                auto df = std::dynamic_pointer_cast<typename T::MVecData>(fp->getPatchData(ids.mB));
+                using P = core::Point<int, dim>;
+                for (int I = nlo; I <= nhi; ++I)
+                    for (int J = mlo; J < mhi; ++J)
+                    {
+                        auto const fine
+                            = 0.5
+                              * (df->grids[0](df->gridLayout.AMRToLocal(P{2 * I, 2 * J}))
+                                 + df->grids[0](df->gridLayout.AMRToLocal(P{2 * I, 2 * J + 1})));
+                        maxRestrictErr = std::max(
+                            maxRestrictErr,
+                            std::abs(dc->grids[0](dc->gridLayout.AMRToLocal(P{I, J})) - fine));
+                    }
+            }
+        emit(head + " after restriction: divB L0 (interior) = "
+             + std::to_string(maxDivB<typename T::MVecData>(l0, ids.mB, true))
+             + " max|coarse Bx - face average of fine Bx| under L1 = "
+             + std::to_string(maxRestrictErr));
     }
     emit(head + " divB old L1 before regrid: interior="
          + std::to_string(maxDivB<typename T::MVecData>(*oldL1, ids.mB, true))
@@ -1213,6 +1332,10 @@ void runQ4(bool perturbOldLevel)
         return false;
     };
     using VD = typename T::MVecData;
+    {
+        auto const m = maxDivB<typename T::MVecData>(*newL1, ids.mB, true);
+        emit(head + " divB new L1 interior max " + std::to_string(m) + " at " + g_divWhere);
+    }
     emit(head + " divB new L1 after regrid: interior="
          + std::to_string(maxDivB<VD>(*newL1, ids.mB, true)) + " copiedCells="
          + std::to_string(
@@ -1465,6 +1588,43 @@ TEST(CouplingShadowFeasibility, Q4_regridShadow)
     runQ4<Types<1>>(true);
     runQ4<Types<2>>(false);
     runQ4<Types<2>>(true);
+}
+
+
+TEST(CouplingShadowFeasibility, F2_spawnIntoRecursionFrame)
+{
+    for (auto const& lay : layouts())
+    {
+        auto run = [&](auto tag, int b, bool spawn) {
+            using T   = decltype(tag);
+            auto rows = runL1toL2<T>(lay, b, L0Mirror::nanFields, false,
+                                     {"particles.levelGhostOld"}, false, spawn);
+            std::set<std::string> frames;
+            for (auto const& e : g_log)
+                frames.insert(e.tag + " " + e.kind + " fineRes=L" + std::to_string(e.fineLevel)
+                              + " coarseRes=L" + std::to_string(e.coarseLevel)
+                              + " fine.getPatchLevelNumber()=" + std::to_string(e.fineLn)
+                              + " coarse.getPatchLevelNumber()=" + std::to_string(e.coarseLn));
+            for (auto const& r : rows)
+                emit("F2 layout=" + lay.name + " interp=" + std::to_string(T::interp_order)
+                     + " b=" + std::to_string(b) + (spawn ? " spawnInRecursion" : " splitOnly")
+                     + " | " + r.extra);
+            if (lay.name == "1_min_nesting" && spawn)
+                for (auto const& f : frames)
+                    emit("  frame: " + f);
+        };
+        run(Types<2>{}, 1, false);
+        run(Types<2>{}, 1, true);
+        run(Types<3>{}, 1, false);
+        run(Types<3>{}, 1, true);
+        run(Types<2>{}, 3, false);
+    }
+}
+
+TEST(CouplingShadowFeasibility, F1_regridAfterRestriction)
+{
+    runQ4<Types<1>>(true, true);
+    runQ4<Types<2>>(true, true);
 }
 
 // exit (3): no hybrid data on L0. Expected to crash; run one at a time with
