@@ -51,6 +51,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cstdint>
 #include <cmath>
 #include <cstdlib>
 #include <iterator>
@@ -1550,6 +1552,334 @@ void runQ6(Layout const& lay)
     emit("Q6 layout=" + lay.name + " np=" + std::to_string(nranks)
          + " maxAbsDiff=" + std::to_string(maxDiff) + (worst.empty() ? "" : " worst=" + worst));
 }
+
+// ------------------------------------------------------------------------------------------------
+// F5: can a strategy hook READ the shadow (rho, rhoV, Etot, B) over the fill box it is handed?
+// The probe wraps the logging magnetic strategy and, after its postprocessRefine (B touch-up),
+// reads every shadow component on the fine patch over the fill box (primal directions extended by
+// one, so a cell-centred B can be formed from the faces on the fill-box boundary).
+// ------------------------------------------------------------------------------------------------
+struct ProbeStat
+{
+    std::size_t values = 0, nan = 0, skipped = 0, outsideGhostBox = 0, unallocated = 0;
+    double maxErr = 0;
+    std::string worst;
+};
+using ProbeKey = std::tuple<std::string, std::string, int, int>; // patch box, component, i, j
+
+// nodes skipped as in checkAnalytic: outside the domain without periodicity, or near the seam of
+// the non-periodic quadratic test field
+bool skipNode(double x, double y, bool periodicX)
+{
+    double const seam  = 3.0;
+    bool const outside = x < 0 || x > L || y < 0 || y > L;
+    bool const near    = x < seam || x > L - seam || y < seam || y > L - seam;
+    return (!periodicX && outside) || (g_shape == FieldShape::quadratic && near);
+}
+
+// fn(group, componentName, field, layout) for every shadow component allocated on the patch;
+// missing(group) for an unallocated id
+template<typename T, typename Fn, typename Missing>
+void forEachShadowComponent(SAMRAI::hier::Patch& patch, Ids const& ids, Fn&& fn, Missing&& missing)
+{
+    for (auto [id, name] : std::vector<std::pair<int, std::string>>{
+             {ids.mB, "B"}, {ids.mRho, "rho"}, {ids.mRhoV, "rhoV"}, {ids.mEtot, "Etot"}})
+    {
+        if (!patch.checkAllocated(id))
+        {
+            missing(name);
+            continue;
+        }
+        auto pd = patch.getPatchData(id);
+        if (auto d = std::dynamic_pointer_cast<typename T::MVecData>(pd))
+        {
+            for (std::size_t c = 0; c < 3; ++c)
+                fn(name, name + "xyz"[c], d->grids[c], d->gridLayout);
+        }
+        else if (auto d = std::dynamic_pointer_cast<typename T::MFieldData>(pd))
+            fn(name, name, d->field, d->gridLayout);
+    }
+}
+
+template<typename T>
+class ShadowProbeStrategy : public SAMRAI::xfer::RefinePatchStrategy
+{
+public:
+    ShadowProbeStrategy(Ids const& ids, int dstRes, bool periodicX,
+                        std::shared_ptr<SAMRAI::xfer::RefinePatchStrategy> inner)
+        : ids_{ids}
+        , dstRes_{dstRes}
+        , periodicX_{periodicX}
+        , inner_{std::move(inner)}
+    {
+    }
+    void setPhysicalBoundaryConditions(SAMRAI::hier::Patch& p, double const t,
+                                       SAMRAI::hier::IntVector const& g) override
+    {
+        inner_->setPhysicalBoundaryConditions(p, t, g);
+    }
+    SAMRAI::hier::IntVector getRefineOpStencilWidth(SAMRAI::tbox::Dimension const& d) const override
+    {
+        return inner_->getRefineOpStencilWidth(d);
+    }
+    void preprocessRefine(SAMRAI::hier::Patch& fine, SAMRAI::hier::Patch const& coarse,
+                          SAMRAI::hier::Box const& box, SAMRAI::hier::IntVector const& r) override
+    {
+        inner_->preprocessRefine(fine, coarse, box, r);
+    }
+    void postprocessRefine(SAMRAI::hier::Patch& fine, SAMRAI::hier::Patch const& coarse,
+                           SAMRAI::hier::Box const& box, SAMRAI::hier::IntVector const& r) override
+    {
+        inner_->postprocessRefine(fine, coarse, box, r);
+        probe(fine, box);
+    }
+
+    std::map<std::string, ProbeStat> stats; // "<frame> <group>"
+    std::map<std::string, std::size_t> posts;
+    std::map<ProbeKey, double> hookValues; // destination frames only
+
+private:
+    void probe(SAMRAI::hier::Patch& fine, SAMRAI::hier::Box const& box)
+    {
+        bool const temporary    = levelOf(fine) != dstRes_;
+        std::string const frame = temporary ? "temporary" : "destination";
+        ++posts[frame];
+        forEachShadowComponent<T>(
+            fine, ids_,
+            [&](std::string const& group, std::string const& comp, auto& field,
+                auto const& layout) {
+                auto& st            = stats[frame + " " + group];
+                auto const [dx, dy] = layout.meshSize();
+                auto const ghostBox = layout.AMRGhostBoxFor(field);
+                auto const c        = layout.centering(field);
+                int const di        = c[0] == core::QtyCentering::primal ? 1 : 0;
+                int const dj        = c[1] == core::QtyCentering::primal ? 1 : 0;
+                for (int i = box.lower(0); i <= box.upper(0) + di; ++i)
+                    for (int j = box.lower(1); j <= box.upper(1) + dj; ++j)
+                    {
+                        core::Point<int, dim> const idx{i, j};
+                        if (!core::isIn(idx, ghostBox))
+                        {
+                            ++st.outsideGhostBox;
+                            continue;
+                        }
+                        auto const pos = layout.fieldNodeCoordinates(field, idx);
+                        if (skipNode(pos[0], pos[1], periodicX_))
+                        {
+                            ++st.skipped;
+                            continue;
+                        }
+                        auto const v = field(layout.AMRToLocal(idx));
+                        ++st.values;
+                        if (!temporary)
+                            hookValues[{str(fine.getBox()), comp, i, j}] = v;
+                        if (std::isnan(v))
+                        {
+                            ++st.nan;
+                            continue;
+                        }
+                        auto const err = std::abs(
+                            v - analytic(field.physicalQuantity(), pos[0], pos[1], dx, dy));
+                        if (err > st.maxErr)
+                        {
+                            st.maxErr = err;
+                            st.worst  = comp + "@(" + std::to_string(i) + "," + std::to_string(j)
+                                       + ") fill " + str(box);
+                        }
+                    }
+            },
+            [&](std::string const& group) { ++stats[frame + " " + group].unallocated; });
+    }
+
+    Ids ids_;
+    int dstRes_;
+    bool periodicX_;
+    std::shared_ptr<SAMRAI::xfer::RefinePatchStrategy> inner_;
+};
+
+template<typename T>
+void emitProbe(std::string const& head, ShadowProbeStrategy<T> const& p)
+{
+    for (auto const& [frame, n] : p.posts)
+        emit(head + " frame=" + frame + " postprocessRefine calls=" + std::to_string(n));
+    for (auto const& [key, s] : p.stats)
+    {
+        std::ostringstream o;
+        o << head << " " << key << ": values=" << s.values << " nan=" << s.nan
+          << " maxErr=" << s.maxErr << " outsideGhostBox=" << s.outsideGhostBox
+          << " skipped=" << s.skipped << " unallocated=" << s.unallocated
+          << (s.worst.empty() ? "" : " worst=" + s.worst);
+        emit(o.str());
+    }
+}
+
+// hook values (destination frames) vs the values left on the level after fillData: same bits?
+template<typename T>
+std::string compareHookToFinal(SAMRAI::hier::PatchLevel& level, Ids const& ids,
+                               std::map<ProbeKey, double> const& hook)
+{
+    std::map<std::string, std::shared_ptr<SAMRAI::hier::Patch>> byBox;
+    for (auto& patch : level)
+        byBox[str(patch->getBox())] = patch;
+    std::size_t same = 0, differ = 0;
+    std::string firstDiff;
+    for (auto const& [key, v] : hook)
+    {
+        auto const& [boxStr, comp, i, j] = key;
+        forEachShadowComponent<T>(
+            *byBox.at(boxStr), ids,
+            [&](std::string const&, std::string const& c, auto& field, auto const& layout) {
+                if (c != comp)
+                    return;
+                auto const f = field(layout.AMRToLocal(core::Point<int, dim>{i, j}));
+                bool const eq
+                    = std::bit_cast<std::uint64_t>(f) == std::bit_cast<std::uint64_t>(v);
+                eq ? ++same : ++differ;
+                if (!eq && firstDiff.empty())
+                    firstDiff = comp + "@(" + std::to_string(i) + "," + std::to_string(j) + ")";
+            },
+            [](std::string const&) {});
+    }
+    return "hookVsFinal same=" + std::to_string(same) + " differ=" + std::to_string(differ)
+           + (firstDiff.empty() ? "" : " first=" + firstDiff);
+}
+
+// call order inside one schedule, consecutive identical events collapsed
+void emitSequence(std::string const& head, Ids const& ids, std::size_t maxLines = 60)
+{
+    std::map<int, std::string> idName{
+        {ids.mB, "B"}, {ids.mRho, "rho"}, {ids.mRhoV, "rhoV"}, {ids.mEtot, "Etot"}, {ids.part, "particles"}};
+    std::vector<std::pair<std::string, int>> seq;
+    for (auto const& e : g_log)
+    {
+        std::string tok = e.kind == "refine" ? "refine(" + idName[e.dstId] + ")" : e.kind;
+        tok += " fineRes=L" + std::to_string(e.fineLevel) + " patch=" + str(makeBox(e.patch));
+        if (e.kind != "refine")
+            tok += " fill=" + e.fineBox;
+        if (!seq.empty() && seq.back().first == tok)
+            ++seq.back().second;
+        else
+            seq.push_back({tok, 1});
+    }
+    emit(head + " sequence (" + std::to_string(g_log.size()) + " events)");
+    std::size_t n = 0;
+    for (auto const& [tok, k] : seq)
+    {
+        if (n++ >= maxLines)
+        {
+            emit("    ...");
+            break;
+        }
+        emit("    " + tok + (k > 1 ? " x" + std::to_string(k) : ""));
+    }
+}
+
+// F5a: L0 -> L1 shadow ghost schedule, the four shadow items together (non-recursive)
+template<typename T>
+void runF5a(Layout const& lay)
+{
+    auto const& ids = idsFor<T>();
+    Ops<T> ops;
+    g_shape = FieldShape::quadratic;
+    auto h  = makeHierarchy(lay.periodicX);
+    makeLevel(h, 0, {{0, nCellsL0 - 1, 0, nCellsL0 - 1}});
+    makeLevel(h, 1, lay.l1);
+    auto& l0 = *h.hier->getPatchLevel(0);
+    auto& l1 = *h.hier->getPatchLevel(1);
+    allocate(l0, shadowIds(ids));
+    allocate(l1, shadowIds(ids));
+    for (auto id : shadowIds(ids))
+    {
+        setAnalytic<T>(l0, id);
+        setAnalytic<T>(l1, id, /*ghostsToNaN=*/true);
+    }
+    SAMRAI::xfer::RefineAlgorithm ghost;
+    ghost.registerRefine(ids.mB, ids.mB, ids.mB, ops.mB, ops.tfNonOverwrite);
+    ghost.registerRefine(ids.mRho, ids.mRho, ids.mRho, ops.mScalar, ops.fNonOverwrite);
+    ghost.registerRefine(ids.mRhoV, ids.mRhoV, ids.mRhoV, ops.mVec, ops.tfNonOverwrite);
+    ghost.registerRefine(ids.mEtot, ids.mEtot, ids.mEtot, ops.mScalar, ops.fNonOverwrite);
+    auto probe = std::make_shared<ShadowProbeStrategy<T>>(
+        ids, 1, lay.periodicX, ops.mhdStrategy(ids.mB, "f5a.strat"));
+
+    g_log.clear();
+    ghost.createSchedule(h.hier->getPatchLevel(1), 0, h.hier, probe.get())->fillData(0.);
+
+    auto const head = "F5a layout=" + lay.name + " interp=" + std::to_string(T::interp_order);
+    emitProbe(head, *probe);
+    emit(head + " " + compareHookToFinal<T>(l1, ids, probe->hookValues));
+    for (auto [id, name] : std::vector<std::pair<int, std::string>>{
+             {ids.mB, "B"}, {ids.mRho, "rho"}, {ids.mRhoV, "rhoV"}, {ids.mEtot, "Etot"}})
+        emit(head + " after fillData " + name + " (ghost nodes): "
+             + str(checkAnalytic<T>(l1, id, lay.periodicX, /*ghostsOnly=*/true)));
+    if (lay.name == "1_min_nesting" || lay.name == "2_abutting_L1_junction")
+        emitSequence(head, ids);
+}
+
+// F5b: L2 level-ghost particle schedule at buffer b, shadow items co-registered in the same
+// RefineAlgorithm; shadow ids allocated on L2 or not
+template<typename T>
+void runF5b(Layout const& lay, int b, bool shadowOnL2)
+{
+    auto const& ids = idsFor<T>();
+    Ops<T> ops;
+    g_shape = FieldShape::quadratic;
+    auto h  = makeHierarchy(lay.periodicX);
+    makeLevel(h, 0, {{0, nCellsL0 - 1, 0, nCellsL0 - 1}});
+    makeLevel(h, 1, lay.l1);
+    makeLevel(h, 2, l2Boxes(lay, b));
+    auto& l0 = *h.hier->getPatchLevel(0);
+    auto& l1 = *h.hier->getPatchLevel(1);
+    auto& l2 = *h.hier->getPatchLevel(2);
+    allocate(l0, shadowIds(ids));
+    allocate(l0, {ids.part}); // empty: src of the particle item in the recursion
+    allocate(l1, shadowIds(ids));
+    allocate(l1, {ids.part});
+    for (auto id : shadowIds(ids))
+    {
+        setAnalytic<T>(l0, id);
+        setAnalytic<T>(l1, id); // L1 shadow ghosts valid, as after the L1 shadow ghost fill
+    }
+    fillDomainParticles<T>(l1, ids.part);
+    allocate(l2, {ids.part});
+    if (shadowOnL2)
+    {
+        allocate(l2, shadowIds(ids));
+        for (auto id : shadowIds(ids))
+            setNaN<T>(l2, id);
+    }
+
+    SAMRAI::xfer::RefineAlgorithm algo;
+    algo.registerRefine(ids.part, ids.part, ids.part, ops.pLevelGhostOld);
+    algo.registerRefine(ids.mB, ids.mB, ids.mB, ops.mB, ops.tfNonOverwrite);
+    algo.registerRefine(ids.mRho, ids.mRho, ids.mRho, ops.mScalar, ops.fNonOverwrite);
+    algo.registerRefine(ids.mRhoV, ids.mRhoV, ids.mRhoV, ops.mVec, ops.tfNonOverwrite);
+    algo.registerRefine(ids.mEtot, ids.mEtot, ids.mEtot, ops.mScalar, ops.fNonOverwrite);
+    auto probe = std::make_shared<ShadowProbeStrategy<T>>(
+        ids, 2, lay.periodicX, ops.mhdStrategy(ids.mB, "f5b.strat"));
+
+    auto const head = "F5b layout=" + lay.name + " interp=" + std::to_string(T::interp_order)
+                      + " b=" + std::to_string(b)
+                      + (shadowOnL2 ? " shadowOnL2=allocated" : " shadowOnL2=absent");
+    emit(head + " start");
+    g_log.clear();
+    algo.createSchedule(std::make_shared<SAMRAI::xfer::PatchLevelBorderFillPattern>(),
+                        h.hier->getPatchLevel(2), nullptr, 1, h.hier, probe.get())
+        ->fillData(0.);
+    auto const s = summarize();
+    emit(head + " ran: deepestCoarse=L" + std::to_string(s.deepestCoarse)
+         + " refineFromL0=" + std::to_string(s.nRefineFromL0) + "/" + std::to_string(s.nRefine)
+         + " | L2 levelGhostOld " + str(countParticles<T>(l2, ids.part, true, lay.periodicX)));
+    emitProbe(head, *probe);
+    emit(head + " shadow allocated on L2 after fillData: "
+         + std::string(l2.checkAllocated(ids.mB) ? "yes" : "no"));
+    if (shadowOnL2)
+    {
+        emit(head + " " + compareHookToFinal<T>(l2, ids, probe->hookValues));
+        emit(head + " after fillData B (L2 ghost nodes): "
+             + str(checkAnalytic<T>(l2, ids.mB, lay.periodicX, true)));
+    }
+    emitSequence(head, ids, 200);
+}
 } // namespace
 
 // ================================================================================================
@@ -1667,6 +1997,23 @@ TEST(CouplingShadowFeasibility, Q6_sharedGhostBitwise)
     auto const all = layouts();
     runQ6<Types<2>>(all[1]); // abutting
     runQ6<Types<2>>(all[4]); // overlapping
+}
+
+TEST(CouplingShadowFeasibility, F5a_hookReadsShadowGhostFill)
+{
+    for (auto const& lay : layouts())
+        runF5a<Types<2>>(lay);
+}
+
+TEST(CouplingShadowFeasibility, F5b_hookReadsShadowInRecursion_allocatedOnL2)
+{
+    runF5b<Types<2>>(layouts()[0], 1, true);
+    runF5b<Types<2>>(layouts()[1], 1, true);
+}
+
+TEST(CouplingShadowFeasibility, F5b_hookReadsShadowInRecursion_absentOnL2)
+{
+    runF5b<Types<2>>(layouts()[0], 1, false);
 }
 
 int main(int argc, char** argv)
