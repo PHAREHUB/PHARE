@@ -16,6 +16,8 @@ template<bool Hall>
 class HLLD
 {
 public:
+    constexpr static bool supports_poynting_flux_from_ct = false;
+
     HLLD(double const gamma)
         : gamma_{gamma}
     {

@@ -54,10 +54,13 @@ auto getGrow(int const nghosts)
 struct GodunovInfo : public OhmInfo
 {
     double const gamma;
+    bool const poynting_flux_from_ct;
 
     GodunovInfo static FROM(initializer::PHAREDict const& dict)
     {
-        return {{OhmInfo::FROM(dict)}, dict["heat_capacity_ratio"].template to<double>()};
+        return {{OhmInfo::FROM(dict)},
+                dict["heat_capacity_ratio"].template to<double>(),
+                cppdict::get_value(dict, "poynting_flux_from_ct", false)};
     }
 };
 
@@ -82,6 +85,9 @@ public:
 
     constexpr static auto Hall = Equations::hall;
 
+    constexpr static bool supports_poynting_flux_from_ct
+        = RiemannSolver::supports_poynting_flux_from_ct;
+
     static_assert(GridLayout::options.field_ghost_width >= Reconstruction_t::nghosts + 1,
                   "MHD ghost width too small for the reconstruction stencil plus ampere's layer");
 
@@ -96,7 +102,23 @@ public:
     }
 
     template<typename State, typename Fluxes>
-    void operator()(auto& ct_state, State& state, Fluxes& fluxes)
+    void operator()(auto& ct_state, auto const& dissipative_electric_state, State& state,
+                    Fluxes& fluxes)
+    {
+        if constexpr (supports_poynting_flux_from_ct)
+            if (poynting_flux_from_ct)
+                return fluxes_<true>(ct_state, dissipative_electric_state, state, fluxes);
+
+        fluxes_<false>(ct_state, dissipative_electric_state, state, fluxes);
+    }
+
+    bool isResistive() const { return is_resistive_; }
+    bool isHyperResistive() const { return is_hyper_resistive_; }
+
+private:
+    template<bool poynting_flux_from_ct, typename State, typename Fluxes>
+    void fluxes_(auto& ct_state, auto const& dissipative_electric_state, State& state,
+                 Fluxes& fluxes)
     {
         constexpr auto directions = getDirections<dimension>();
 
@@ -121,8 +143,8 @@ public:
                         auto const& j = std::forward_as_tuple(jL, jR);
 
                         auto const& [fL, fR] = for_N<2, for_N_R_mode::make_tuple>([&](auto i) {
-                            return equations_.template compute<direction>(std::get<i>(u),
-                                                                          std::get<i>(j));
+                            return equations_.template compute<direction, poynting_flux_from_ct>(
+                                std::get<i>(u), std::get<i>(j));
                         });
 
                         fluxes.template get_dir<direction>({indices...})
@@ -134,7 +156,8 @@ public:
                     else
                     {
                         auto const& [fL, fR] = for_N<2, for_N_R_mode::make_tuple>([&](auto i) {
-                            return equations_.template compute<direction>(std::get<i>(u));
+                            return equations_.template compute<direction, poynting_flux_from_ct>(
+                                std::get<i>(u));
                         });
 
                         fluxes.template get_dir<direction>({indices...})
@@ -144,13 +167,58 @@ public:
                                                           {indices...});
                     }
                 });
+
+            if constexpr (!poynting_flux_from_ct)
+                if (is_resistive_ || is_hyper_resistive_)
+                    layout_.evalOnBox(
+                        fluxes.template expose_centering<direction>(), [&](auto&... indices) {
+                            auto F              = fluxes.template get_dir<direction>({indices...});
+                            auto const [Et, Bt] = transverse_on_face_<direction>(
+                                dissipative_electric_state.E(), state.B, {indices...});
+                            equations_.template dissipative_contributions<direction>(Et, Bt, F.B,
+                                                                                     F.Etot());
+                        });
         });
     }
 
-    bool isResistive() const { return is_resistive_; }
-    bool isHyperResistive() const { return is_hyper_resistive_; }
+    template<auto direction>
+    auto transverse_on_face_(auto const& E, auto const& B, MeshIndex<dimension> idx) const
+    {
+        auto constexpr nan = std::numeric_limits<double>::quiet_NaN();
 
-private:
+        auto const& Ex = E(Component::X);
+        auto const& Ey = E(Component::Y);
+        auto const& Ez = E(Component::Z);
+        auto const& Bx = B(Component::X);
+        auto const& By = B(Component::Y);
+        auto const& Bz = B(Component::Z);
+
+        if constexpr (direction == Direction::X)
+            return std::make_pair(
+                PerIndexVector<double>{
+                    nan, GridLayout::template project<Scalar::Ey, Scalar::Bx>(Ey, idx),
+                    GridLayout::template project<Scalar::Ez, Scalar::Bx>(Ez, idx)},
+                PerIndexVector<double>{
+                    nan, GridLayout::template project<Scalar::By, Scalar::Bx>(By, idx),
+                    GridLayout::template project<Scalar::Bz, Scalar::Bx>(Bz, idx)});
+        else if constexpr (direction == Direction::Y)
+            return std::make_pair(
+                PerIndexVector<double>{
+                    GridLayout::template project<Scalar::Ex, Scalar::By>(Ex, idx), nan,
+                    GridLayout::template project<Scalar::Ez, Scalar::By>(Ez, idx)},
+                PerIndexVector<double>{
+                    GridLayout::template project<Scalar::Bx, Scalar::By>(Bx, idx), nan,
+                    GridLayout::template project<Scalar::Bz, Scalar::By>(Bz, idx)});
+        else
+            return std::make_pair(
+                PerIndexVector<double>{
+                    GridLayout::template project<Scalar::Ex, Scalar::Bz>(Ex, idx),
+                    GridLayout::template project<Scalar::Ey, Scalar::Bz>(Ey, idx), nan},
+                PerIndexVector<double>{
+                    GridLayout::template project<Scalar::Bx, Scalar::Bz>(Bx, idx),
+                    GridLayout::template project<Scalar::By, Scalar::Bz>(By, idx), nan});
+    }
+
     GridLayout layout_;
     bool const is_resistive_;
     bool const is_hyper_resistive_;
