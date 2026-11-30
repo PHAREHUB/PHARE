@@ -66,12 +66,61 @@ TEST(KahanTimeStamper, staysContinuousWhenDtChanges)
 
 TEST(KahanTimeStamper, seedsFromANonZeroInitTime)
 {
-    // this is the restart case: TimeStamperFactory always seeds init_time at 0 and relies on the
-    // first call resetting dt_, but the class itself supports a nonzero seed
+    // this is the restart case when the restart file saved no stamper state: the stamper counts
+    // from the restored time
     KahanTimeStamper stamper{0.1, /*init_time=*/5.0};
 
     EXPECT_DOUBLE_EQ(stamper += 0.1, 5.1);
     EXPECT_DOUBLE_EQ(stamper += 0.1, 5.2);
+}
+
+
+// a run takes n steps, saves its stamper, and a second stamper resumes from that state at the
+// time the first one reached: both must then give the same doubles, step after step
+template<typename Stamper>
+void expect_resumed_times_equal_continuous_ones(double const dt, std::size_t const n_before,
+                                                std::size_t const n_after)
+{
+    Stamper continuous{dt};
+    double restored_time = 0;
+    for (std::size_t i = 0; i < n_before; ++i)
+        restored_time = (continuous += dt);
+
+    Stamper resumed{dt, restored_time};
+    ASSERT_TRUE(resumed.resume(continuous.state(), restored_time));
+
+    for (std::size_t i = 0; i < n_after; ++i)
+        EXPECT_EQ(resumed += dt, continuous += dt) << "step " << n_before + i + 1;
+    EXPECT_EQ(resumed.steps(), n_after);
+}
+
+TEST(ConstantTimeStamper, resumedGivesTheContinuousTimes)
+{
+    // 0.01 * 251 != 2.5 + 0.01: counting from the restored time would part at the first step
+    expect_resumed_times_equal_continuous_ones<ConstantTimeStamper>(0.01, 250, 250);
+    expect_resumed_times_equal_continuous_ones<ConstantTimeStamper>(0.001, 9, 12);
+}
+
+TEST(KahanTimeStamper, resumedGivesTheContinuousTimes)
+{
+    expect_resumed_times_equal_continuous_ones<KahanTimeStamper>(0.01, 250, 250);
+}
+
+TEST(ConstantTimeStamper, countsFromTheRestoredTimeWithoutAMatchingState)
+{
+    ConstantTimeStamper continuous{0.01};
+    for (int i = 0; i < 250; ++i)
+        continuous += 0.01;
+
+    // a new dt: the saved steps do not apply
+    ConstantTimeStamper newDt{0.05, 2.5};
+    EXPECT_FALSE(newDt.resume(continuous.state(), 2.5));
+    EXPECT_EQ(newDt += 0.05, 2.5 + 0.05 * 1);
+
+    // a restored time the saved state does not reach
+    ConstantTimeStamper elsewhere{0.01, 3.0};
+    EXPECT_FALSE(elsewhere.resume(continuous.state(), 3.0));
+    EXPECT_EQ(elsewhere += 0.01, 3.0 + 0.01 * 1);
 }
 
 TEST(DtBetween, fromZero)

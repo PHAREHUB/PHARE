@@ -25,6 +25,7 @@
 
 #include "restarts/restarts.hpp"
 #include "simulator/simulator_def.hpp"
+#include "simulator/time_stamper_restart.hpp"
 
 #include <stdexcept>
 #include <vector>
@@ -180,6 +181,7 @@ private:
     solver::MHDSimState<opts> mhd_;
 
     std::unique_ptr<PHARE::core::ITimeStamper> timeStamper;
+    std::unique_ptr<simulator::TimeStamperRestart> timeStamperRestart; // after timeStamper
     std::unique_ptr<PHARE::diagnostic::IDiagnosticsManager> dMan;
     std::unique_ptr<PHARE::restarts::IRestartsManager> rMan;
 
@@ -295,10 +297,14 @@ void Simulator<opts>::finalize_init(initializer::PHAREDict const& dict)
 
     integrator_ = std::make_unique<Integrator>(dict, hierarchy_, multiphysInteg_, multiphysInteg_,
                                                loadBalancer, finalTime_, lb_info, lbm_id);
-    timeStamper = core::TimeStamperFactory::create(dict["simulation"]);
-
     startTime_   = integrator_->currentTime();
     currentTime_ = startTime_;
+
+    // a restarted run takes the times the run it continues would have taken
+    timeStamper = core::TimeStamperFactory::create(dict["simulation"], startTime_);
+    if (auto const saved = simulator::TimeStamperRestart::read())
+        std::ignore = timeStamper->resume(*saved, startTime_);
+    timeStamperRestart = std::make_unique<simulator::TimeStamperRestart>(*timeStamper);
 
     // check SAMRAI and PHARE's time consistency after a restart
     if (auto const phareStartTime = cppdict::get_value(dict, "simulation/start_time", startTime_);
@@ -583,7 +589,7 @@ double Simulator<opts>::advance()
             dt_                     = last ? remaining : stable;
         }
 
-        auto const stamped = startTime_ + ((*timeStamper) += dt_);
+        auto const stamped = (*timeStamper) += dt_;
         if (timeStepType_ == core::TimeStepType::constant)
             last = timeStamper->steps() == static_cast<std::size_t>(timeStepNbr_);
 

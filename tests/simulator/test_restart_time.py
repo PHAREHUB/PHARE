@@ -145,8 +145,8 @@ class RestartTimeTest(RecordingTest):
             dict(restart_time=0.300004), time_step=0.1, time_step_nbr=3
         )
         self.assertEqual(tB[0], tA[3])
-        self.assertEqual(len(tB), 4)
-        self.assert_ulp_close(tB, tA[3:])
+        # the restarted run takes the very times the run it continues took
+        self.assertEqual(list(tB), list(tA[3:]))
 
     def test_constant_restart_with_new_dt(self):
         tA = self.run_recording(dict(timestamps=[0.3]), **CONSTANT)
@@ -160,7 +160,8 @@ class RestartTimeTest(RecordingTest):
         tB = self.run_recording(dict(restart_time="auto"), **ADAPTIVE)
         self.assertIn(tB[0], tA)
         self.assertEqual(tB[-1], 1.0)
-        self.assert_ulp_close(tB, tA[tA.index(tB[0]) :])
+        # the restarted run takes the very times the run it continues took
+        self.assertEqual(list(tB), list(tA[tA.index(tB[0]) :]))
 
     def test_adaptive_to_constant_restart(self):
         tA = self.run_recording(dict(timestamps=[0.5]), **ADAPTIVE)
