@@ -49,8 +49,18 @@ class DataWranglerTest(unittest.TestCase):
         # level 0 has no level ghosts, each patch holds the particles loaded in its cells
         hier = hierarchy_from_sim(self.simulator, qty="particles", pop="protons")
         for patch in hier.level(0).patches:
-            particles = patch.patch_datas["protons_particles"].dataset
-            self.assertEqual(particles.size(), ppc * patch.box.nCells())
+            pdata = patch.patch_datas["protons_particles"]
+            # particle layout: interp 1 has 1 ghost, a field layout would have 2
+            self.assertEqual(list(pdata.layout.ghosts_nbr), [1] * ndim)
+            self.assertEqual(pdata.dataset.size(), ppc * patch.box.nCells())
+
+        # flux getters take the population
+        hier = hierarchy_from_sim(self.simulator, qty="flux_x", pop="protons")
+        self.assertGreater(len(hier.level(0).patches), 0)
+        for patch in hier.level(0).patches:
+            self.assertTrue(np.isfinite(patch.patch_datas["flux_x"].dataset).all())
+        with self.assertRaisesRegex(ValueError, "must specify pop argument for flux"):
+            hierarchy_from_sim(self.simulator, qty="flux_x")
 
     def test_1d(self):
         for interp in range(1, 4):
