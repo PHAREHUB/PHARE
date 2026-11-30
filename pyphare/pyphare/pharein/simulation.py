@@ -670,6 +670,19 @@ def check_mhd_parameters(**kwargs):
     return reconstruction, limiter, riemann, mhd_timestepper
 
 
+def check_poynting_flux_from_ct(**kwargs):
+    poynting_flux_from_ct = kwargs.get("poynting_flux_from_ct", False)
+    if type(poynting_flux_from_ct) is not bool:
+        raise ValueError(
+            f"Error: poynting_flux_from_ct must be a bool, got {poynting_flux_from_ct!r}"
+        )
+    if poynting_flux_from_ct and kwargs.get("riemann") == "HLLD":
+        raise ValueError(
+            "Error: poynting_flux_from_ct=True is not available with riemann='HLLD'"
+        )
+    return poynting_flux_from_ct
+
+
 def check_refinement_operator(**kwargs):
     """Selects the field-refinement (prolongation) operator order.
 
@@ -728,6 +741,7 @@ def checker(func):
             "limiter",
             "riemann",
             "mhd_timestepper",
+            "poynting_flux_from_ct",
             "refinement_order",
         ]
 
@@ -827,6 +841,8 @@ def checker(func):
         kwargs["limiter"] = limiter
         kwargs["riemann"] = riemann
         kwargs["mhd_timestepper"] = mhd_timestepper
+
+        kwargs["poynting_flux_from_ct"] = check_poynting_flux_from_ct(**kwargs)
 
         kwargs["model_options"] = check_model_options(**kwargs)
 
@@ -1150,6 +1166,7 @@ class Simulation:
         * **eta** (``float``), default=0.0, MHD resistivity.
         * **nu** (``float``), default=0.0, MHD hyper-resistivity.
         * **hall** (``bool``), default=False, whether the Hall term is included in the MHD Ohm's law.
+        * **poynting_flux_from_ct** (``bool``), default=False, takes the magnetic energy flux from the constrained-transport electric field (E×B) instead of the Riemann solver. Not available with riemann="HLLD".
         * **reconstruction** (``str``), spatial reconstruction scheme used by the MHD finite-volume solver (e.g. "WENOZ").
         * **limiter** (``str``), slope limiter used with the reconstruction scheme (e.g. "None").
         * **riemann** (``str``), Riemann solver used at cell interfaces (e.g. "Rusanov").
