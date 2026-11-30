@@ -2,7 +2,7 @@
 #define PHARE_CORE_MODELS_EXTERNAL_FIELD_STATE_HPP
 
 #include "core/def.hpp"
-#include "core/utilities/types.hpp"
+#include "core/utilities/logic.hpp"
 
 #include <cstddef>
 #include <stdexcept>

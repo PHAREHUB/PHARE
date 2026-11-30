@@ -3,7 +3,7 @@
 
 #include "core/models/external_field_updater.hpp"
 #include "core/utilities/point/point.hpp"
-#include "core/utilities/types.hpp"
+#include "core/utilities/meta/for_N.hpp"
 
 namespace PHARE::core
 {
