@@ -10,7 +10,8 @@ For every new helper, type, free function or loop, search the repository for an
 existing equivalent before accepting it. Look first in:
 - `src/core/def.hpp`: `core::isUsable(...)`, `core::isSettable(...)`, `NO_DISCARD`;
 - `src/core/utilities/`: `box/`, `point/`, `index/`, `range/`, `meta/`,
-  `algorithm.hpp`, `types.hpp`, `span.hpp`, `indexer.hpp`, `cellmap.hpp`;
+  `algorithm.hpp`, `array.hpp`, `numeric.hpp`, `strings.hpp`, `tuple.hpp`, `logic.hpp`,
+  `constants.hpp`, `env.hpp`, `span.hpp`, `indexer.hpp`, `cellmap.hpp`;
 - `src/amr/utilities/box/`, and the `core/data/` types (`GridLayout`, `NdArray`,
   fields, `ParticleArray`);
 - Python: `pyphare/pyphare/core/` (`box.py`, `gridlayout.py`, `operators.py`,
