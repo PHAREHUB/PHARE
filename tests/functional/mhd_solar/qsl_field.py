@@ -94,6 +94,69 @@ def vector_potential(x, y, z, sources):
     return a
 
 
+def bz_and_gradient_on_plate(x, y, sources):
+    """b_z, d(b_z)/dx and d(b_z)/dy on the plane z = 0."""
+    x, y = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(y, dtype=float))
+    bz = np.zeros(x.shape)
+    dbz_dx = np.zeros(x.shape)
+    dbz_dy = np.zeros(x.shape)
+    for F, (x0, y0, z0) in sources:
+        X, Y, Z = x - x0, y - y0, -z0
+        r2 = X * X + Y * Y + Z * Z
+        bz += F * Z / r2**1.5
+        dbz_dx += -3.0 * F * Z * X / r2**2.5
+        dbz_dy += -3.0 * F * Z * Y / r2**2.5
+    return bz, dbz_dx, dbz_dy
+
+
+class Twist:
+    """
+    The twisting motion of the paper (its Eqs. 14-15), applied to the inner positive polarity:
+
+        u = grad(psi) x z,   psi = psi0 tanh(a1 bz^2) tanh^4(a2 bz^2)
+
+    The flow follows the contours of b_z on the plate, so it does not change b_z there. psi
+    depends on b_z^2 only, so the same formula would also twist the other three polarities:
+    the negative ones are left out by keeping b_z > 0 (psi and many of its derivatives vanish
+    on the inversion line), the outer positive one by a smooth cut in x placed where psi is
+    negligible. psi0 is set so that the largest speed is `speed`.
+
+    The motion is switched on by the ramp of the paper, 1/2 tanh[2 (t - 10) / 3] + 1/2.
+    """
+
+    A1 = 9e-4
+    A2 = 3e-3
+    X_CUT = 0.15
+    X_CUT_WIDTH = 0.03
+    T_RAMP = 10.0
+    RAMP_WIDTH = 1.5
+
+    def __init__(self, sources, speed=1.5e-3, t_ramp=None, ramp_width=None):
+        self.sources = sources
+        self.t_ramp = self.T_RAMP if t_ramp is None else t_ramp
+        self.ramp_width = self.RAMP_WIDTH if ramp_width is None else ramp_width
+        self.psi0 = 1.0
+        x = np.linspace(BOX_LOWER[0], BOX_UPPER[0], 1301)
+        y = np.linspace(BOX_LOWER[1], BOX_UPPER[1], 821)
+        ux, uy = self.velocity(*np.meshgrid(x, y, indexing="ij"))
+        self.psi0 = speed / np.sqrt(ux**2 + uy**2).max()
+
+    def ramp(self, t):
+        return 0.5 * np.tanh((t - self.t_ramp) / self.ramp_width) + 0.5
+
+    def velocity(self, x, y):
+        """(ux, uy) on the plate at full speed (ramp = 1), paper coordinates."""
+        bz, dbz_dx, dbz_dy = bz_and_gradient_on_plate(x, y, self.sources)
+        b2 = bz * bz
+        t1, t2 = np.tanh(self.A1 * b2), np.tanh(self.A2 * b2)
+        dpsi_db = self.psi0 * (
+            2.0 * self.A1 * bz * (1.0 - t1 * t1) * t2**4
+            + t1 * 4.0 * t2**3 * (1.0 - t2 * t2) * 2.0 * self.A2 * bz
+        )
+        mask = np.where(bz > 0, 1.0, 0.0) * 0.5 * (1.0 - np.tanh((x - self.X_CUT) / self.X_CUT_WIDTH))
+        return mask * dpsi_db * dbz_dy, -mask * dpsi_db * dbz_dx
+
+
 # height of the hyperbolic flux tube on the axis x = y = 0 (where Q is largest), computed by
 # tracing the field lines of the analytic field
 HFT_HEIGHT = {150: 0.149, 120: 0.169}

@@ -12,6 +12,11 @@ environment variables so the same script serves the baseline, the tests and the 
   QSL_WALLS        boundary type of the six faces (default "reflective")
   QSL_SPLIT        1 (default): the four-source field is the external field B0 and the solver
                    evolves the rest; 0: the solver evolves the whole field
+  QSL_RIEMANN      Riemann solver (default HLLD: it keeps a density gradient at rest, which
+                   Rusanov and HLL diffuse)
+  QSL_DRIVER       "none" (default) or "twist": the twisting motion of the paper on the bottom
+                   plate, at QSL_SPEED (default 1.5e-3, 0.75 % of the Alfven speed), switched on
+                   around QSL_T_RAMP (default 10) over QSL_RAMP_WIDTH (default 1.5)
   QSL_NDUMPS       number of outputs (default 5)
   QSL_DIR          output directory
 """
@@ -40,6 +45,11 @@ ndumps = int(os.environ.get("QSL_NDUMPS", 5))
 diag_dir = os.environ.get("QSL_DIR", f"phare_outputs/qsl_{angle}_beta{beta_hft:g}")
 cfl = float(os.environ.get("QSL_CFL", 0.4))
 split = os.environ.get("QSL_SPLIT", "1") == "1"  # B = B0 (the four sources) + evolved B1
+riemann = os.environ.get("QSL_RIEMANN", "HLLD")
+driver = os.environ.get("QSL_DRIVER", "none")
+speed = float(os.environ.get("QSL_SPEED", 1.5e-3))
+t_ramp = float(os.environ.get("QSL_T_RAMP", 10.0))
+ramp_width = float(os.environ.get("QSL_RAMP_WIDTH", 1.5))
 
 sources = qf.SOURCES[angle]
 gamma = 5.0 / 3.0
@@ -87,6 +97,26 @@ def pressure(x, y, z):
     return p0 + 0.0 * x
 
 
+def boundaries():
+    """Six walls of the same type; the bottom one is the driven line-tied plate if asked."""
+    faces = {f"{d}{side}": {"type": walls} for d in "xyz" for side in ("lower", "upper")}
+    if driver == "twist":
+        twist = qf.Twist(sources, speed=speed, t_ramp=t_ramp, ramp_width=ramp_width)
+
+        def ux(x, y, z, t):
+            xp, yp, _ = paper(x, y, z)
+            return twist.ramp(t) * twist.velocity(xp, yp)[0]
+
+        def uy(x, y, z, t):
+            xp, yp, _ = paper(x, y, z)
+            return twist.ramp(t) * twist.velocity(xp, yp)[1]
+
+        faces["zlower"] = {"type": "line-tied", "velocity": (ux, uy, 0.0)}
+    elif driver != "none":
+        raise ValueError(f"unknown QSL_DRIVER {driver}")
+    return faces
+
+
 def config():
     timestamps = np.linspace(0, final_time, ndumps + 1)
     sim = ph.Simulation(
@@ -107,13 +137,11 @@ def config():
         gamma=gamma,
         reconstruction="Linear",
         limiter="VanLeer",
-        riemann="Rusanov",
+        riemann=riemann,
         mhd_timestepper="TVDRK2",
         hall=False,
         model_options=["MHDModel"],
-        domain_boundaries={
-            f"{d}{side}": {"type": walls} for d in "xyz" for side in ("lower", "upper")
-        },
+        domain_boundaries=boundaries(),
     )
 
     if split:
