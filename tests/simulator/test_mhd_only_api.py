@@ -80,6 +80,34 @@ class MHDOnlyAPITest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mhd_simulation(refined_particle_nbr=nbr)
 
+    def test_poynting_flux_from_ct_defaults_to_false(self):
+        self.assertIs(mhd_simulation().poynting_flux_from_ct, False)
+
+    def test_poynting_flux_from_ct_true_is_kept(self):
+        sim = mhd_simulation(poynting_flux_from_ct=True)
+        self.assertIs(sim.poynting_flux_from_ct, True)
+
+    def test_poynting_flux_from_ct_must_be_bool(self):
+        for value in (1, "true", np.True_):
+            with self.assertRaises(ValueError):
+                mhd_simulation(poynting_flux_from_ct=value)
+
+    def test_poynting_flux_from_ct_rejects_hlld(self):
+        ph.global_vars.sim = None
+        with self.assertRaises(ValueError):
+            ph.Simulation(
+                time_step=0.001,
+                time_step_nbr=1,
+                cells=cells,
+                dl=dl,
+                model_options=["MHDModel"],
+                reconstruction="Constant",
+                limiter="None",
+                riemann="HLLD",
+                mhd_timestepper="TVDRK2",
+                poynting_flux_from_ct=True,
+            )
+
     def test_single_patch_for_LO(self):
         """regression: this used to build a GridLayout with no ghosts_nbr, which an
         MHD-only run cannot derive from its (absent) interp_order"""
