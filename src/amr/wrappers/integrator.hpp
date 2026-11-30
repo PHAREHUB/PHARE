@@ -15,6 +15,8 @@
 #include <SAMRAI/hier/IntVector.h>
 #include <SAMRAI/hier/PatchHierarchy.h>
 #include <SAMRAI/mesh/TileClustering.h>
+
+#include <sstream>
 #include <SAMRAI/mesh/BergerRigoutsos.h>
 #include <SAMRAI/mesh/GriddingAlgorithm.h>
 #include <SAMRAI/mesh/StandardTagAndInitialize.h>
@@ -33,6 +35,7 @@
 
 #include "amr/load_balancing/load_balancer_details.hpp"
 #include "amr/load_balancing/coarsest_rebalance_check.hpp"
+#include "amr/wrappers/regrid_cadence.hpp"
 
 
 namespace PHARE::amr
@@ -188,8 +191,22 @@ Integrator<_dimension>::Integrator(
         }
 
         if (clustering_type == "tile")
+        {
+            // EXPERIMENT (#1439): PHARE_TILE_SIZE ("4" or "8,4") overrides SAMRAI's default (8)
+            std::shared_ptr<SAMRAI::tbox::Database> tileDB
+                = std::make_shared<SAMRAI::tbox::MemoryDatabase>("TileClustering");
+            if (auto const* ts = std::getenv("PHARE_TILE_SIZE"))
+            {
+                std::vector<int> sizes;
+                std::stringstream ss{ts};
+                for (std::string v; std::getline(ss, v, ',');)
+                    sizes.push_back(std::stoi(v));
+                sizes.resize(dimension, sizes.back());
+                tileDB->putIntegerVector("tile_size", sizes);
+            }
             return std::make_shared<SAMRAI::mesh::TileClustering>(
-                SAMRAI::tbox::Dimension{dimension});
+                SAMRAI::tbox::Dimension{dimension}, tileDB);
+        }
 
         throw std::runtime_error(std::string{"Unknown clustering type "} + clustering_type);
     }();
@@ -224,8 +241,13 @@ Integrator<_dimension>::Integrator(
     db->putBool("read_on_restart", true);
 
 
+    auto cadence = std::make_shared<RegridCadenceGridding>(
+        gridding, hierarchy, tagAndInitStrategy.get(),
+        cppdict::get_value(dict, "simulation/time_step/value", 0.),
+        dict["simulation"]["AMR"]["tag_buffer"].template to<int>());
+
     timeRefIntegrator_ = std::make_shared<SAMRAI::algs::TimeRefinementIntegrator>(
-        "TimeRefinementIntegrator", db, hierarchy, timeRefLevelStrategy, gridding);
+        "TimeRefinementIntegrator", db, hierarchy, timeRefLevelStrategy, cadence);
 }
 
 template<std::size_t _dimension>

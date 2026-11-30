@@ -11,6 +11,7 @@
 #include "amr/physical_models/physical_model.hpp"
 #include "amr/solvers/solver.hpp"
 #include "amr/tagging/tagger.hpp"
+#include "amr/tagging/tag_filter.hpp"
 
 #include "core/logger.hpp"
 #include "core/utilities/algorithm.hpp"
@@ -115,8 +116,10 @@ namespace solver
             , fineLevelSubstepsMax_{isAdaptive_ ? dict["time_step"]["fine_level_substeps_max"]
                                                       .template to<int>()
                                                 : 0}
-            , level0DtShrinkMax_{
-                  isAdaptive_ ? dict["time_step"]["level0_dt_shrink_max"].template to<int>() : 0}
+            , level0DtShrinkMax_{isAdaptive_
+                                     ? dict["time_step"]["level0_dt_shrink_max"].template to<int>()
+                                     : 0}
+            , tagFilter_{dimension, nbrOfLevels_}
 
         {
             // auto mhdSolver = std::make_unique<SolverMHD<ResourcesManager>>(resourcesManager_);
@@ -397,7 +400,7 @@ namespace solver
 
 
         void applyGradientDetector(std::shared_ptr<SAMRAI::hier::PatchHierarchy> const& hierarchy,
-                                   int const levelNumber, double const /*error_data_time*/,
+                                   int const levelNumber, double const error_data_time,
                                    int const tag_index, bool const /*initialTime*/,
                                    bool const /*usesRichardsonExtrapolationToo*/) override
         {
@@ -410,6 +413,8 @@ namespace solver
                 auto& tagger = getTagger_(levelNumber);
                 tagger.tag(model, *patch, tag_index);
             }
+            if (tagFilter_.active())
+                tagFilter_(hierarchy, levelNumber, tag_index, error_data_time);
         }
 
 
@@ -771,6 +776,7 @@ namespace solver
         CFLNumbers const cfl_;
         int const fineLevelSubstepsMax_; //!< limit on the number of substeps of a fine level
         int const level0DtShrinkMax_;    //!< limit on the level 0 dt decrease during the run
+        amr::TagFilter tagFilter_; //!< EXPERIMENT #1439: drops isolated tags (PHARE_TAG_FILTER)
         double firstLevel0Dt_ = std::numeric_limits<double>::quiet_NaN(); //!< first L0 stable dt
 
 
