@@ -63,10 +63,10 @@ public:
         // where it time-interpolates at U2's own abscissa.
         double const stageTime = currentTime + 0.5 * (newTime - currentTime);
         TimeSetter{level, model, stageTime}(state2.rho, state2.rhoV, state2.Etot1, state2.B1);
+        model.updateExternalField(level, stageTime);
         bc.fillStateGhosts(state2, level, stageTime);
 
         // U2 = Euler(U2)
-        model.updateExternalField(level, stageTime);
         euler_(model, state2, state2, fluxes, sources, bc, level, currentTime, newTime);
 
         this->accumulateButcherFluxes_(model, state2.E, fluxes, sources, level, w11_);
