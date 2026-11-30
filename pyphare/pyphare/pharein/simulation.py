@@ -307,8 +307,24 @@ def check_refinement_boxes(ndim, **kwargs):
 
     refinement_boxes = as_list_per_level(refinement_boxes)
     domain_box = Box([0] * ndim, np.asarray(kwargs["cells"]) - 1)
+    periodic = np.asarray(kwargs.get("periodicities", [True] * ndim), dtype=bool)
+
+    def nesting_region(coarser, level_domain):
+        """
+        Where a refined box may sit inside a coarser one: nesting_buffer cells away from its
+        border, except on a wall of the domain, which a refined box may touch since there is
+        nothing coarser beyond it.
+        """
+        buffer = np.zeros(ndim, dtype=int) + nesting_buffer
+        on_lower_wall = ~periodic & (coarser.lower == level_domain.lower)
+        on_upper_wall = ~periodic & (coarser.upper == level_domain.upper)
+        return Box(
+            coarser.lower + np.where(on_lower_wall, 0, buffer),
+            coarser.upper - np.where(on_upper_wall, 0, buffer),
+        )
 
     boxes_per_level = {0: [domain_box]}
+    domain_per_level = {0: domain_box}
 
     for level_key, boxes in refinement_boxes.items():
         ilvl = int(level_key[1:])
@@ -316,6 +332,9 @@ def check_refinement_boxes(ndim, **kwargs):
         boxes_per_level[refined_level_number] = [
             boxm.refine(box, refinement_ratio) for box in boxes
         ]
+        domain_per_level[refined_level_number] = boxm.refine(
+            domain_per_level[ilvl], refinement_ratio
+        )
 
         if len(boxes) == 0:
             raise ValueError("Error - missing refinement boxes")
@@ -332,7 +351,9 @@ def check_refinement_boxes(ndim, **kwargs):
 
             coarse_nCell = 0
             for refined_coarser in refined_coarser_boxes:
-                intersection = box * boxm.shrink(refined_coarser, nesting_buffer)
+                intersection = box * nesting_region(
+                    refined_coarser, domain_per_level[ilvl]
+                )
                 coarse_nCell += 0 if intersection is None else intersection.nCells()
 
             if coarse_nCell != box.nCells():
@@ -655,6 +676,19 @@ def check_mhd_constants(**kwargs):
     return float(gamma), eta, nu
 
 
+def check_pressure_floor(**kwargs):
+    pressure_floor = kwargs.get("pressure_floor", 0.0)
+    if (
+        not isinstance(pressure_floor, (int, float))
+        or isinstance(pressure_floor, bool)
+        or not pressure_floor >= 0
+    ):
+        raise ValueError(
+            f"'pressure_floor' must be a non-negative scalar, got {pressure_floor!r}"
+        )
+    return float(pressure_floor)
+
+
 def check_mhd_terms(**kwargs):
     hall = kwargs.get("hall", False)
 
@@ -721,6 +755,7 @@ def checker(func):
             "max_mhd_level",
             "model_options",
             "gamma",
+            "pressure_floor",
             "eta",
             "nu",
             "hall",
@@ -814,6 +849,7 @@ def checker(func):
 
         gamma, eta, nu = check_mhd_constants(**kwargs)
         kwargs["gamma"] = gamma
+        kwargs["pressure_floor"] = check_pressure_floor(**kwargs)
         kwargs["eta"] = eta
         kwargs["nu"] = nu
 
@@ -1147,6 +1183,7 @@ class Simulation:
         * **model_options** (``str`` or ``list``), {"HybridModel" (default), "MHDModel"}, which physics this simulation evolves.
         * **max_mhd_level** (``int``), default=0, number of AMR levels evolved with MHD. Must be <= `max_nbr_levels`; for an MHD simulation it is typically set equal to `max_nbr_levels` (every level is MHD).
         * **gamma** (``float``), default=5/3, adiabatic index (heat capacity ratio) of the MHD fluid.
+        * **pressure_floor** (``float``), default=0.0 (no floor), lowest pressure of the MHD fluid. After each update, a cell whose pressure is under the floor gets the energy of the floor pressure, so energy is created there. A safety net for strongly magnetized plasmas, where the pressure is the small remainder of the energy once the magnetic and kinetic energies are removed and can come out negative; choose it well under the pressures of interest.
         * **eta** (``float``), default=0.0, MHD resistivity.
         * **nu** (``float``), default=0.0, MHD hyper-resistivity.
         * **hall** (``bool``), default=False, whether the Hall term is included in the MHD Ohm's law.

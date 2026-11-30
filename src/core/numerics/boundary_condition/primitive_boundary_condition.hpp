@@ -3,6 +3,7 @@
 
 #include "core/boundary/boundary_defs.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
+#include "core/def.hpp"
 #include "core/utilities/box/box.hpp"
 #include "core/utilities/box/box_spans.hpp"
 #include "core/utilities/point/point.hpp"
@@ -74,9 +75,9 @@ public:
     using wall_velocity_type               = WallVelocity<dimension>;
     using box_type                         = Box<std::uint32_t, dimension>;
 
-    explicit PrimitiveBoundaryCondition(
-        GhostVelocity const ghostVelocity,
-        std::shared_ptr<wall_velocity_type const> wallVelocity = nullptr)
+    explicit PrimitiveBoundaryCondition(GhostVelocity const ghostVelocity,
+                                        std::shared_ptr<wall_velocity_type const> wallVelocity
+                                        = nullptr)
         : ghostVelocity_{ghostVelocity}
         , wallVelocity_{std::move(wallVelocity)}
     {
@@ -146,9 +147,9 @@ private:
             coordinate.reserve(localGhostBox.size());
 
         for_each_point(localGhostBox, [&](auto const& ghost) {
-            auto const xGhost  = gridLayout.cellCenteredCoordinates(gridLayout.localToAMR(ghost));
-            auto const xMirror = gridLayout.cellCenteredCoordinates(
-                gridLayout.localToAMR(mirrorOf(ghost)));
+            auto const xGhost = gridLayout.cellCenteredCoordinates(gridLayout.localToAMR(ghost));
+            auto const xMirror
+                = gridLayout.cellCenteredCoordinates(gridLayout.localToAMR(mirrorOf(ghost)));
             for (std::size_t d = 0; d < dimension; ++d)
                 feet[d].push_back(d == iNormal ? 0.5 * (xGhost[d] + xMirror[d]) : xGhost[d]);
         });

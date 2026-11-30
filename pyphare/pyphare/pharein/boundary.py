@@ -172,14 +172,34 @@ class LineTiedBoundary(Boundary):
     A wall the plasma sticks to and in which the field lines are frozen (the solar surface seen
     from the corona). It is at rest unless a `velocity` is given: three components, each a number
     or a function of space and time, the one normal to the wall being zero.
+
+    A motion that follows the contours of the normal magnetic field B_n leaves it unchanged, and
+    its electric field on the wall, -u x B_n n, derives from a potential: E = -grad(potential).
+    Giving that `potential`, a function of space and time, next to the velocity keeps B_n on the
+    wall to round-off, where the velocity alone lets it drift at the order of the scheme.
     """
 
     type = "line-tied"
     velocity: object = None
+    potential: object = None
     location: InitVar[str] = None
     ndim: InitVar[int] = None
 
     def __post_init__(self, location, ndim):
+        if self.potential is not None:
+            if self.velocity is None:
+                raise ValueError(
+                    f"'potential' at line-tied boundary '{location}' comes with the 'velocity' "
+                    f"of the wall: the potential only replaces the electric field deduced from it"
+                )
+            if (
+                not callable(self.potential)
+                or len(signature(self.potential).parameters) != ndim + 1
+            ):
+                raise ValueError(
+                    f"'potential' at line-tied boundary '{location}' must be a function of "
+                    f"({', '.join('xyz'[:ndim])}, t)"
+                )
         if self.velocity is None:
             return
         try:
@@ -209,7 +229,11 @@ class LineTiedBoundary(Boundary):
         super().populate_dict(dp, bc_path, ndim)
         if self.velocity is not None:
             for axis, component in zip("xyz", self.velocity):
-                dp.add_space_time_function(ndim, f"{bc_path}/velocity/{axis}", component)
+                dp.add_space_time_function(
+                    ndim, f"{bc_path}/velocity/{axis}", component
+                )
+        if self.potential is not None:
+            dp.add_space_time_function(ndim, f"{bc_path}/potential", self.potential)
 
 
 # ------------------------------------------------------------------------------

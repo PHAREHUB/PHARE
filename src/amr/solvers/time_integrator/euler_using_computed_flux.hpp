@@ -3,6 +3,8 @@
 
 
 #include "amr/solvers/solver_mhd_field_evolvers.hpp"
+#include "core/numerics/primite_conservative_converter/mhd_conversion.hpp"
+#include "initializer/data_provider.hpp"
 
 namespace PHARE::solver
 {
@@ -18,7 +20,11 @@ class EulerUsingComputedFlux
     using GridLayout          = MHDModel::gridlayout_type;
 
 public:
-    EulerUsingComputedFlux() {}
+    EulerUsingComputedFlux(PHARE::initializer::PHAREDict const& dict)
+        : gamma_{dict["to_primitive"]["heat_capacity_ratio"].template to<double>()}
+        , pressureFloor_{cppdict::get_value(dict, "to_primitive/pressure_floor", 0.0)}
+    {
+    }
 
     // we provide dt here because we sometimes need it to be different from newTime-currentTime, for
     // example in the case of some rk integration methods
@@ -32,6 +38,9 @@ public:
 
         applySources_(model, statenew, sources, level, dt);
 
+        if (pressureFloor_ > 0.)
+            applyPressureFloor_(model, statenew, level);
+
         TimeSetter{level, model, newTime}(statenew.B1);
 
         model.updateExternalField(level, newTime);
@@ -40,6 +49,45 @@ public:
     }
 
 private:
+    // The pressure is what is left of the energy once the kinetic and magnetic energies are
+    // removed. In a strongly magnetized plasma that remainder is smaller than the truncation
+    // error of the other two and can come out negative. Where it falls under the floor, the
+    // energy of the cell is raised to that of the floor pressure: energy is created there.
+    void applyPressureFloor_(MHDModel& model, auto& statenew, level_t& level)
+    {
+        using Scalar = core::MHDQuantity::Scalar;
+
+        auto& rm = *model.resourcesManager;
+        for (auto& patch : rm.enumerate(level, statenew))
+        {
+            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+
+            auto const& rho  = statenew.rho;
+            auto const& rhoV = statenew.rhoV;
+            auto const& B1   = statenew.B1;
+            auto& Etot1      = statenew.Etot1;
+
+            layout.evalOnBox(Etot1, [&](auto&... args) {
+                core::MeshIndex<GridLayout::dimension> const index{args...};
+                auto const r   = rho(index);
+                auto const vx  = rhoV(core::Component::X)(index) / r;
+                auto const vy  = rhoV(core::Component::Y)(index) / r;
+                auto const vz  = rhoV(core::Component::Z)(index) / r;
+                auto const b1x = GridLayout::template project<Scalar::Bx, Scalar::rho>(
+                    B1(core::Component::X), index);
+                auto const b1y = GridLayout::template project<Scalar::By, Scalar::rho>(
+                    B1(core::Component::Y), index);
+                auto const b1z = GridLayout::template project<Scalar::Bz, Scalar::rho>(
+                    B1(core::Component::Z), index);
+
+                if (core::eosEtot1ToP(gamma_, r, vx, vy, vz, b1x, b1y, b1z, Etot1(index))
+                    < pressureFloor_)
+                    Etot1(index)
+                        = core::eosPToEtot1(gamma_, r, vx, vy, vz, b1x, b1y, b1z, pressureFloor_);
+            });
+        }
+    }
+
     void applySources_(MHDModel& model, auto& statenew, auto& sources, level_t& level,
                        double const dt)
     {
@@ -60,6 +108,9 @@ private:
             }
         }
     }
+
+    double gamma_;
+    double pressureFloor_;
 };
 
 

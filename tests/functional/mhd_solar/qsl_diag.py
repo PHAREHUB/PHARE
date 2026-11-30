@@ -51,7 +51,12 @@ def patches(filename, time, level=None):
                         primal = extra % 2
                         sl.append(slice(ng, ng + ncells[d] + primal))
                     data[name] = a[tuple(sl)]
-                yield ilvl, np.asarray(patch.attrs["lower"], dtype=int)[:ndim], dl0 / 2**ilvl, data
+                yield (
+                    ilvl,
+                    np.asarray(patch.attrs["lower"], dtype=int)[:ndim],
+                    dl0 / 2**ilvl,
+                    data,
+                )
 
 
 def extrema(filename, time, level=None):

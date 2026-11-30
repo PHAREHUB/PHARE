@@ -130,6 +130,25 @@ $$
 so the normal field is carried by the wall. Resistivity does not act on the wall: it would let the
 footpoints slip.
 
+A motion that follows the contours of $B_n$, $\vb{u} = \nabla_t \psi(B_n) \cross \vb{n}$, leaves
+$B_n$ unchanged, and its electric field on the wall derives from a potential,
+$\vb{E}_t = - \nabla_t \phi$ with $\phi = - G(B_n)$ and $G'(b) = b\, \psi'(b)$. Built from the
+velocity as in Eq. {eq}`eq:usage_domain_boundaries_line_tied_electric_field`, this field is
+curl-free only to the order of the scheme, and $B_n$ slowly drifts on the wall. Giving the
+potential next to the velocity removes the drift: the electric field of each edge of the wall is
+then the difference of $\phi$ between its two ends, and $B_n$ stays at its initial value to
+round-off, on every refinement level.
+
+```python
+domain_boundaries = {
+    "zlower": {"type": "line-tied", "velocity": (ux, uy, 0.0), "potential": phi},
+    "zupper": {"type": "line-tied"},
+}
+```
+
+`phi` is a function of the coordinates and the time, like the velocity components. The velocity is
+still required: it is what the plasma next to the wall sees. Both must describe the same motion.
+
 Three points to keep in mind when choosing the motion:
 
 - it must vanish where $B_n$ does (on the inversion lines): a wall cannot hold field lines that do

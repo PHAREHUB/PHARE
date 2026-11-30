@@ -176,6 +176,9 @@ private:
      *  only serves where the primitive one is not applied, and is exact for a wall at rest. The
      *  tangential electric field vanishes on a wall at rest and is the ideal one, -u x B, on a
      *  moving wall, so that in both cases the footpoints of the field lines follow the wall.
+     *  If the motion follows the contours of the normal magnetic field, the user may give under
+     *  "potential" the potential this electric field derives from: the normal field on the wall
+     *  is then kept to round-off.
      */
     static void register_line_tied_conditions_(boundary_ptr_type& boundary,
                                                initializer::PHAREDict const& data,
@@ -217,14 +220,25 @@ private:
             std::shared_ptr<wall_velocity_type const> wallVelocity;
             if (data.contains("velocity"))
                 wallVelocity = std::make_shared<wall_velocity_type const>(
-                    initializer::parseDimXYZType<
-                        initializer::SpaceTimeFunction<dimension>, 3>(data, "velocity"));
+                    initializer::parseDimXYZType<initializer::SpaceTimeFunction<dimension>, 3>(
+                        data, "velocity"));
+
+            // the potential of the electric field of the wall motion, for motions that have one
+            std::shared_ptr<initializer::SpaceTimeFunction<dimension> const> potential;
+            if (data.contains("potential"))
+            {
+                if (!wallVelocity)
+                    throw std::runtime_error(
+                        "BoundaryFactory: a LineTied 'potential' comes with a 'velocity'.");
+                potential = std::make_shared<initializer::SpaceTimeFunction<dimension> const>(
+                    data["potential"].template to<initializer::SpaceTimeFunction<dimension>>());
+            }
 
             boundary->setPrimitiveCondition(
                 std::make_shared<primitive_condition_type>(GhostVelocity::NoSlip, wallVelocity));
             if (wallVelocity)
                 boundary->setLineTiedElectricField(
-                    std::make_shared<line_tied_electric_field_type>(wallVelocity));
+                    std::make_shared<line_tied_electric_field_type>(wallVelocity, potential));
         }
     }
 

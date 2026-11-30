@@ -31,6 +31,13 @@ namespace PHARE::core
  *
  * B_n sits on the wall faces. It is brought to an edge by the average of the two faces sharing
  * that edge.
+ *
+ * A motion that follows the contours of B_n (a twist) leaves B_n unchanged: its electric field
+ * derives from a potential, E_t = -grad_t(phi). Built as above, the curl of E on the wall only
+ * vanishes to the order of the scheme and B_n drifts. When the potential is given, E on each edge
+ * is instead the difference of phi between the two nodes of the edge: its circulation around
+ * every face of the wall is zero to round-off and B_n does not change. The same holds across AMR
+ * levels, a coarse edge holding the mean of the fine edges it is made of.
  */
 template<typename VecFieldT, typename GridLayoutT>
 class LineTiedElectricField
@@ -39,10 +46,16 @@ public:
     static constexpr std::size_t dimension = GridLayoutT::dimension;
     using wall_velocity_type               = WallVelocity<dimension>;
 
-    explicit LineTiedElectricField(std::shared_ptr<wall_velocity_type const> wallVelocity)
+    using potential_type = initializer::SpaceTimeFunction<dimension>;
+
+    explicit LineTiedElectricField(std::shared_ptr<wall_velocity_type const> wallVelocity,
+                                   std::shared_ptr<potential_type const> potential = nullptr)
         : wallVelocity_{std::move(wallVelocity)}
+        , potential_{std::move(potential)}
     {
     }
+
+    NO_DISCARD bool hasPotential() const { return static_cast<bool>(potential_); }
 
     /**
      * @param E electric field, already computed on the patch
@@ -60,6 +73,13 @@ public:
         std::size_t const t1      = (iNormal + 1) % 3;
         std::size_t const t2      = (iNormal + 2) % 3;
 
+        if (potential_)
+        {
+            setFromPotential_(E[t1], t1, direction, side, gridLayout, time);
+            setFromPotential_(E[t2], t2, direction, side, gridLayout, time);
+            return;
+        }
+
         auto const normal = static_cast<Component>(iNormal);
         auto const& B1n   = B1(normal);
         auto const& B0n   = B0(normal);
@@ -72,17 +92,61 @@ public:
     }
 
 private:
+    // the nodes of a tangential component of E lying on the wall
+    static auto onWall_(auto const& Et, Direction const direction, Side const side,
+                        GridLayoutT const& gridLayout)
+    {
+        std::size_t const iNormal = static_cast<std::size_t>(direction);
+        auto wall                 = gridLayout.domainBoxFor(Et);
+        auto const iWall          = side == Side::Lower ? wall.lower[iNormal] : wall.upper[iNormal];
+        wall.lower[iNormal]       = iWall;
+        wall.upper[iNormal]       = iWall;
+        return wall;
+    }
+
+    // E along iAlong = -(phi at the upper node of the edge - phi at its lower node) / mesh size
+    void setFromPotential_(auto& Et, std::size_t const iAlong, Direction const direction,
+                           Side const side, GridLayoutT const& gridLayout, double const time) const
+    {
+        auto const wall = onWall_(Et, direction, side, gridLayout);
+
+        if (iAlong >= dimension) // nothing varies along this component
+        {
+            for_each_point(wall, [&](auto const& index) { Et(index) = 0.; });
+            return;
+        }
+
+        double const d = gridLayout.meshSize()[iAlong];
+        std::array<std::vector<double>, dimension> lower, upper;
+        for (std::size_t dir = 0; dir < dimension; ++dir)
+        {
+            lower[dir].reserve(wall.size());
+            upper[dir].reserve(wall.size());
+        }
+        for_each_point(wall, [&](auto const& index) {
+            // the edge centre: half a cell from each of its two nodes
+            auto const x = gridLayout.fieldNodeCoordinates(Et, gridLayout.localToAMR(index));
+            for (std::size_t dir = 0; dir < dimension; ++dir)
+            {
+                lower[dir].push_back(dir == iAlong ? x[dir] - 0.5 * d : x[dir]);
+                upper[dir].push_back(dir == iAlong ? x[dir] + 0.5 * d : x[dir]);
+            }
+        });
+        auto const phiLower = evaluateAt<dimension>(*potential_, lower, time);
+        auto const phiUpper = evaluateAt<dimension>(*potential_, upper, time);
+
+        std::size_t iNode = 0;
+        for_each_point(wall, [&](auto const& index) {
+            Et(index) = -(phiUpper[iNode] - phiLower[iNode]) / d;
+            ++iNode;
+        });
+    }
+
     void setOnWall_(auto& Et, auto const& u, double const sign, std::size_t const iAverage,
                     auto const& B1n, auto const& B0n, Direction const direction, Side const side,
                     GridLayoutT const& gridLayout, double const time) const
     {
-        std::size_t const iNormal = static_cast<std::size_t>(direction);
-
-        // the nodes of this component lying on the wall
-        auto wall = gridLayout.domainBoxFor(Et);
-        auto const iWall = side == Side::Lower ? wall.lower[iNormal] : wall.upper[iNormal];
-        wall.lower[iNormal] = iWall;
-        wall.upper[iNormal] = iWall;
+        auto const wall = onWall_(Et, direction, side, gridLayout);
 
         std::array<std::vector<double>, dimension> nodes;
         for (auto& coordinate : nodes)
@@ -110,6 +174,7 @@ private:
     }
 
     std::shared_ptr<wall_velocity_type const> wallVelocity_;
+    std::shared_ptr<potential_type const> potential_;
 };
 
 } // namespace PHARE::core

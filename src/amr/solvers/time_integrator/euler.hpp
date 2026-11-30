@@ -17,6 +17,7 @@ class Euler
 public:
     Euler(PHARE::initializer::PHAREDict const& dict)
         : compute_fluxes_and_sources_{dict}
+        , euler_using_computed_flux_{dict}
     {
     }
 

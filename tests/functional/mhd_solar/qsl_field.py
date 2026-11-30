@@ -153,8 +153,38 @@ class Twist:
             2.0 * self.A1 * bz * (1.0 - t1 * t1) * t2**4
             + t1 * 4.0 * t2**3 * (1.0 - t2 * t2) * 2.0 * self.A2 * bz
         )
-        mask = np.where(bz > 0, 1.0, 0.0) * 0.5 * (1.0 - np.tanh((x - self.X_CUT) / self.X_CUT_WIDTH))
-        return mask * dpsi_db * dbz_dy, -mask * dpsi_db * dbz_dx
+        return self._mask(x, bz) * dpsi_db * dbz_dy, -self._mask(
+            x, bz
+        ) * dpsi_db * dbz_dx
+
+    def _mask(self, x, bz):
+        return (
+            np.where(bz > 0, 1.0, 0.0)
+            * 0.5
+            * (1.0 - np.tanh((x - self.X_CUT) / self.X_CUT_WIDTH))
+        )
+
+    def potential(self, x, y):
+        """
+        Potential of the electric field of the motion at full speed: E = -u x b_z z = -grad(phi).
+        With u = grad(psi) x z this is E = b_z grad(psi) = grad(G), G(b) the integral of
+        b psi'(b), so phi = -G(b_z).
+        """
+        if not hasattr(self, "_g_table"):
+            b = np.linspace(0.0, 40.0, 40001)
+            b2 = b * b
+            t1, t2 = np.tanh(self.A1 * b2), np.tanh(self.A2 * b2)
+            b_dpsi = b * (
+                2.0 * self.A1 * b * (1.0 - t1 * t1) * t2**4
+                + t1 * 4.0 * t2**3 * (1.0 - t2 * t2) * 2.0 * self.A2 * b
+            )
+            g = np.concatenate(
+                [[0.0], np.cumsum(0.5 * (b_dpsi[1:] + b_dpsi[:-1]) * np.diff(b))]
+            )
+            self._g_table = (b, g)
+        bz, _, _ = bz_and_gradient_on_plate(x, y, self.sources)
+        b, g = self._g_table
+        return -self._mask(x, bz) * self.psi0 * np.interp(np.abs(bz), b, g)
 
 
 # height of the hyperbolic flux tube on the axis x = y = 0 (where Q is largest), computed by

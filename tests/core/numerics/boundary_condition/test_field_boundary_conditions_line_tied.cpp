@@ -8,8 +8,10 @@
 #include "tests/core/models/test_external_field_fixtures.hpp"
 #include "tests/core/numerics/boundary_condition/mhd_bc_test_fixtures.hpp"
 
+#include <cmath>
 #include <memory>
 
+using namespace PHARE;
 using namespace PHARE::core;
 
 namespace
@@ -81,9 +83,8 @@ TEST_F(PrimitiveCondition3D, ghostPressureIsThePressureOfTheMirrorCell)
         {
             auto V = Vvec.super();
             Primitive3D{kind}.apply(V, P, loc, box, layout, 0.);
-            forEachGhost(loc, box, [&](auto const& g, auto const& m) {
-                EXPECT_DOUBLE_EQ(P(g), P(m));
-            });
+            forEachGhost(loc, box,
+                         [&](auto const& g, auto const& m) { EXPECT_DOUBLE_EQ(P(g), P(m)); });
         }
 }
 
@@ -253,6 +254,46 @@ TEST_F(LineTiedElectricField3D, wallEdgesHoldTheIdealFieldOfTheWallMotion)
     // the normal component does not lie on the wall
     for (auto const& v : E[2])
         EXPECT_DOUBLE_EQ(v, untouched);
+}
+
+
+TEST_F(LineTiedElectricField3D, aPotentialGivesAFieldWithNoCirculationAroundTheWallFaces)
+{
+    auto E        = Evec.super();
+    auto const B1 = B1vec.super();
+    auto const B0 = B0vec.super();
+
+    auto const phi = [](Point<double, 3> const& x, double const t) {
+        return t * (std::sin(3. * x[0]) * std::cos(2. * x[1]) + 0.4 * x[0] * x[1]);
+    };
+    auto const potential
+        = std::make_shared<initializer::SpaceTimeFunction<3> const>(spaceTimeFunction<3>(phi));
+    double const time = 1.3;
+
+    WallField3D{movingZWall(), potential}.apply(E, B1, B0, BoundaryLocation::ZLower, layout, time);
+
+    auto const kWall = layout.physicalStartIndex(QtyCentering::primal, Direction::Z);
+    auto& ex         = E[0];
+    auto& ey         = E[1];
+
+    // each edge holds the difference of the potential between its two nodes
+    for_each_point(layout.domainBoxFor(ex), [&](auto const& index) {
+        if (index[2] != kWall)
+            return;
+        auto x     = layout.fieldNodeCoordinates(ex, layout.localToAMR(index));
+        auto lower = x, upper = x;
+        lower[0] -= 0.5 * dl;
+        upper[0] += 0.5 * dl;
+        EXPECT_NEAR(ex(index), -(phi(upper, time) - phi(lower, time)) / dl, 1e-12);
+    });
+
+    // so Faraday's law leaves Bz on the wall alone: (curl E)_z = 0 on every face of the wall
+    auto faces     = layout.domainBoxFor(B1[2]);
+    faces.lower[2] = faces.upper[2] = kWall;
+    for_each_point(faces, [&](auto const& f) {
+        auto const curl = (ey(f.shift(0, 1)) - ey(f)) / dl - (ex(f.shift(1, 1)) - ex(f)) / dl;
+        EXPECT_NEAR(curl, 0., 1e-11);
+    });
 }
 
 

@@ -17,10 +17,15 @@ environment variables so the same script serves the baseline, the tests and the 
   QSL_DRIVER       "none" (default) or "twist": the twisting motion of the paper on the bottom
                    plate, at QSL_SPEED (default 1.5e-3, 0.75 % of the Alfven speed), switched on
                    around QSL_T_RAMP (default 10) over QSL_RAMP_WIDTH (default 1.5)
+  QSL_POTENTIAL    1 (default): the plate electric field of the twist is given through its
+                   potential, which keeps bz on the plate exactly; 0: it is built from the
+                   velocity and bz
   QSL_LEVELS       number of AMR levels (default 1: no refinement). Refined where the gradient
                    length of B1 is less than cell size / QSL_TAG_THRESHOLD (default 0.15), B1
                    being measured against at least QSL_TAG_REF (default 0.2)
   QSL_ETA          resistivity (default 0)
+  QSL_GAMMA        heat capacity ratio (default 5/3)
+  QSL_PRESSURE_FLOOR  pressure floor as a fraction of the initial pressure (default 0: none)
   QSL_NDUMPS       number of outputs (default 5)
   QSL_DIR          output directory
 """
@@ -48,7 +53,9 @@ walls = os.environ.get("QSL_WALLS", "reflective")
 ndumps = int(os.environ.get("QSL_NDUMPS", 5))
 diag_dir = os.environ.get("QSL_DIR", f"phare_outputs/qsl_{angle}_beta{beta_hft:g}")
 cfl = float(os.environ.get("QSL_CFL", 0.4))
-split = os.environ.get("QSL_SPLIT", "1") == "1"  # B = B0 (the four sources) + evolved B1
+split = (
+    os.environ.get("QSL_SPLIT", "1") == "1"
+)  # B = B0 (the four sources) + evolved B1
 riemann = os.environ.get("QSL_RIEMANN", "HLLD")
 driver = os.environ.get("QSL_DRIVER", "none")
 speed = float(os.environ.get("QSL_SPEED", 1.5e-3))
@@ -57,10 +64,13 @@ ramp_width = float(os.environ.get("QSL_RAMP_WIDTH", 1.5))
 levels = int(os.environ.get("QSL_LEVELS", 1))
 tag_threshold = float(os.environ.get("QSL_TAG_THRESHOLD", 0.15))
 tag_ref = float(os.environ.get("QSL_TAG_REF", 0.2))
+tag_b_threshold = float(os.environ.get("QSL_TAG_B_THRESHOLD", 0.12))
 eta = float(os.environ.get("QSL_ETA", 0.0))
+floor_fraction = float(os.environ.get("QSL_PRESSURE_FLOOR", 0.0))
+use_potential = os.environ.get("QSL_POTENTIAL", "1") == "1"
 
 sources = qf.SOURCES[angle]
-gamma = 5.0 / 3.0
+gamma = float(os.environ.get("QSL_GAMMA", 5.0 / 3.0))
 c0 = qf.ALFVEN_SPEED
 
 extent = qf.BOX_UPPER - qf.BOX_LOWER
@@ -107,7 +117,9 @@ def pressure(x, y, z):
 
 def boundaries():
     """Six walls of the same type; the bottom one is the driven line-tied plate if asked."""
-    faces = {f"{d}{side}": {"type": walls} for d in "xyz" for side in ("lower", "upper")}
+    faces = {
+        f"{d}{side}": {"type": walls} for d in "xyz" for side in ("lower", "upper")
+    }
     if driver == "twist":
         twist = qf.Twist(sources, speed=speed, t_ramp=t_ramp, ramp_width=ramp_width)
 
@@ -120,6 +132,14 @@ def boundaries():
             return twist.ramp(t) * twist.velocity(xp, yp)[1]
 
         faces["zlower"] = {"type": "line-tied", "velocity": (ux, uy, 0.0)}
+        if use_potential:
+            # the twist follows the contours of bz: its electric field derives from a potential,
+            # and giving it keeps bz on the plate to round-off
+            def phi(x, y, z, t):
+                xp, yp, _ = paper(x, y, z)
+                return twist.ramp(t) * twist.potential(xp, yp)
+
+            faces["zlower"]["potential"] = phi
     elif driver != "none":
         raise ValueError(f"unknown QSL_DRIVER {driver}")
     return faces
@@ -127,10 +147,14 @@ def boundaries():
 
 def refinement():
     """
-    The refined levels follow the current layers: a cell is refined where the cell size is not
-    small compared with the gradient length of B1 = B - B0, the part of the field that carries
-    the currents (B0 is current-free). Where B1 is weaker than `tag_ref` its variations are
-    compared with `tag_ref` instead, so that the faint field far from the layers is left alone.
+    A cell is refined where the cell size is not small compared with a gradient length:
+
+    - that of the whole field B: it refines the plate above the sources, where the field and
+      the driving motion built on it vary over a few hundredths, from the first step on;
+    - that of B1 = B - B0, the part of the field that carries the currents (B0 is current-free):
+      it follows the current layers as they form. Where B1 is weaker than `tag_ref` its
+      variations are compared with `tag_ref` instead, so that the faint field far from the
+      layers is left alone.
     """
     if levels == 1:
         return {}
@@ -141,7 +165,10 @@ def refinement():
         nesting_buffer=1,
         tagging={
             "method": "gradient-scale",
-            "quantities": {"B1": {"threshold": tag_threshold, "ref_magnitude": tag_ref}},
+            "quantities": {
+                "B": {"threshold": tag_b_threshold, "ref_magnitude": 1.0},
+                "B1": {"threshold": tag_threshold, "ref_magnitude": tag_ref},
+            },
         },
     )
 
@@ -165,6 +192,7 @@ def config():
         eta=eta,
         nu=0.0,
         gamma=gamma,
+        pressure_floor=floor_fraction * p0,
         reconstruction="Linear",
         limiter="VanLeer",
         riemann=riemann,
@@ -178,7 +206,14 @@ def config():
         # the four-source field is the external field B0: the solver evolves B1 = B - B0 only
         ph.UserDefinedExternalField(a0x=a0x, a0y=a0y)
         ph.MHDModel(
-            density=density, vx=0.0, vy=0.0, vz=0.0, b1x=0.0, b1y=0.0, b1z=0.0, p=pressure
+            density=density,
+            vx=0.0,
+            vy=0.0,
+            vz=0.0,
+            b1x=0.0,
+            b1y=0.0,
+            b1z=0.0,
+            p=pressure,
         )
     else:
         ph.MHDModel(

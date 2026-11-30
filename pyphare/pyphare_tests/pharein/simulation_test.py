@@ -237,6 +237,41 @@ class TestSimulation(unittest.TestCase):
             **kwargs,
         )
 
+    def _check_boxes(self, boxes, periodicities):
+        return simulation.check_refinement_boxes(
+            2,
+            refinement_boxes=boxes,
+            cells=(40, 40),
+            periodicities=periodicities,
+            refinement_ratio=2,
+            nesting_buffer=np.array([1, 1]),
+            smallest_patch_size=np.array([5, 5]),
+        )
+
+    def test_refinement_box_may_touch_a_wall(self):
+        # x is not periodic: a refined box may start on the lower wall and end on the upper one
+        for box in ([(0, 10), (19, 29)], [(20, 10), (39, 29)]):
+            boxes, nlevels = self._check_boxes({"L0": {"B0": box}}, [False, True])
+            self.assertEqual(2, nlevels)
+
+    def test_refinement_box_may_not_touch_a_periodic_border(self):
+        with self.assertRaises(ValueError):
+            self._check_boxes({"L0": {"B0": [(0, 10), (19, 29)]}}, [True, True])
+        with self.assertRaises(ValueError):
+            self._check_boxes({"L0": {"B0": [(10, 0), (29, 19)]}}, [False, True])
+
+    def test_second_refined_level_may_touch_the_wall_its_coarser_level_touches(self):
+        self._check_boxes(
+            {"L0": {"B0": [(0, 10), (19, 29)]}, "L1": {"B0": [(0, 24), (19, 43)]}},
+            [False, True],
+        )
+        # away from the wall the nesting buffer still applies
+        with self.assertRaises(ValueError):
+            self._check_boxes(
+                {"L0": {"B0": [(0, 10), (19, 29)]}, "L1": {"B0": [(0, 20), (19, 43)]}},
+                [False, True],
+            )
+
     def test_tagging_unknown_top_level_key_raises(self):
         with self.assertRaises(ValueError):
             tagging.resolve_tagging(

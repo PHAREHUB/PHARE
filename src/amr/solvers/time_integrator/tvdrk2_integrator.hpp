@@ -18,6 +18,7 @@ public:
     TVDRK2Integrator(PHARE::initializer::PHAREDict const& dict)
         : Super{dict, /*n_extra_states=*/1}
         , euler_{dict}
+        , euler_using_butcher_fluxes_{dict}
     {
     }
 

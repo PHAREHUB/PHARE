@@ -493,8 +493,8 @@ struct Dispatchers : FieldEvolverDispatchers<Model>
 
     using ExternalFieldSource_t = ExternalFieldSourceTransformer<Model>;
 
-    using PrimitiveBoundary_t        = PrimitiveBoundaryTransformer<Model>;
-    using LineTiedElectricField_t    = LineTiedElectricFieldTransformer<Model>;
+    using PrimitiveBoundary_t     = PrimitiveBoundaryTransformer<Model>;
+    using LineTiedElectricField_t = LineTiedElectricFieldTransformer<Model>;
 
     template<template<typename> typename Reconstruction>
     using ConstrainedTransport_t

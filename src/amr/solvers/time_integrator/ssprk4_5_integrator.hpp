@@ -30,6 +30,7 @@ public:
         : Super{dict, /*n_extra_states=*/4}
         , euler_{dict}
         , compute_fluxes_and_sources_{dict}
+        , euler_using_butcher_fluxes_{dict}
     {
     }
 

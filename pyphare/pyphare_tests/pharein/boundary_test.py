@@ -258,6 +258,21 @@ class TestLineTiedWall(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._resolve(speed=1.0)
 
+    def test_potential_comes_with_a_velocity(self):
+        def phi(x, y, z, t):
+            return x * y * t
+
+        wall = self._resolve(velocity=(0.1, 0.0, 0.0), potential=phi)
+        self.assertIs(phi, wall.potential)
+        with self.assertRaises(ValueError):
+            self._resolve(potential=phi)
+
+    def test_potential_must_be_a_function_of_space_and_time(self):
+        with self.assertRaises(ValueError):
+            self._resolve(velocity=(0.1, 0.0, 0.0), potential=1.0)
+        with self.assertRaises(ValueError):
+            self._resolve(velocity=(0.1, 0.0, 0.0), potential=lambda x, y, z: x)
+
 
 class TestBoundaryTypeEnum(unittest.TestCase):
     def test_every_type_maps_to_a_cpp_enum_member(self):
