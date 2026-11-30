@@ -10,6 +10,8 @@ namespace PHARE::core
 class HLL
 {
 public:
+    constexpr static bool supports_poynting_flux_from_ct = true;
+
     HLL(double const gamma)
         : gamma_{gamma}
     {

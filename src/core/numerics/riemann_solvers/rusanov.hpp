@@ -12,6 +12,8 @@ namespace PHARE::core
 class Rusanov
 {
 public:
+    constexpr static bool supports_poynting_flux_from_ct = true;
+
     Rusanov(double const gamma)
         : gamma_{gamma}
     {

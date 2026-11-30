@@ -9,6 +9,7 @@
 #include "initializer/data_provider.hpp"
 
 #include <cassert>
+#include <stdexcept>
 
 namespace PHARE::solver
 {
@@ -52,6 +53,11 @@ public:
         // eta/nu are duplicated into both info structs
         assert(nonIdealInfo_.eta == constrainedTransportInfo_.eta
                && nonIdealInfo_.nu == constrainedTransportInfo_.nu);
+
+        if constexpr (!FVMethod_t::supports_poynting_flux_from_ct)
+            if (fVMethodInfo_.poynting_flux_from_ct)
+                throw std::runtime_error(
+                    "Error - poynting_flux_from_ct is not available with the HLLD Riemann solver");
     }
 
     void operator()(MHDModel& model, auto& state, auto& fluxes, auto& bc, level_t& level,
@@ -67,7 +73,7 @@ public:
             NonIdealElectricField_t{level, model, nonIdealInfo_}(non_ideal_electric_state_, state);
         }
 
-        FVMethod_t{level, model, fVMethodInfo_}(ct_, state, fluxes);
+        FVMethod_t{level, model, fVMethodInfo_}(ct_, non_ideal_electric_state_, state, fluxes);
         TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.J);
 
         // unecessary if we decide to store both primitive and conservative variables
@@ -79,7 +85,8 @@ public:
 
         bc.fillElectricGhosts(state.E, level, newTime);
 
-        PoyntingCorrection_t{level, model}(ct_, state, fluxes);
+        if (fVMethodInfo_.poynting_flux_from_ct)
+            PoyntingCorrection_t{level, model}(ct_, state, fluxes);
     }
 
     void registerResources(MHDModel& model)

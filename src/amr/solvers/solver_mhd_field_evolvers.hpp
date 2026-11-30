@@ -99,6 +99,9 @@ public:
     template<typename T>
     using Rec = core_type::template Rec<T>;
 
+    constexpr static bool supports_poynting_flux_from_ct
+        = core_type::supports_poynting_flux_from_ct;
+
     explicit FVMethodTransformer(level_t& level, auto& model, info_type const& info)
         : level{level}
         , model{model}
@@ -107,14 +110,14 @@ public:
     }
 
 
-    void operator()(auto& ct_state, auto& state, auto& fluxes)
+    void operator()(auto& ct_state, auto& non_ideal_electric_state, auto& state, auto& fluxes)
     {
         auto& rm = *model.resourcesManager;
-        for (auto& patch : rm.enumerate(level, ct_state, state, fluxes))
+        for (auto& patch : rm.enumerate(level, ct_state, non_ideal_electric_state, state, fluxes))
         {
             auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
             core_type finite_volume_method{info, layout};
-            finite_volume_method(ct_state, state, fluxes);
+            finite_volume_method(ct_state, non_ideal_electric_state, state, fluxes);
         }
     }
 

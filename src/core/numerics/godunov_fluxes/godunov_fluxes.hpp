@@ -54,10 +54,12 @@ auto getGrow(int const nghosts)
 struct GodunovInfo
 {
     double const gamma;
+    bool const poynting_flux_from_ct;
 
     GodunovInfo static FROM(initializer::PHAREDict const& dict)
     {
-        return {dict["heat_capacity_ratio"].template to<double>()};
+        return {dict["heat_capacity_ratio"].template to<double>(),
+                cppdict::get_value(dict, "poynting_flux_from_ct", false)};
     }
 };
 
@@ -79,18 +81,34 @@ public:
     template<typename T>
     using Rec = Reconstruction<T>;
 
+    constexpr static bool supports_poynting_flux_from_ct
+        = RiemannSolver::supports_poynting_flux_from_ct;
+
     static_assert(GridLayout::options.field_ghost_width >= Reconstruction_t::nghosts,
                   "MHD ghost width too small for the reconstruction stencil");
 
     explicit Godunov(GodunovInfo const& info, GridLayout const& layout)
         : layout_{layout}
+        , poynting_flux_from_ct_{info.poynting_flux_from_ct}
         , equations_{info.gamma}
         , riemann_{info.gamma}
     {
     }
 
     template<typename State, typename Fluxes>
-    void operator()(auto& ct_state, State& state, Fluxes& fluxes)
+    void operator()(auto& ct_state, auto const& non_ideal_electric_state, State& state,
+                    Fluxes& fluxes)
+    {
+        if constexpr (supports_poynting_flux_from_ct)
+            if (poynting_flux_from_ct_)
+                return fluxes_<true>(ct_state, non_ideal_electric_state, state, fluxes);
+
+        fluxes_<false>(ct_state, non_ideal_electric_state, state, fluxes);
+    }
+
+private:
+    template<bool poynting_flux_from_ct, typename State, typename Fluxes>
+    void fluxes_(auto& ct_state, auto const& non_ideal_electric_state, State& state, Fluxes& fluxes)
     {
         constexpr auto directions = getDirections<dimension>();
 
@@ -107,7 +125,8 @@ public:
                     auto&& u = std::forward_as_tuple(uL, uR);
 
                     auto const& [fL, fR] = for_N<2, for_N_R_mode::make_tuple>([&](auto i) {
-                        return equations_.template compute<direction>(std::get<i>(u));
+                        return equations_.template compute<direction, poynting_flux_from_ct>(
+                            std::get<i>(u));
                     });
 
                     fluxes.template get_dir<direction>({indices...})
@@ -116,11 +135,60 @@ public:
                     ct_state.template save<direction>(riemann_.vt, riemann_.uct_coefs,
                                                       {indices...});
                 });
+
+            if constexpr (!poynting_flux_from_ct)
+                if (non_ideal_electric_state.active())
+                    layout_.evalOnBox(fluxes.template expose_centering<direction>(),
+                                      [&](auto&... indices) {
+                                          auto F = fluxes.template get_dir<direction>({indices...});
+                                          auto const [Et, Bt] = transverse_on_face_<direction>(
+                                              non_ideal_electric_state.E(), state.B, {indices...});
+                                          equations_.template non_ideal_contributions<direction>(
+                                              Et, Bt, F.B, F.Etot());
+                                      });
         });
     }
 
-private:
+    template<auto direction>
+    auto transverse_on_face_(auto const& E, auto const& B, MeshIndex<dimension> idx) const
+    {
+        auto constexpr nan = std::numeric_limits<double>::quiet_NaN();
+
+        auto const& Ex = E(Component::X);
+        auto const& Ey = E(Component::Y);
+        auto const& Ez = E(Component::Z);
+        auto const& Bx = B(Component::X);
+        auto const& By = B(Component::Y);
+        auto const& Bz = B(Component::Z);
+
+        if constexpr (direction == Direction::X)
+            return std::make_pair(
+                PerIndexVector<double>{
+                    nan, GridLayout::template project<Scalar::Ey, Scalar::Bx>(Ey, idx),
+                    GridLayout::template project<Scalar::Ez, Scalar::Bx>(Ez, idx)},
+                PerIndexVector<double>{
+                    nan, GridLayout::template project<Scalar::By, Scalar::Bx>(By, idx),
+                    GridLayout::template project<Scalar::Bz, Scalar::Bx>(Bz, idx)});
+        else if constexpr (direction == Direction::Y)
+            return std::make_pair(
+                PerIndexVector<double>{
+                    GridLayout::template project<Scalar::Ex, Scalar::By>(Ex, idx), nan,
+                    GridLayout::template project<Scalar::Ez, Scalar::By>(Ez, idx)},
+                PerIndexVector<double>{
+                    GridLayout::template project<Scalar::Bx, Scalar::By>(Bx, idx), nan,
+                    GridLayout::template project<Scalar::Bz, Scalar::By>(Bz, idx)});
+        else
+            return std::make_pair(
+                PerIndexVector<double>{
+                    GridLayout::template project<Scalar::Ex, Scalar::Bz>(Ex, idx),
+                    GridLayout::template project<Scalar::Ey, Scalar::Bz>(Ey, idx), nan},
+                PerIndexVector<double>{
+                    GridLayout::template project<Scalar::Bx, Scalar::Bz>(Bx, idx),
+                    GridLayout::template project<Scalar::By, Scalar::Bz>(By, idx), nan});
+    }
+
     GridLayout layout_;
+    bool const poynting_flux_from_ct_;
     Equations equations_;
     RiemannSolver_t riemann_;
 };
