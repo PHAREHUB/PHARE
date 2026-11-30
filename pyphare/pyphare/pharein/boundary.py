@@ -20,6 +20,8 @@ from abc import ABC
 from dataclasses import MISSING, InitVar, dataclass, fields
 from inspect import signature
 
+import numpy as np
+
 from ..core import phare_utilities
 
 
@@ -157,13 +159,81 @@ def _as_space_time_function(component, ndim, location, axis):
             f"'velocity' component {axis} at line-tied boundary '{location}' must be a number "
             f"or a function of ({', '.join('xyz'[:ndim])}, t), got {component!r}"
         )
-    nargs = len(signature(component).parameters)
-    if nargs != ndim + 1:
+    if not _takes(component, ndim + 1):
         raise ValueError(
-            f"'velocity' component {axis} at line-tied boundary '{location}' must take "
-            f"{ndim + 1} arguments ({', '.join('xyz'[:ndim])}, t), it takes {nargs}"
+            f"'velocity' component {axis} at line-tied boundary '{location}' must be callable "
+            f"with {ndim + 1} arguments ({', '.join('xyz'[:ndim])}, t)"
         )
     return component
+
+
+def _takes(function, nargs):
+    """Whether function can be called with nargs positional arguments."""
+    try:
+        signature(function).bind(*([0.0] * nargs))
+    except TypeError:
+        return False
+    except ValueError:  # no signature available (some builtins): let the call decide
+        return True
+    return True
+
+
+def check_line_tied_walls(domain_boundaries, periodicities, domain, dl, final_time):
+    """
+    A moving line-tied wall must be at rest where it meets another wall: there the other wall
+    holds the field lines too, and the two would disagree on the electric field of their common
+    edge. The velocity is sampled within 4 cells of each such edge, at a few times of the run.
+    """
+    ndim = len(domain)
+    margin = 4
+    for location, wall in domain_boundaries.items():
+        if not isinstance(wall, LineTiedBoundary) or wall.velocity is None:
+            continue
+        normal = _BOUNDARY_NORMAL_INDEX[location[0]]
+        tangents = [d for d in range(ndim) if d != normal and not periodicities[d]]
+        if not tangents:
+            continue
+        on_wall = 0.0 if location[1:] == "lower" else domain[normal]
+        times = np.linspace(0.0, final_time, 5)
+
+        def speed(points, t):
+            return np.sqrt(
+                sum(
+                    np.broadcast_to(np.asarray(u(*points, t), dtype=float), points[0].shape) ** 2
+                    for u in wall.velocity
+                )
+            )
+
+        # the speed scale of the wall: its largest value on a coarse sampling of the whole wall
+        axes = [
+            np.array([on_wall]) if d == normal else np.linspace(0.0, domain[d], 65)
+            for d in range(ndim)
+        ]
+        whole = [c.ravel() for c in np.meshgrid(*axes, indexing="ij")]
+        scale = max(speed(whole, t).max() for t in times)
+        if scale == 0.0:
+            continue
+
+        for d in tangents:
+            for side, edge in (("lower", 0.0), ("upper", domain[d])):
+                inward = 1.0 if side == "lower" else -1.0
+                axes = [
+                    np.array([on_wall])
+                    if k == normal
+                    else edge + inward * np.arange(margin + 1) * dl[d]
+                    if k == d
+                    else np.linspace(0.0, domain[k], 65)
+                    for k in range(ndim)
+                ]
+                strip = [c.ravel() for c in np.meshgrid(*axes, indexing="ij")]
+                worst = max(speed(strip, t).max() for t in times)
+                if worst > 1e-6 * scale:
+                    raise ValueError(
+                        f"the line-tied wall '{location}' moves where it meets the wall "
+                        f"'{'xyz'[d]}{side}' (speed {worst:.3g} within {margin} cells of their "
+                        f"common edge, {scale:.3g} at most on the wall): its 'velocity' must "
+                        f"vanish there"
+                    )
 
 
 @dataclass
@@ -192,10 +262,13 @@ class LineTiedBoundary(Boundary):
                     f"'potential' at line-tied boundary '{location}' comes with the 'velocity' "
                     f"of the wall: the potential only replaces the electric field deduced from it"
                 )
-            if (
-                not callable(self.potential)
-                or len(signature(self.potential).parameters) != ndim + 1
-            ):
+            if ndim != 3:
+                # in 1D and 2D part of the electric field of the motion lies along an
+                # invariant direction, where a potential has no gradient
+                raise ValueError(
+                    f"'potential' at line-tied boundary '{location}' is only available in 3D"
+                )
+            if not callable(self.potential) or not _takes(self.potential, ndim + 1):
                 raise ValueError(
                     f"'potential' at line-tied boundary '{location}' must be a function of "
                     f"({', '.join('xyz'[:ndim])}, t)"
@@ -215,7 +288,11 @@ class LineTiedBoundary(Boundary):
                 f"got {len(components)}"
             )
         normal = _BOUNDARY_NORMAL_INDEX[location[0]]
-        if components[normal] not in (None, 0, 0.0):
+        normal_component = components[normal]
+        if not (
+            normal_component is None
+            or (isinstance(normal_component, numbers.Real) and normal_component == 0)
+        ):
             raise ValueError(
                 f"'velocity' at line-tied boundary '{location}' must be tangent to the wall: "
                 f"its {location[0]} component must be 0 or None, got {components[normal]!r}"

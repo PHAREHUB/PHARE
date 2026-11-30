@@ -267,6 +267,45 @@ class TestLineTiedWall(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._resolve(potential=phi)
 
+    def test_potential_only_in_3d(self):
+        with self.assertRaises(ValueError):
+            self._resolve(ndim=1, velocity=(0.0, 0.1, 0.0), potential=lambda x, t: x)
+
+    def test_functions_with_defaults_or_varargs_are_accepted(self):
+        self._resolve(velocity=(lambda *args: args[0], lambda x, y, z, t, k=2.0: x, 0.0))
+
+    def _check_2d(self, uy, periodic_y=False):
+        import numpy as np
+
+        walls = {
+            "xlower": {"type": "line-tied", "velocity": (0.0, uy, 0.0)},
+            "xupper": {"type": "line-tied"},
+        }
+        if not periodic_y:
+            walls.update({"ylower": {"type": "line-tied"}, "yupper": {"type": "line-tied"}})
+        periodicities, resolved = boundary.resolve_boundaries(
+            2, domain_boundaries=walls, model_options=["MHDModel"]
+        )
+        boundary.check_line_tied_walls(
+            resolved, periodicities, np.array([1.0, 1.0]), [0.01, 0.01], final_time=2.0
+        )
+
+    def test_wall_moving_where_it_meets_another_wall_rejected(self):
+        with self.assertRaises(ValueError) as error:
+            self._check_2d(lambda x, y, t: 0.1 + 0 * y)
+        self.assertIn("ylower", str(error.exception))
+
+    def test_wall_at_rest_near_the_other_walls_accepted(self):
+        import numpy as np
+
+        def bump(x, y, t):
+            return np.where(np.abs(y - 0.5) < 0.25, np.cos(2 * np.pi * (y - 0.5)) ** 2, 0.0) * t
+
+        self._check_2d(bump)
+
+    def test_wall_may_move_along_a_periodic_direction(self):
+        self._check_2d(lambda x, y, t: 0.1 + 0 * y, periodic_y=True)
+
     def test_potential_must_be_a_function_of_space_and_time(self):
         with self.assertRaises(ValueError):
             self._resolve(velocity=(0.1, 0.0, 0.0), potential=1.0)

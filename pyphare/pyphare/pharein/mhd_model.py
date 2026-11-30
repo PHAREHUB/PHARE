@@ -3,7 +3,7 @@ import numbers
 import numpy as np
 
 from . import global_vars
-from .boundary import SuperMagnetofastInflowBoundary
+from .boundary import SuperMagnetofastInflowBoundary, check_line_tied_walls
 
 
 class MHDModel:
@@ -125,6 +125,14 @@ class MHDModel:
         )
 
         self.validate_inflow_normal_b(global_vars.sim)
+        sim = global_vars.sim
+        check_line_tied_walls(
+            sim.domain_boundaries,
+            sim.periodicities,
+            sim.simulation_domain(),
+            sim.dl,
+            sim.time_stepper.final_time,
+        )
 
         global_vars.sim.set_model(self)
 

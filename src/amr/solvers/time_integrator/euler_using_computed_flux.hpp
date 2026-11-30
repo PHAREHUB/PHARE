@@ -80,8 +80,9 @@ private:
                 auto const b1z = GridLayout::template project<Scalar::Bz, Scalar::rho>(
                     B1(core::Component::Z), index);
 
-                if (core::eosEtot1ToP(gamma_, r, vx, vy, vz, b1x, b1y, b1z, Etot1(index))
-                    < pressureFloor_)
+                // written so that a NaN pressure is caught too
+                if (!(core::eosEtot1ToP(gamma_, r, vx, vy, vz, b1x, b1y, b1z, Etot1(index))
+                      >= pressureFloor_))
                     Etot1(index)
                         = core::eosPToEtot1(gamma_, r, vx, vy, vz, b1x, b1y, b1z, pressureFloor_);
             });

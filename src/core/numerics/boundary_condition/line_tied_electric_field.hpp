@@ -32,6 +32,10 @@ namespace PHARE::core
  * B_n sits on the wall faces. It is brought to an edge by the average of the two faces sharing
  * that edge.
  *
+ * Only the edges lying on the wall are set. The ghost edges beyond it keep the values of the
+ * condition registered for E on the wall (antisymmetric, as for a wall at rest): nothing reads
+ * them, Faraday's law only using the edges of the domain.
+ *
  * A motion that follows the contours of B_n (a twist) leaves B_n unchanged: its electric field
  * derives from a potential, E_t = -grad_t(phi). Built as above, the curl of E on the wall only
  * vanishes to the order of the scheme and B_n drifts. When the potential is given, E on each edge
