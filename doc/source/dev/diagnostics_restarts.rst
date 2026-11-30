@@ -49,9 +49,9 @@ When a dump happens
   :src:`src/diagnostic/diagnostic_manager.hpp#L124-L144`; restarts:
   :src:`src/restarts/restarts_manager.hpp#L74-L94`).
 * Data are labelled with the step time ``t``, not ``t_req``.
-* ``t`` is ``start + dt × step`` (constant ``dt``) or a compensated sum
-  (adaptive ``dt``) (:src:`src/simulator/simulator.hpp#L577`,
-  :src:`src/core/utilities/timestamps.hpp#L30-L100`): a dump is never
+* ``t`` is ``origin + dt × step`` (constant ``dt``) or a compensated sum
+  (adaptive ``dt``), carried across restarts (:src:`src/simulator/simulator.hpp#L592`,
+  :src:`src/core/utilities/timestamps.hpp#L76-L226`): a dump is never
   missed or doubled, but could fire one step early (panel 2).
 
 Writing in parallel (``phareh5``)
@@ -132,6 +132,26 @@ Open the restart file before the hierarchy exists
 
    **Fix.** ``amr::Hierarchy`` inherits first from ``HierarchyRestarter``, which opens the file
    (:src:`src/amr/wrappers/hierarchy.hpp#L36-L73`, :src:`src/amr/wrappers/hierarchy.hpp#L112`).
+
+A restarted run takes the times of the run it continues
+   **Problem.** The restarted run computed its step ends as ``restored time + dt × k``, the run it
+   continues as ``dt × n``: the two round differently, steps differed in the last bit, and PIC noise
+   made the runs part.
+
+   **Fix.** Each restart file saves the time stamper's state (origin and step count, or the
+   compensated sum), and a restarted run goes on from it when it reaches the restored time
+   (:src:`src/simulator/time_stamper_restart.hpp`, :src:`src/simulator/simulator.hpp#L303-L307`).
+
+A restarted run regrids like the run it continues
+   **Problem.** With refinement boxes, SAMRAI rebuilds the refined levels at a regrid only if the
+   boxes changed, and tells by comparing the tagging method in use with the one of the previous
+   regrid. Restart files do not keep that: a restarted run rebuilt the refined levels at its first
+   regrid (particles reordered, ghost fields refilled), and parted from the run it continues.
+
+   **Fix.** After a restart the integrator asks SAMRAI for the boxes twice, at another step and at
+   the restored step: SAMRAI records the method in use, then finds it unchanged at the restored
+   step, which the regrids of the first step after the restart are given
+   (:src:`src/amr/wrappers/integrator.hpp#L232-L258`).
 
 Fine-level and emergency dumps
    **Problem.** Normal dumps happen only at level 0 step ends; a crash loses the state that caused it.
