@@ -89,6 +89,7 @@ Where to start
    :hidden:
 
    theory/hybridpic
+   theory/collisions
    theory/pic
    theory/mhd
    theory/normalization
