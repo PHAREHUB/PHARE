@@ -27,6 +27,7 @@ environment variables so the same script serves the baseline, the tests and the 
   QSL_GAMMA        heat capacity ratio (default 5/3)
   QSL_PRESSURE_FLOOR  pressure floor as a fraction of the initial pressure (default 0: none)
   QSL_NDUMPS       number of outputs (default 5)
+  QSL_DIAG_ETOT    1: also write the evolved energy Etot1 (default 0)
   QSL_DIR          output directory
 """
 
@@ -223,7 +224,9 @@ def config():
     ph.ElectromagDiagnostics(quantity="B", write_timestamps=timestamps)
     if split:
         ph.ElectromagDiagnostics(quantity="B1", write_timestamps=timestamps)
-    for quantity in ["rho", "V", "P"]:
+    # Etot1 (QSL_DIAG_ETOT=1) splits a pressure change into energy, kinetic and magnetic parts
+    extra = ["Etot1"] if os.environ.get("QSL_DIAG_ETOT", "0") == "1" else []
+    for quantity in ["rho", "V", "P"] + extra:
         ph.MHDDiagnostics(quantity=quantity, write_timestamps=timestamps)
     return sim
 

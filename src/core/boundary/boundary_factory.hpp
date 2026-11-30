@@ -197,8 +197,11 @@ private:
                 switch (quantity)
                 {
                     case (physical_quantity_type::Vector::B1):
+                        // odd reflection about the extrapolated wall value: the tension at
+                        // the wall is that of the field at the wall, not of the first cell
                         boundary->template registerFieldCondition<
-                            FieldBoundaryConditionType::DivergenceFreeTransverseNeumann>(quantity);
+                            FieldBoundaryConditionType::DivergenceFreeTransverseNeumann>(
+                            quantity, /*oddAboutWallValue=*/true);
                         break;
                     case (physical_quantity_type::Vector::E):
                         boundary->template registerFieldCondition<
