@@ -17,6 +17,10 @@ environment variables so the same script serves the baseline, the tests and the 
   QSL_DRIVER       "none" (default) or "twist": the twisting motion of the paper on the bottom
                    plate, at QSL_SPEED (default 1.5e-3, 0.75 % of the Alfven speed), switched on
                    around QSL_T_RAMP (default 10) over QSL_RAMP_WIDTH (default 1.5)
+  QSL_LEVELS       number of AMR levels (default 1: no refinement). Refined where the gradient
+                   length of B1 is less than cell size / QSL_TAG_THRESHOLD (default 0.15), B1
+                   being measured against at least QSL_TAG_REF (default 0.2)
+  QSL_ETA          resistivity (default 0)
   QSL_NDUMPS       number of outputs (default 5)
   QSL_DIR          output directory
 """
@@ -50,6 +54,10 @@ driver = os.environ.get("QSL_DRIVER", "none")
 speed = float(os.environ.get("QSL_SPEED", 1.5e-3))
 t_ramp = float(os.environ.get("QSL_T_RAMP", 10.0))
 ramp_width = float(os.environ.get("QSL_RAMP_WIDTH", 1.5))
+levels = int(os.environ.get("QSL_LEVELS", 1))
+tag_threshold = float(os.environ.get("QSL_TAG_THRESHOLD", 0.15))
+tag_ref = float(os.environ.get("QSL_TAG_REF", 0.2))
+eta = float(os.environ.get("QSL_ETA", 0.0))
 
 sources = qf.SOURCES[angle]
 gamma = 5.0 / 3.0
@@ -117,6 +125,27 @@ def boundaries():
     return faces
 
 
+def refinement():
+    """
+    The refined levels follow the current layers: a cell is refined where the cell size is not
+    small compared with the gradient length of B1 = B - B0, the part of the field that carries
+    the currents (B0 is current-free). Where B1 is weaker than `tag_ref` its variations are
+    compared with `tag_ref` instead, so that the faint field far from the layers is left alone.
+    """
+    if levels == 1:
+        return {}
+    return dict(
+        refinement="tagging",
+        max_nbr_levels=levels,
+        tag_buffer=2,
+        nesting_buffer=1,
+        tagging={
+            "method": "gradient-scale",
+            "quantities": {"B1": {"threshold": tag_threshold, "ref_magnitude": tag_ref}},
+        },
+    )
+
+
 def config():
     timestamps = np.linspace(0, final_time, ndumps + 1)
     sim = ph.Simulation(
@@ -124,7 +153,8 @@ def config():
         final_time=final_time,
         cells=cells,
         dl=dl,
-        max_mhd_level=1,
+        max_mhd_level=levels,
+        **refinement(),
         hyper_resistivity=0.0,
         resistivity=0.0,
         diag_options={
@@ -132,7 +162,7 @@ def config():
             "options": {"dir": diag_dir, "mode": "overwrite"},
         },
         strict=True,
-        eta=0.0,
+        eta=eta,
         nu=0.0,
         gamma=gamma,
         reconstruction="Linear",
@@ -156,6 +186,8 @@ def config():
         )
 
     ph.ElectromagDiagnostics(quantity="B", write_timestamps=timestamps)
+    if split:
+        ph.ElectromagDiagnostics(quantity="B1", write_timestamps=timestamps)
     for quantity in ["rho", "V", "P"]:
         ph.MHDDiagnostics(quantity=quantity, write_timestamps=timestamps)
     return sim

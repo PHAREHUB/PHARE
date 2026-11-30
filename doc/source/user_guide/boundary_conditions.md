@@ -41,15 +41,19 @@ The resulting periodicity of each direction is available as the list of booleans
 | `open`                     | outflow                   | none                                   |
 | `reflective`               | perfectly conducting wall | none                                   |
 | `super-magnetofast-inflow` | super-magnetofast inflow  | `density`, `pressure`, `velocity`, `B` |
+| `line-tied`                | wall the plasma sticks to and field lines are frozen in, at rest or moving (solar surface) | `velocity` (optional) |
 
 Each boundary type is implemented by imposing domain boundary conditions on the conservative
 variables, on the magnetic field and, for some types, on the tangential component of the electric
 field; see {doc}`/numerics/domain_boundary_conditions` for how these conditions are discretized.
+Open, reflective and line-tied boundaries also decide the pressure in the ghost cells directly:
+it is the pressure of the mirror cell, see {ref}`numerics-primitive-boundary-conditions`.
 
 ### Open
 
 Density, momentum and total energy use a zero-gradient (Neumann) condition, and the magnetic field
-in the ghost cells is extrapolated by the divergence-free transverse Neumann condition.
+in the ghost cells is extrapolated by the divergence-free transverse Neumann condition. The
+velocity and the pressure in the ghost cells are those of the mirror cells.
 
 ### Reflective
 
@@ -75,6 +79,70 @@ $$ (eq:usage_domain_boundaries_reflective_normal_b)
 
 Eq. {eq}`eq:usage_domain_boundaries_reflective_normal_b` is the relation that must be satisfied by
 the magnetic field at the surface of a perfect conductor.
+
+The plasma slips freely along a reflective wall. If field lines cross the wall, use a line-tied
+wall instead: a plasma sliding along a wall in which the field lines are held is not a consistent
+state.
+
+### Line-tied
+
+A perfectly conducting wall so heavy that the plasma cannot move it, such as the solar surface seen
+from the corona. The plasma sticks to it (no-slip) and the field lines that cross it are frozen in
+it: their footpoints move with the wall and with nothing else.
+
+The wall is at rest unless a `velocity` is given: three components, each a number or a function of
+the coordinates and the time, `f(x, t)`, `f(x, y, t)` or `f(x, y, z, t)`. The wall moves along
+itself, so the component normal to it must be `0` or `None`.
+
+```python
+def ux(x, y, z, t):
+    return -omega(t) * (y - y0) * np.exp(-((x - x0) ** 2 + (y - y0) ** 2) / r0**2)
+
+def uy(x, y, z, t):
+    return omega(t) * (x - x0) * np.exp(-((x - x0) ** 2 + (y - y0) ** 2) / r0**2)
+
+domain_boundaries = {
+    "zlower": {"type": "line-tied", "velocity": (ux, uy, 0.0)},
+    "zupper": {"type": "line-tied"},
+}
+```
+
+- density uses a zero-gradient condition;
+- in the ghost cells the pressure is that of the mirror cell, the normal velocity is reversed and
+  the tangential velocity is $2\vb{u} - \vb{v}^*$, with $\vb{u}$ the velocity of the wall at the
+  foot of the ghost cell and $\vb{v}^*$ the velocity of the mirror cell: half way, on the wall, the
+  plasma moves with the wall;
+- the magnetic field in the ghost cells is extrapolated by the divergence-free transverse Neumann
+  condition;
+- the tangential electric field on the wall is the ideal one,
+
+$$
+\eval{\vb{E}_t}_{\Gamma} = - \left(\vb{u} \cross B_n \vb{n}\right)_t
+$$ (eq:usage_domain_boundaries_line_tied_electric_field)
+
+It vanishes on a wall at rest, where $B_n$ then stays at its initial value as on a reflective wall.
+On a moving wall Faraday's law gives
+
+$$
+\eval{\pdv{B_n}{t}}_{\Gamma} = - \nabla_t \cdot \left(\vb{u}\, B_n\right)
+$$
+
+so the normal field is carried by the wall. Resistivity does not act on the wall: it would let the
+footpoints slip.
+
+Three points to keep in mind when choosing the motion:
+
+- it must vanish where $B_n$ does (on the inversion lines): a wall cannot hold field lines that do
+  not cross it;
+- a motion along the contours of $B_n$ (a twist) leaves $B_n$ unchanged, a motion across them piles
+  the flux up and raises the Alfvén speed;
+- it must vanish near the edges of the wall, where another wall takes over.
+
+With an {doc}`external field </user_guide/external_field>`, the extrapolation applies to
+$\vb{B}_1$ only and $B_n$ in Eq. {eq}`eq:usage_domain_boundaries_line_tied_electric_field` is the
+total normal field. This is the recommended setup for a strongly magnetized plasma: declare the
+current-free part of the field as the external field, so that neither the energy nor the boundary
+rule has to resolve it.
 
 ### Super-magnetofast inflow
 
