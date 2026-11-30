@@ -315,6 +315,116 @@ TEST_F(LineTiedElectricField3D, withoutExternalFieldOnlyB1Counts)
     });
 }
 
+
+// On every wall, in 2D and 3D: E_t1 = -u_t2 B_n and E_t2 = +u_t1 B_n on the edges of the wall,
+// with (n, t1, t2) cyclic and B_n = B1_n + B0_n, nothing else touched. Every component of B and
+// of u varies along every direction, so a wrong component or a wrong side shows up.
+template<std::size_t dim, typename Layout>
+void checkIdealFieldOnEveryWall(Layout const& layout)
+{
+    using Wall = LineTiedElectricField<VecFieldMHD<dim>, Layout>;
+    using P    = Point<double, dim>;
+
+    auto const linear = [](double const a, std::array<double, 3> const& slope) {
+        return [=](P const& x) {
+            double v = a;
+            for (std::size_t d = 0; d < dim; ++d)
+                v += slope[d] * x[d];
+            return v;
+        };
+    };
+    // B linear in space: the mean of two faces sharing an edge is its value on the edge
+    std::array const b1 = {linear(1.1, {0.3, -0.2, 0.15}), linear(-0.7, {0.25, 0.4, -0.1}),
+                           linear(2.0, {0.5, -0.3, 0.2})};
+    std::array const b0 = {linear(0.4, {-0.1, 0.2, 0.3}), linear(1.3, {0.1, -0.15, 0.05}),
+                           linear(-1.0, {0.2, 0.7, -0.4})};
+    auto const u        = [](std::size_t const c, P const& x, double const t) {
+        double v = 0.2 * (c + 1);
+        for (std::size_t d = 0; d < dim; ++d)
+            v += (0.1 * (c + 1) + 0.3 * d) * x[d] * x[d];
+        return t * v;
+    };
+    auto const velocity = std::make_shared<WallVelocity<dim> const>(WallVelocity<dim>{
+        spaceTimeFunction<dim>([u](P const& x, double t) { return u(0, x, t); }),
+        spaceTimeFunction<dim>([u](P const& x, double t) { return u(1, x, t); }),
+        spaceTimeFunction<dim>([u](P const& x, double t) { return u(2, x, t); })});
+
+    double constexpr untouched = -77.;
+    double constexpr time      = 0.6;
+
+    for (std::size_t iNormal = 0; iNormal < dim; ++iNormal)
+        for (auto const side : {Side::Lower, Side::Upper})
+        {
+            auto const location = static_cast<BoundaryLocation>(2 * iNormal
+                                                                + (side == Side::Upper ? 1 : 0));
+            SCOPED_TRACE("wall " + std::to_string(static_cast<int>(location)));
+
+            UsableVecFieldMHD<dim> Evec{"E", layout, MHDQuantity::Vector::E};
+            UsableVecFieldMHD<dim> B1vec{"B1", layout, MHDQuantity::Vector::B1};
+            UsableVecFieldMHD<dim> B0vec{"B0", layout, MHDQuantity::Vector::B1};
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                for (auto& v : Evec[c])
+                    v = untouched;
+                for (auto [vec, formula] : {std::pair{&B1vec, b1[c]}, std::pair{&B0vec, b0[c]}})
+                {
+                    auto& b = (*vec)[c];
+                    for_each_point(layout.ghostBoxFor(b), [&](auto const& index) {
+                        b(index) = formula(layout.fieldNodeCoordinates(b, layout.localToAMR(index)));
+                    });
+                }
+            }
+            auto E        = Evec.super();
+            auto const B1 = B1vec.super();
+            auto const B0 = B0vec.super();
+
+            Wall{velocity}.apply(E, B1, B0, location, layout, time);
+
+            auto const iWall = side == Side::Lower
+                                   ? layout.physicalStartIndex(QtyCentering::primal,
+                                                               static_cast<Direction>(iNormal))
+                                   : layout.physicalEndIndex(QtyCentering::primal,
+                                                             static_cast<Direction>(iNormal));
+            std::size_t const t1 = (iNormal + 1) % 3;
+            std::size_t const t2 = (iNormal + 2) % 3;
+            std::size_t nSet     = 0;
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                auto& e = E[c];
+                for_each_point(layout.ghostBoxFor(e), [&](auto const& index) {
+                    bool const onWall = c != iNormal && index[iNormal] == iWall
+                                        && isIn(index, layout.domainBoxFor(e));
+                    if (!onWall)
+                    {
+                        EXPECT_DOUBLE_EQ(e(index), untouched) << "component " << c;
+                        return;
+                    }
+                    auto const x  = layout.fieldNodeCoordinates(e, layout.localToAMR(index));
+                    double const bn = b1[iNormal](x) + b0[iNormal](x);
+                    double const expected = c == t1 ? -u(t2, x, time) * bn : u(t1, x, time) * bn;
+                    EXPECT_NEAR(e(index), expected, 1e-13) << "component " << c;
+                    ++nSet;
+                });
+            }
+            EXPECT_GT(nSet, 0u);
+        }
+}
+
+
+TEST(LineTiedElectricField, idealFieldOnEveryWallIn3D)
+{
+    GridLayoutMHD3D layout{{dl, dl, dl}, {nCellsMHDX3D, nCellsMHDY3D, nCellsMHDZ3D}, {0., 0., 0.}};
+    checkIdealFieldOnEveryWall<3>(layout);
+}
+
+
+TEST(LineTiedElectricField, idealFieldOnEveryWallIn2D)
+{
+    GridLayoutMHD2D layout{{dl, dl}, {nCellsMHDX2D, nCellsMHDY2D}, {0., 0.}};
+    checkIdealFieldOnEveryWall<2>(layout);
+}
+
+
 } // namespace
 
 
