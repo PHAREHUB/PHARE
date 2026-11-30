@@ -327,6 +327,11 @@ void Simulator<opts>::hybrid_init(initializer::PHAREDict const& dict)
     // since for now it is the only model available, same for the solver
     multiphysInteg_->registerModel(maxMHDLevel_, maxLevelNumber_ - 1, hyb_.model_);
 
+    // the solver counts collision steps as time / dt, which needs a constant dt
+    if (timeStepType_ == core::TimeStepType::adaptive
+        and core::CollisionInfo::FROM(dict["simulation"]["algo"]).isActive())
+        throw std::runtime_error("collisions need a constant time step");
+
     multiphysInteg_->registerAndInitSolver(maxMHDLevel_, maxLevelNumber_ - 1,
                                            std::make_unique<SolverPPC>(dict["simulation"]["algo"]));
 
