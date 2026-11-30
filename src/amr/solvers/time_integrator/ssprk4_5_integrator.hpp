@@ -50,7 +50,7 @@ public:
         auto const dt = newTime - currentTime;
 
         // U1 = Un + w0_*dt*F(Un). Fill U1's coarse-fine ghosts at its abscissa t_n + c1_*dt.
-        euler_(model, state, state1, fluxes, sources, bc, level, currentTime,
+        euler_(model, state, state1, fluxes, sources, bc, level, currentTime, currentTime,
                currentTime + c1_ * dt, w0_ * dt);
 
         this->accumulateButcherFluxes_(
@@ -63,7 +63,8 @@ public:
         RKUtils_t{level, model}(state2, RKPair_t{w10_, state}, RKPair_t{w11_, state1});
 
         // U2 = U2 + w12_*dt*F(U1)
-        compute_fluxes_and_sources_(model, state1, fluxes, sources, bc, level, newTime);
+        compute_fluxes_and_sources_(model, state1, fluxes, sources, bc, level, newTime,
+                                    currentTime + c1_ * dt);
 
         euler_using_butcher_fluxes_(model, state2, state2, state1.E, fluxes, sources, bc, level,
                                     currentTime + c2_ * dt, w12_ * dt);
@@ -78,7 +79,8 @@ public:
         RKUtils_t{level, model}(state3, RKPair_t{w20_, state}, RKPair_t{w21_, state2});
 
         // U3 = U3 + w22_*dt*F(U2)
-        compute_fluxes_and_sources_(model, state2, fluxes, sources, bc, level, newTime);
+        compute_fluxes_and_sources_(model, state2, fluxes, sources, bc, level, newTime,
+                                    currentTime + c2_ * dt);
 
         euler_using_butcher_fluxes_(model, state3, state3, state2.E, fluxes, sources, bc, level,
                                     currentTime + c3_ * dt, w22_ * dt);
@@ -94,7 +96,8 @@ public:
         // U4 = U4 + w32_*dt*F(U3)
         // if we were not using butcher formulation, we would need a separate flux buffer for F(U3)
         // for the final step
-        compute_fluxes_and_sources_(model, state3, fluxes, sources, bc, level, newTime);
+        compute_fluxes_and_sources_(model, state3, fluxes, sources, bc, level, newTime,
+                                    currentTime + c3_ * dt);
 
         euler_using_butcher_fluxes_(model, state4, state4, state3.E, fluxes, sources, bc, level,
                                     currentTime + c4_ * dt, w32_ * dt);
@@ -102,7 +105,8 @@ public:
         this->accumulateButcherFluxes_(model, state3.E, fluxes, sources, level,
                                        (w32_ * w43_ + w42_));
 
-        compute_fluxes_and_sources_(model, state4, fluxes, sources, bc, level, newTime);
+        compute_fluxes_and_sources_(model, state4, fluxes, sources, bc, level, newTime,
+                                    currentTime + c4_ * dt);
 
         this->accumulateButcherFluxes_(model, state4.E, fluxes, sources, level, w44_);
 

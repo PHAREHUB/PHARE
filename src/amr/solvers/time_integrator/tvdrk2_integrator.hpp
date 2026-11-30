@@ -30,12 +30,12 @@ public:
         this->resetButcherFluxes_(model, level);
 
         // U1 = Euler(Un)
-        euler_(model, state, state1, fluxes, sources, bc, level, currentTime, newTime);
+        euler_(model, state, state1, fluxes, sources, bc, level, currentTime, currentTime, newTime);
 
         this->accumulateButcherFluxes_(model, state.E, fluxes, sources, level, w0_);
 
         // U1 = Euler(U1)
-        euler_(model, state1, state1, fluxes, sources, bc, level, currentTime, newTime);
+        euler_(model, state1, state1, fluxes, sources, bc, level, newTime, currentTime, newTime);
 
         this->accumulateButcherFluxes_(model, state1.E, fluxes, sources, level, w1_);
 

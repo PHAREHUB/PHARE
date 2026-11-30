@@ -17,7 +17,7 @@ a dict[location] -> Boundary stored as Simulation.domain_boundaries.
 import math
 import numbers
 from abc import ABC
-from dataclasses import InitVar, dataclass, fields
+from dataclasses import MISSING, InitVar, dataclass, fields
 from inspect import signature
 
 from ..core import phare_utilities
@@ -145,6 +145,73 @@ class SuperMagnetofastInflowBoundary(Boundary):
         _add_inflow_vector(dp, bc_path, "B", self.B)
 
 
+def _as_space_time_function(component, ndim, location, axis):
+    """A wall velocity component as a function f(x[, y[, z]], t): a number becomes a constant."""
+    if component is None:
+        component = 0.0
+    if isinstance(component, numbers.Real):
+        value = float(component)
+        return lambda *args: args[0] * 0.0 + value
+    if not callable(component):
+        raise TypeError(
+            f"'velocity' component {axis} at line-tied boundary '{location}' must be a number "
+            f"or a function of ({', '.join('xyz'[:ndim])}, t), got {component!r}"
+        )
+    nargs = len(signature(component).parameters)
+    if nargs != ndim + 1:
+        raise ValueError(
+            f"'velocity' component {axis} at line-tied boundary '{location}' must take "
+            f"{ndim + 1} arguments ({', '.join('xyz'[:ndim])}, t), it takes {nargs}"
+        )
+    return component
+
+
+@dataclass
+class LineTiedBoundary(Boundary):
+    """
+    A wall the plasma sticks to and in which the field lines are frozen (the solar surface seen
+    from the corona). It is at rest unless a `velocity` is given: three components, each a number
+    or a function of space and time, the one normal to the wall being zero.
+    """
+
+    type = "line-tied"
+    velocity: object = None
+    location: InitVar[str] = None
+    ndim: InitVar[int] = None
+
+    def __post_init__(self, location, ndim):
+        if self.velocity is None:
+            return
+        try:
+            components = list(self.velocity)
+        except TypeError:
+            raise TypeError(
+                f"'velocity' at line-tied boundary '{location}' must have 3 components, "
+                f"got {self.velocity!r}"
+            )
+        if len(components) != 3:
+            raise ValueError(
+                f"'velocity' at line-tied boundary '{location}' must have 3 components, "
+                f"got {len(components)}"
+            )
+        normal = _BOUNDARY_NORMAL_INDEX[location[0]]
+        if components[normal] not in (None, 0, 0.0):
+            raise ValueError(
+                f"'velocity' at line-tied boundary '{location}' must be tangent to the wall: "
+                f"its {location[0]} component must be 0 or None, got {components[normal]!r}"
+            )
+        self.velocity = tuple(
+            _as_space_time_function(c, ndim, location, axis)
+            for c, axis in zip(components, "xyz")
+        )
+
+    def populate_dict(self, dp, bc_path, ndim):
+        super().populate_dict(dp, bc_path, ndim)
+        if self.velocity is not None:
+            for axis, component in zip("xyz", self.velocity):
+                dp.add_space_time_function(ndim, f"{bc_path}/velocity/{axis}", component)
+
+
 # ------------------------------------------------------------------------------
 
 # this dict fills itself automatically once a Boundary's subclass
@@ -224,7 +291,8 @@ def resolve_boundaries(ndim, **kwargs):
                 f"Boundary type '{boundary_type}' at '{location}' does not take "
                 f"{unexpected}; expected keys: {expected}"
             )
-        for key in expected:
+        required = [f.name for f in fields(ctor) if f.default is MISSING]
+        for key in required:
             if key not in params:
                 raise KeyError(
                     f"Boundary type '{boundary_type}' at '{location}' requires '{key}'"

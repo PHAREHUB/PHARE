@@ -20,14 +20,15 @@ public:
     {
     }
 
+    // stateTime is the time of state, which starts the sub-step: see ComputeFluxesAndSources
     void operator()(MHDModel& model, auto& state, auto& statenew, auto& fluxes, auto& sources,
-                    auto& bc, level_t& level, double const currentTime, double const newTime,
-                    double dt = std::nan(""))
+                    auto& bc, level_t& level, double const stateTime, double const currentTime,
+                    double const newTime, double dt = std::nan(""))
     {
         if (std::isnan(dt))
             dt = newTime - currentTime;
 
-        compute_fluxes_and_sources_(model, state, fluxes, sources, bc, level, newTime);
+        compute_fluxes_and_sources_(model, state, fluxes, sources, bc, level, newTime, stateTime);
 
         euler_using_computed_flux_(model, state, statenew, state.E, fluxes, sources, bc, level,
                                    newTime, dt);

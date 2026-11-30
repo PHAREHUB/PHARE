@@ -49,6 +49,10 @@ public:
 
     static constexpr std::size_t dimension = GridLayoutT::dimension;
 
+    using primitive_condition_type      = boundary_type::primitive_condition_type;
+    using line_tied_electric_field_type = boundary_type::line_tied_electric_field_type;
+    using wall_velocity_type            = WallVelocity<dimension>;
+
     BoundaryFactory() = delete;
 
     /**
@@ -92,6 +96,9 @@ public:
                                             externalFieldUpdater);
                 break;
             case BoundaryType::Open: register_open_conditions_(boundary, quantities); break;
+            case BoundaryType::LineTied:
+                register_line_tied_conditions_(boundary, dict, quantities);
+                break;
             default: throw std::runtime_error("Boundary type not implemented.");
         }
         return boundary;
@@ -155,6 +162,69 @@ private:
                         break;
                 }
             }
+            boundary->setPrimitiveCondition(
+                std::make_shared<primitive_condition_type>(GhostVelocity::FreeSlip));
+        }
+    }
+
+    /** @brief Register boundary conditions to make a line-tied wall.
+     *
+     *  The wall is a perfect conductor heavy enough not to feel the plasma: the plasma sticks to
+     *  it (no-slip) and the field lines are frozen in it. It is at rest, or moves along itself at
+     *  the velocity given under "velocity", three user functions of space and time. The no-slip
+     *  velocity and the pressure are set by the primitive condition; the momentum condition below
+     *  only serves where the primitive one is not applied, and is exact for a wall at rest. The
+     *  tangential electric field vanishes on a wall at rest and is the ideal one, -u x B, on a
+     *  moving wall, so that in both cases the footpoints of the field lines follow the wall.
+     */
+    static void register_line_tied_conditions_(boundary_ptr_type& boundary,
+                                               initializer::PHAREDict const& data,
+                                               _model_menu_type const& quantities)
+    {
+        if constexpr (!IsMHDQuantity<physical_quantity_type>)
+            throw std::runtime_error("LineTied boundary type is only supported by the MHD model.");
+        else
+        {
+            for (auto const quantity : quantities.scalars)
+                boundary->template registerFieldCondition<FieldBoundaryConditionType::Neumann>(
+                    quantity);
+
+            for (auto const quantity : quantities.vectors)
+            {
+                switch (quantity)
+                {
+                    case (physical_quantity_type::Vector::B1):
+                        boundary->template registerFieldCondition<
+                            FieldBoundaryConditionType::DivergenceFreeTransverseNeumann>(quantity);
+                        break;
+                    case (physical_quantity_type::Vector::E):
+                        boundary->template registerFieldCondition<
+                            FieldBoundaryConditionType::AntiSymmetric>(quantity);
+                        break;
+                    case (physical_quantity_type::Vector::rhoV):
+                        boundary->template registerFieldCondition<
+                            FieldBoundaryConditionType::Dirichlet>(
+                            quantity, std::array<double, 3>{0., 0., 0.},
+                            DirichletExtrapolation::Linear);
+                        break;
+                    default:
+                        boundary->template registerFieldCondition<FieldBoundaryConditionType::None>(
+                            quantity);
+                        break;
+                }
+            }
+
+            std::shared_ptr<wall_velocity_type const> wallVelocity;
+            if (data.contains("velocity"))
+                wallVelocity = std::make_shared<wall_velocity_type const>(
+                    initializer::parseDimXYZType<
+                        initializer::SpaceTimeFunction<dimension>, 3>(data, "velocity"));
+
+            boundary->setPrimitiveCondition(
+                std::make_shared<primitive_condition_type>(GhostVelocity::NoSlip, wallVelocity));
+            if (wallVelocity)
+                boundary->setLineTiedElectricField(
+                    std::make_shared<line_tied_electric_field_type>(wallVelocity));
         }
     }
 
@@ -200,6 +270,8 @@ private:
                         break;
                 }
             }
+            boundary->setPrimitiveCondition(
+                std::make_shared<primitive_condition_type>(GhostVelocity::ZeroGradient));
         }
     }
 

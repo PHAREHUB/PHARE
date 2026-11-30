@@ -36,6 +36,8 @@ class ComputeFluxesAndSources
     using ToPrimitiveConverter_t    = Dispatchers_t::ToPrimitiveConverter_t;
     using ToConservativeConverter_t = Dispatchers_t::ToConservativeConverter_t;
     using ExternalFieldSource_t     = Dispatchers_t::ExternalFieldSource_t;
+    using PrimitiveBoundary_t       = Dispatchers_t::PrimitiveBoundary_t;
+    using LineTiedElectricField_t   = Dispatchers_t::LineTiedElectricField_t;
 
     using VecField    = MHDModel::vecfield_type;
     using Equations_t = FVMethod_t::Equations_t;
@@ -54,10 +56,16 @@ public:
                && nonIdealInfo_.nu == constrainedTransportInfo_.nu);
     }
 
+    /**
+     * @param stateTime the time of @p state, at which time-dependent boundary conditions (a moving
+     * wall) are taken. It differs from @p newTime, the time stamped on the data, at every
+     * Runge-Kutta stage but the one starting from the end-of-step state.
+     */
     void operator()(MHDModel& model, auto& state, auto& fluxes, auto& sources, auto& bc,
-                    level_t& level, double const newTime)
+                    level_t& level, double const newTime, double const stateTime)
     {
         ToPrimitiveConverter_t{level, model}(state, to_primitive_gamma_);
+        PrimitiveBoundary_t{level, model}(state, stateTime);
         TimeSetter{level, model, newTime}(state.rho, state.rhoV, state.Etot1, state.V, state.P);
 
         if (nonIdealInfo_.isNonIdeal)
@@ -78,6 +86,7 @@ public:
                                constrainedTransportInfo_}(ct_, non_ideal_electric_state_, state);
 
         bc.fillElectricGhosts(state.E, level, newTime);
+        LineTiedElectricField_t{level, model}(state, stateTime);
         ExternalFieldSource_t{level, model}(state, sources);
     }
 

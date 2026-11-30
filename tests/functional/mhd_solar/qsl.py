@@ -10,6 +10,8 @@ environment variables so the same script serves the baseline, the tests and the 
   QSL_DL           root mesh size (default 0.0125)
   QSL_FINAL_TIME   in Alfven transit times over 0.2, the paper's time unit (default 1)
   QSL_WALLS        boundary type of the six faces (default "reflective")
+  QSL_SPLIT        1 (default): the four-source field is the external field B0 and the solver
+                   evolves the rest; 0: the solver evolves the whole field
   QSL_NDUMPS       number of outputs (default 5)
   QSL_DIR          output directory
 """
@@ -37,6 +39,7 @@ walls = os.environ.get("QSL_WALLS", "reflective")
 ndumps = int(os.environ.get("QSL_NDUMPS", 5))
 diag_dir = os.environ.get("QSL_DIR", f"phare_outputs/qsl_{angle}_beta{beta_hft:g}")
 cfl = float(os.environ.get("QSL_CFL", 0.4))
+split = os.environ.get("QSL_SPLIT", "1") == "1"  # B = B0 (the four sources) + evolved B1
 
 sources = qf.SOURCES[angle]
 gamma = 5.0 / 3.0
@@ -65,6 +68,14 @@ def by(x, y, z):
 
 def bz(x, y, z):
     return qf.face_average(2, *paper(x, y, z), dl, sources)
+
+
+def a0x(x, y, z):
+    return qf.vector_potential(*paper(x, y, z), sources)[0]
+
+
+def a0y(x, y, z):
+    return qf.vector_potential(*paper(x, y, z), sources)[1]
 
 
 def density(x, y, z):
@@ -105,7 +116,16 @@ def config():
         },
     )
 
-    ph.MHDModel(density=density, vx=0.0, vy=0.0, vz=0.0, bx=bx, by=by, bz=bz, p=pressure)
+    if split:
+        # the four-source field is the external field B0: the solver evolves B1 = B - B0 only
+        ph.UserDefinedExternalField(a0x=a0x, a0y=a0y)
+        ph.MHDModel(
+            density=density, vx=0.0, vy=0.0, vz=0.0, b1x=0.0, b1y=0.0, b1z=0.0, p=pressure
+        )
+    else:
+        ph.MHDModel(
+            density=density, vx=0.0, vy=0.0, vz=0.0, bx=bx, by=by, bz=bz, p=pressure
+        )
 
     ph.ElectromagDiagnostics(quantity="B", write_timestamps=timestamps)
     for quantity in ["rho", "V", "P"]:
