@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""
+Quasi-separatrix-layer run of Aulanier, Pariat & Demoulin 2005 (A&A 444, 961) with PHARE MHD.
+
+The box is the paper's, shifted so that its lower corner is the origin. Options come from
+environment variables so the same script serves the baseline, the tests and the real run:
+
+  QSL_ANGLE        150 (default) or 120
+  QSL_BETA         plasma beta at the hyperbolic flux tube (default 0.05)
+  QSL_DL           root mesh size (default 0.0125)
+  QSL_FINAL_TIME   in Alfven transit times over 0.2, the paper's time unit (default 1)
+  QSL_WALLS        boundary type of the six faces (default "reflective")
+  QSL_NDUMPS       number of outputs (default 5)
+  QSL_DIR          output directory
+"""
+
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import pyphare.pharein as ph
+from pyphare.simulator.simulator import Simulator, startMPI
+
+import qsl_field as qf
+
+ph.NO_GUI()
+
+angle = int(os.environ.get("QSL_ANGLE", 150))
+beta_hft = float(os.environ.get("QSL_BETA", 0.05))
+dl0 = float(os.environ.get("QSL_DL", 0.0125))
+final_time = float(os.environ.get("QSL_FINAL_TIME", 1.0))
+walls = os.environ.get("QSL_WALLS", "reflective")
+ndumps = int(os.environ.get("QSL_NDUMPS", 5))
+diag_dir = os.environ.get("QSL_DIR", f"phare_outputs/qsl_{angle}_beta{beta_hft:g}")
+cfl = float(os.environ.get("QSL_CFL", 0.4))
+
+sources = qf.SOURCES[angle]
+gamma = 5.0 / 3.0
+c0 = qf.ALFVEN_SPEED
+
+extent = qf.BOX_UPPER - qf.BOX_LOWER
+cells = tuple(int(round(L / dl0)) for L in extent)
+dl = (dl0, dl0, dl0)
+
+b_hft = qf.hft_field_strength(angle)
+p0 = 0.5 * beta_hft * b_hft**2
+
+
+def paper(x, y, z):
+    """PHARE coordinates (origin at the lower corner) to the paper's."""
+    return x + qf.BOX_LOWER[0], y + qf.BOX_LOWER[1], z + qf.BOX_LOWER[2]
+
+
+def bx(x, y, z):
+    return qf.face_average(0, *paper(x, y, z), dl, sources)
+
+
+def by(x, y, z):
+    return qf.face_average(1, *paper(x, y, z), dl, sources)
+
+
+def bz(x, y, z):
+    return qf.face_average(2, *paper(x, y, z), dl, sources)
+
+
+def density(x, y, z):
+    b = qf.point_b(*paper(x, y, z), sources)
+    return (b**2).sum(axis=0) / c0**2
+
+
+def pressure(x, y, z):
+    return p0 + 0.0 * x
+
+
+def config():
+    timestamps = np.linspace(0, final_time, ndumps + 1)
+    sim = ph.Simulation(
+        time_step={"mode": "adaptive", "cfl_wave": cfl},
+        final_time=final_time,
+        cells=cells,
+        dl=dl,
+        max_mhd_level=1,
+        hyper_resistivity=0.0,
+        resistivity=0.0,
+        diag_options={
+            "format": "phareh5",
+            "options": {"dir": diag_dir, "mode": "overwrite"},
+        },
+        strict=True,
+        eta=0.0,
+        nu=0.0,
+        gamma=gamma,
+        reconstruction="Linear",
+        limiter="VanLeer",
+        riemann="Rusanov",
+        mhd_timestepper="TVDRK2",
+        hall=False,
+        model_options=["MHDModel"],
+        domain_boundaries={
+            f"{d}{side}": {"type": walls} for d in "xyz" for side in ("lower", "upper")
+        },
+    )
+
+    ph.MHDModel(density=density, vx=0.0, vy=0.0, vz=0.0, bx=bx, by=by, bz=bz, p=pressure)
+
+    ph.ElectromagDiagnostics(quantity="B", write_timestamps=timestamps)
+    for quantity in ["rho", "V", "P"]:
+        ph.MHDDiagnostics(quantity=quantity, write_timestamps=timestamps)
+    return sim
+
+
+if __name__ == "__main__":
+    startMPI()
+    print(
+        f"QSL {angle} deg: cells {cells}, dl {dl0}, beta_HFT {beta_hft}, p0 {p0:.4g}, "
+        f"|b|_HFT {b_hft:.3f}, walls {walls}, final time {final_time}"
+    )
+    Simulator(config()).run().reset()
