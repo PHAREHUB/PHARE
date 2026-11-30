@@ -5,6 +5,11 @@ from typing import ClassVar
 
 _TAGGING_PATH = "simulation/AMR/refinement/tagging/"
 
+# denoise default on hybrid levels: a tag is kept if at least this many cells of its 3^ndim block
+# are tagged, the thinnest footprint still told apart from noise (1D a pair, 2D a band's tip and
+# the row behind it, 3D a sheet one cell thick). Off on MHD levels, whose thin fronts it could erase
+_HYBRID_DENOISE = {1: 2, 2: 4, 3: 7}
+
 _NOT_AVAILABLE = {
     "J",
     "Jx",
@@ -33,10 +38,23 @@ class Tagging:
     quantity_parameters: ClassVar[dict[str, float | None]] = {}
 
     quantities: list[tuple[str, dict[str, float]]]
+    denoise: int | None = None  # None: the model's default
 
     @classmethod
     def check_parameters(cls, name, parameters):
         pass
+
+    def check_denoise(self, ndim):
+        if self.denoise is not None and self.denoise > 3**ndim:
+            raise ValueError(
+                f"Error: tagging 'denoise' must be <= {3**ndim} (3^ndim) in {ndim}D,"
+                f" got {self.denoise}"
+            )
+
+    def denoise_for(self, model, ndim):
+        if self.denoise is not None:
+            return self.denoise
+        return _HYBRID_DENOISE[ndim] if model == "hybrid" else 0
 
     def populate_dict(self, dp):
         dp.add_int(_TAGGING_PATH + "nbr_quantities", len(self.quantities))
@@ -176,7 +194,7 @@ def resolve_tagging(**kwargs):
             "Error: 'tagging' must be a dict {'method':..., 'quantities':...}"
         )
 
-    valid_spec_keys = {"method", "quantities"}
+    valid_spec_keys = {"method", "quantities", "denoise"}
     unknown_keys = set(spec) - valid_spec_keys
     if unknown_keys:
         raise ValueError(
@@ -218,8 +236,19 @@ def resolve_tagging(**kwargs):
             f"Error: tagging quantities {not_available} are not available for tagging yet"
         )
 
+    denoise = spec.get("denoise")
+    if denoise is not None and (
+        isinstance(denoise, bool)
+        or not isinstance(denoise, numbers.Integral)
+        or denoise < 0
+    ):
+        raise ValueError(
+            f"Error: tagging 'denoise' must be an integer >= 0 (0 = off), got {denoise!r}"
+        )
+
     return cls(
         quantities=[
             (name, _quantity_parameters(cls, name, value)) for name, value in quantities
-        ]
+        ],
+        denoise=denoise,
     )
