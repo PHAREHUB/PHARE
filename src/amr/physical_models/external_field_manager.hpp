@@ -12,6 +12,7 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 
 namespace PHARE::solver
 {
@@ -49,17 +50,23 @@ public:
             auto const layout = amr::layoutFromPatch<GridLayoutT>(*patch);
             (*updater_)(state_, layout, time);
         }
+        times_[level.getLevelNumber()] = time;
     }
 
     void update(auto& resourcesManager, auto& level, double const time)
     {
-        if (isTimeDependent())
-            initialize(resourcesManager, level, time);
+        if (!isTimeDependent())
+            return;
+        auto const recorded = times_.find(level.getLevelNumber());
+        if (recorded != times_.end() and recorded->second == time)
+            return;
+        initialize(resourcesManager, level, time);
     }
 
 private:
     std::shared_ptr<updater_type> updater_;
     state_type state_;
+    std::unordered_map<int, double> times_;
 };
 
 } // namespace PHARE::solver
