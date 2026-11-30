@@ -111,11 +111,7 @@ def setup_model(sim, ppc=100):
 timestep = 0.001
 out = "phare_outputs/restarts"
 simArgs = dict(
-    # we are saving at timestep 4, and we have seen that restarted simulations with refinement boxes
-    #  have regridding in places that don't exist in the original simulation
-    #   we compare the immediate next timestep of both simulations with refinement boxes, as we have seen
-    #   in this way neither simulations have any regrids, so are still comparable
-    time_step_nbr=5,  # avoid regrid for refinement boxes https://github.com/LLNL/SAMRAI/issues/199
+    time_step_nbr=5,
     time_step=timestep,
     cells=200,
     dl=0.3,
@@ -228,14 +224,12 @@ class RestartsTest(SimulatorTest):
             simput[key] = [simput[key]] * ndim
 
         if "refinement" not in simput:
-            # three levels has issues with refinementboxes and possibly regridding
             b0 = [[10] * ndim, [19] * ndim]
             simput["refinement_boxes"] = {"L0": {"B0": b0}}
-        else:  # https://github.com/LLNL/SAMRAI/issues/199
-            # tagging can handle more than one timestep as it does not
-            #  appear subject to regridding issues, so we make more timesteps
-            #  to confirm simulations are still equivalent
-            simput["time_step_nbr"] = 10
+
+        # restarted at step 4, the runs go through regrids (every second coarse step)
+        # before they are compared at step 10
+        simput["time_step_nbr"] = 10
 
         # if restart time exists it "loads" from restart file
         #  otherwise just saves restart files based on timestamps

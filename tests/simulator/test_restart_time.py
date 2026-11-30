@@ -145,6 +145,7 @@ class RestartTimeTest(RecordingTest):
             dict(restart_time=0.300004), time_step=0.1, time_step_nbr=3
         )
         self.assertEqual(tB[0], tA[3])
+        self.assertEqual(len(tB), 4)
         # the restarted run takes the very times the run it continues took
         self.assertEqual(list(tB), list(tA[3:]))
 

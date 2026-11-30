@@ -43,6 +43,10 @@ public:
 
     NO_DISCARD std::size_t steps() const noexcept override { return steps_; }
 
+    // benchmarked only, never restarted
+    NO_DISCARD TimeStamperState state() const noexcept override { return {}; }
+    bool resume(TimeStamperState const&, double const) noexcept override { return false; }
+
 private:
     std::size_t steps_  = 0;
     std::size_t n_same_ = 0;
@@ -84,6 +88,10 @@ public:
     }
 
     NO_DISCARD std::size_t steps() const noexcept override { return steps_; }
+
+    // benchmarked only, never restarted
+    NO_DISCARD TimeStamperState state() const noexcept override { return {}; }
+    bool resume(TimeStamperState const&, double const) noexcept override { return false; }
 
 private:
     std::size_t steps_ = 0;
