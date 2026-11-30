@@ -23,9 +23,11 @@
 #include <SAMRAI/tbox/DatabaseBox.h>
 #include <SAMRAI/tbox/InputManager.h>
 #include <SAMRAI/tbox/MemoryDatabase.h>
+#include <SAMRAI/tbox/RestartManager.h>
 
 #include <limits>
 #include <stdexcept>
+#include <tuple>
 
 
 #include "initializer/data_provider.hpp"
@@ -226,6 +228,34 @@ Integrator<_dimension>::Integrator(
 
     timeRefIntegrator_ = std::make_shared<SAMRAI::algs::TimeRefinementIntegrator>(
         "TimeRefinementIntegrator", db, hierarchy, timeRefLevelStrategy, gridding);
+
+    if (SAMRAI::tbox::RestartManager::getManager()->isFromRestart())
+    {
+        // the step count goes on from the restored one, so that a rebalance cadence keeps the
+        // steps of the run the restart continues
+        time_step_idx = static_cast<std::size_t>(timeRefIntegrator_->getIntegratorStep());
+
+        // With refinement boxes, SAMRAI rebuilds the refined levels at a regrid only when the
+        // boxes changed, and decides so by comparing the tagging method in use with the one it
+        // used at the previous regrid. Restart files do not keep that memory: a restarted run
+        // would find the boxes new at its first regrid and rebuild levels that the run it
+        // continues kept (particles reordered, ghost fields refilled), and the two runs would
+        // part. SAMRAI compares only when the step it is given changes, and the regrids of the
+        // refined levels during the first step after the restart are given the restored step.
+        // So we ask for the boxes twice: at another step, which records the method in use (and
+        // finds it new, as the first call of any run does), then at the restored step, which
+        // finds it unchanged, as the run that did not stop would.
+        if (!is_tagging_refinement and hierarchy->getMaxNumberOfLevels() > 1)
+        {
+            auto const step = timeRefIntegrator_->getIntegratorStep();
+            auto const time = timeRefIntegrator_->getIntegratorTime();
+            for (auto const cycle : {step + 1, step})
+            {
+                SAMRAI::hier::BoxContainer boxes;
+                std::ignore = standardTag->getUserSuppliedRefineBoxes(boxes, 0, cycle, time);
+            }
+        }
+    }
 }
 
 template<std::size_t _dimension>
