@@ -15,6 +15,7 @@ L = N * DL
 DT = 2e-4
 NSTEPS = 50
 AMP = 1e-4
+PERP_AMPS = (4e-3, 2e-3)
 MODES = ((5, 11), (9, 4))
 
 
@@ -115,7 +116,7 @@ class HallNullModeTest(unittest.TestCase):
 
         ratios = [
             hall_on_off_ratios(f"perp_{amp:g}", zero, zero, perp_bz(amp), amp)
-            for amp in (AMP, AMP / 2)
+            for amp in PERP_AMPS
         ]
         for b_ratio, e_ratio in ratios:
             self.assertLess(b_ratio, 1e-2)
