@@ -610,6 +610,75 @@ class TestSimulation(unittest.TestCase):
             )
             self.assertEqual(self.model_method(mhd, "mhd_method"), method)
 
+    def test_denoise_reaches_model_keys_with_model_defaults(self):
+        def one(*xyz):
+            return 1.0 + 0.0 * xyz[0]
+
+        mhd_options = dict(
+            model_options=["MHDModel"],
+            reconstruction="Linear",
+            limiter="VanLeer",
+            riemann="Rusanov",
+            mhd_timestepper="TVDRK2",
+        )
+        # hybrid default 2 / 4 in 1D / 2D, MHD default off; a given value applies to both
+        for cells, domain_size, hybrid_default in (
+            (80, 100.0, 2),
+            ((80, 40), (100.0, 80.0), 4),
+        ):
+            for denoise, hybrid_K, mhd_K in (
+                (None, hybrid_default, 0),
+                (0, 0, 0),
+                (3, 3, 3),
+            ):
+                spec = {} if denoise is None else {"denoise": denoise}
+                common = dict(
+                    time_step_nbr=self.time_step_nbr,
+                    cells=cells,
+                    domain_size=domain_size,
+                    final_time=self.final_time,
+                    max_nbr_levels=2,
+                    refinement="tagging",
+                    tagging=spec,
+                )
+
+                global_vars.sim = None
+                simulation.Simulation(**common)
+                ph.MaxwellianFluidModel(
+                    bx=one, by=one, bz=one, protons={"density": one}
+                )
+                ph.ElectronModel(closure="isothermal", Te=0.0)
+                self.assertEqual(self.model_method(hybrid, "hybrid_denoise"), hybrid_K)
+
+                global_vars.sim = None
+                simulation.Simulation(**common, **mhd_options)
+                ph.MHDModel(
+                    density=one, vx=one, vy=one, vz=one, bx=one, by=one, bz=one, p=one
+                )
+                self.assertEqual(self.model_method(mhd, "mhd_denoise"), mhd_K)
+
+    def test_denoise_invalid_rejected(self):
+        for bad in (-1, 1.5, True, "4"):
+            with self.assertRaisesRegex(
+                ValueError, "'denoise' must be an integer >= 0"
+            ):
+                tagging.resolve_tagging(refinement="tagging", tagging={"denoise": bad})
+        # 1D: a 3-cell block can't hold 4 tags, every tag would be removed
+        with self.assertRaisesRegex(ValueError, r"'denoise' must be <= 3 \(3\^ndim\)"):
+            self.tagging_simulation(tagging={"denoise": 4})
+
+    def test_regrid_default_auto_written(self):
+        for kwargs, expected in (({}, "auto"), ({"regrid": "always"}, "always")):
+            global_vars.sim = None
+            sim = self.tagging_simulation(**kwargs)
+            dp = FakeDictPopulator()
+            general.populate_amr(dp, sim)
+            self.assertEqual(dp.calls["simulation/AMR/regrid"], expected)
+
+    def test_regrid_invalid_rejected(self):
+        with self.assertRaisesRegex(ValueError, "regrid must be one of"):
+            self.tagging_simulation(regrid="never")
+
 
 class FakeDictPopulator:
     def __init__(self):

@@ -15,8 +15,6 @@
 #include <SAMRAI/hier/IntVector.h>
 #include <SAMRAI/hier/PatchHierarchy.h>
 #include <SAMRAI/mesh/TileClustering.h>
-
-#include <sstream>
 #include <SAMRAI/mesh/BergerRigoutsos.h>
 #include <SAMRAI/mesh/GriddingAlgorithm.h>
 #include <SAMRAI/mesh/StandardTagAndInitialize.h>
@@ -191,22 +189,8 @@ Integrator<_dimension>::Integrator(
         }
 
         if (clustering_type == "tile")
-        {
-            // EXPERIMENT (#1439): PHARE_TILE_SIZE ("4" or "8,4") overrides SAMRAI's default (8)
-            std::shared_ptr<SAMRAI::tbox::Database> tileDB
-                = std::make_shared<SAMRAI::tbox::MemoryDatabase>("TileClustering");
-            if (auto const* ts = std::getenv("PHARE_TILE_SIZE"))
-            {
-                std::vector<int> sizes;
-                std::stringstream ss{ts};
-                for (std::string v; std::getline(ss, v, ',');)
-                    sizes.push_back(std::stoi(v));
-                sizes.resize(dimension, sizes.back());
-                tileDB->putIntegerVector("tile_size", sizes);
-            }
             return std::make_shared<SAMRAI::mesh::TileClustering>(
-                SAMRAI::tbox::Dimension{dimension}, tileDB);
-        }
+                SAMRAI::tbox::Dimension{dimension});
 
         throw std::runtime_error(std::string{"Unknown clustering type "} + clustering_type);
     }();
@@ -241,13 +225,17 @@ Integrator<_dimension>::Integrator(
     db->putBool("read_on_restart", true);
 
 
-    auto cadence = std::make_shared<RegridCadenceGridding>(
-        gridding, hierarchy, tagAndInitStrategy.get(),
-        cppdict::get_value(dict, "simulation/time_step/value", 0.),
-        dict["simulation"]["AMR"]["tag_buffer"].template to<int>());
+    // regrid="auto": regrid only when the tags need it (regrid_cadence.hpp), otherwise at every
+    // offer of the TimeRefinementIntegrator
+    std::shared_ptr<SAMRAI::mesh::GriddingAlgorithmStrategy> griddingStrategy = gridding;
+    if (is_tagging_refinement
+        and cppdict::get_value(dict, "simulation/AMR/regrid", std::string{"always"}) == "auto")
+        griddingStrategy = std::make_shared<RegridCadenceGridding>(
+            gridding, hierarchy, tagAndInitStrategy.get(),
+            dict["simulation"]["AMR"]["tag_buffer"].template to<int>());
 
     timeRefIntegrator_ = std::make_shared<SAMRAI::algs::TimeRefinementIntegrator>(
-        "TimeRefinementIntegrator", db, hierarchy, timeRefLevelStrategy, cadence);
+        "TimeRefinementIntegrator", db, hierarchy, timeRefLevelStrategy, griddingStrategy);
 }
 
 template<std::size_t _dimension>

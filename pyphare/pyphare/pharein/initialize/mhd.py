@@ -10,6 +10,10 @@ def populateDict(sim):
         dp.add_string(
             "simulation/AMR/refinement/tagging/mhd_method", sim.tagging.method
         )
+        dp.add_int(
+            "simulation/AMR/refinement/tagging/mhd_denoise",
+            sim.tagging.denoise_for("mhd", sim.ndim),
+        )
 
     _populate_algo(dp, sim)
     _populate_state(dp, sim)
