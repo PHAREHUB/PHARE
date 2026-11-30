@@ -181,6 +181,12 @@ public:
     bool isHyperResistive() const { return is_hyper_resistive_; }
 
 private:
+    template<auto src, auto dst>
+    static consteval auto edgeToFace_()
+    {
+        return recenteringStencil<GridLayout::centering(src), GridLayout::centering(dst)>();
+    }
+
     template<auto direction>
     void poynting_energy_flux_(auto const& ct_state, auto const& E,
                                MeshIndex<dimension> const& index, auto& F_Etot) const
@@ -190,10 +196,6 @@ private:
         // E and the CT edge-B buffers are point values living on edges; each product is formed
         // on the edge it lives on, then projected onto the flux face across the single axis
         // separating the two locations (primal -> dual in every case).
-        //
-        // directionalInterp returns the identity stencil for an axis the simulation does not
-        // have, which is what collapses the lower dimensional cases: in 2D Ey already sits on
-        // the x-face, and in 1D both products already sit on the x-face.
 
         // Same as GridLayout::project, but for an expression rather than a stored field: the
         // integrand is a product of two fields, and since both are point values the product
@@ -215,10 +217,8 @@ private:
 
         if constexpr (direction == Direction::X)
         {
-            constexpr auto zEdgeToXFace
-                = directionalInterp<dimension, dirY, InterpDir::PrimalToDual>();
-            constexpr auto yEdgeToXFace
-                = directionalInterp<dimension, dirZ, InterpDir::PrimalToDual>();
+            constexpr auto zEdgeToXFace = edgeToFace_<Scalar::Ez, Scalar::Bx>();
+            constexpr auto yEdgeToXFace = edgeToFace_<Scalar::Ey, Scalar::Bx>();
 
             auto const& By_at_Ez = ct_state.getBy_at_Ez();
             auto const& Bz_at_Ey = ct_state.getBz_at_Ey();
@@ -232,10 +232,8 @@ private:
         }
         else if constexpr (direction == Direction::Y)
         {
-            constexpr auto zEdgeToYFace
-                = directionalInterp<dimension, dirX, InterpDir::PrimalToDual>();
-            constexpr auto xEdgeToYFace
-                = directionalInterp<dimension, dirZ, InterpDir::PrimalToDual>();
+            constexpr auto zEdgeToYFace = edgeToFace_<Scalar::Ez, Scalar::By>();
+            constexpr auto xEdgeToYFace = edgeToFace_<Scalar::Ex, Scalar::By>();
 
             auto const& Bx_at_Ez = ct_state.getBx_at_Ez();
             auto const& Bz_at_Ex = ct_state.getBz_at_Ex();
@@ -249,10 +247,8 @@ private:
         }
         else if constexpr (direction == Direction::Z)
         {
-            constexpr auto xEdgeToZFace
-                = directionalInterp<dimension, dirY, InterpDir::PrimalToDual>();
-            constexpr auto yEdgeToZFace
-                = directionalInterp<dimension, dirX, InterpDir::PrimalToDual>();
+            constexpr auto xEdgeToZFace = edgeToFace_<Scalar::Ex, Scalar::Bz>();
+            constexpr auto yEdgeToZFace = edgeToFace_<Scalar::Ey, Scalar::Bz>();
 
             auto const& By_at_Ex = ct_state.getBy_at_Ex();
             auto const& Bx_at_Ey = ct_state.getBx_at_Ey();
