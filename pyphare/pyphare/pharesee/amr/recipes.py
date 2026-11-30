@@ -19,8 +19,8 @@ The registry ``RECIPES`` holds: ``J`` (node stencil, ``curl`` of node B), ``J_ye
 only: master's Yee stencil moved to nodes; the h5 default of ``GetJ``), ``divB`` (node
 formula; on h5 the Yee divB averaged to nodes, equal to the node formula away from
 coarse-fine faces; served by ``GetDivB(stencil="node")``, while ``stencil="yee"``, the 2D h5
-default, is master's per-cell divB), ``Pe`` (Ni * Te, h5 only), ``Az`` (magnetic flux
-function, 2D, on the finest level's grid).
+default, is master's per-cell divB), ``Pe`` (Ni * Te, h5 only), ``Az`` (z component
+of the vector potential, 2D, on the finest level's grid).
 
 Derived quantities are computed when the getter is called (eager, in memory): pass ``box=``
 to compute them on a region only. Their inputs are opened through ``Run``, which reuses a
@@ -217,57 +217,174 @@ def _electron_pressure(ctx):
     return Ni._like(_per_time(Ni, lambda s: arith.apply(pe, [s], "Pe")), quantity="Pe")
 
 
-def magnetic_flux(B, interp="nearest", xn=None, yn=None, Xn=None, Yn=None, time=None):
-    """Magnetic flux function ``Az`` of a 2D B field, master's algorithm (run.py:248-274).
+VECTOR_POTENTIAL_METHODS = ("trapezoid", "FFT")
+
+
+def vector_potential_method(method):
+    """The name of ``method`` as in ``VECTOR_POTENTIAL_METHODS``, whatever its case given by
+    the user ("fft" -> "FFT"); ValueError for another method."""
+    names = {m.lower(): m for m in VECTOR_POTENTIAL_METHODS}
+    if not isinstance(method, str) or method.lower() not in names:
+        raise ValueError(f"method={method!r}: the vector potential method can only be one of "
+                         f"{VECTOR_POTENTIAL_METHODS} (any case)")
+    return names[method.lower()]
+
+
+def check_vector_potential_periodicity(method, periodic):
+    """The name of ``method`` (``vector_potential_method``); ValueError if it is "FFT" and
+    the run is not periodic in every direction.
+
+    method   : one of ``VECTOR_POTENTIAL_METHODS``, any case (ValueError otherwise)
+    periodic : periodicity flag of every direction of the run
+    """
+    method = vector_potential_method(method)
+    periodic = [bool(p) for p in np.asarray(periodic).ravel()]
+    if method == "FFT" and not all(periodic):
+        raise ValueError(f"method='FFT' needs a run periodic in every direction, this one "
+                         f"has periodicities {periodic}; use method='trapezoid'")
+    return method
+
+
+def _domain_mean(a, xn, yn):
+    """Mean of ``a`` over the rectangle spanned by ``xn, yn`` (trapezoid rule)."""
+    from scipy.integrate import trapezoid
+
+    area = (xn[-1] - xn[0]) * (yn[-1] - yn[0])
+    return trapezoid(trapezoid(a, yn, axis=1), xn) / area
+
+
+def _uniform_step(v, name):
+    d = np.diff(v)
+    if v.size < 3 or not np.allclose(d, d[0], rtol=1e-8, atol=0.0) or d[0] <= 0:
+        raise ValueError(f"method='FFT' needs a uniform increasing {name} grid of at least 3 "
+                         "nodes spanning one period")
+    return d[0]
+
+
+def _vector_potential_z_trapezoid(bx, by, xn, yn):
+    from scipy.integrate import cumulative_trapezoid
+
+    az = cumulative_trapezoid(bx, yn, axis=1, initial=0)
+    az += -cumulative_trapezoid(by[:, 0], xn, initial=0)[:, np.newaxis]
+    return az
+
+
+def _vector_potential_z_FFT(bx, by, xn, yn):
+    _uniform_step(xn, "x")
+    _uniform_step(yn, "y")
+    nx, ny = xn.size - 1, yn.size - 1  # the last node of each direction is the first one
+    lx, ly = xn[-1] - xn[0], yn[-1] - yn[0]
+    bxp, byp = bx[:nx, :ny], by[:nx, :ny]
+    mbx, mby = bxp.mean(), byp.mean()
+
+    bxh = np.fft.rfft2(bxp - mbx)
+    byh = np.fft.rfft2(byp - mby)
+    kx = 2 * np.pi * np.fft.fftfreq(nx, lx / nx)[:, np.newaxis]
+    ky = 2 * np.pi * np.fft.rfftfreq(ny, ly / ny)[np.newaxis, :]
+    k2 = kx**2 + ky**2
+    k2[0, 0] = 1.0
+    # lap Az = dBx/dy - dBy/dx
+    azh = 1j * (kx * byh - ky * bxh) / k2
+    azh[0, 0] = 0.0
+    # the Nyquist modes have no derivative a real field can hold
+    if nx % 2 == 0:
+        azh[nx // 2, :] = 0.0
+    if ny % 2 == 0:
+        azh[:, ny // 2] = 0.0
+    az = np.fft.irfft2(azh, s=(nx, ny))
+    az = np.pad(az, ((0, 1), (0, 1)), mode="wrap")
+
+    # mean field: Bx = <Bx>, By = <By> from a linear (non periodic) Az, zero mean
+    x, y = xn - xn[0], yn - yn[0]
+    az += mbx * (y[np.newaxis, :] - ly / 2) - mby * (x[:, np.newaxis] - lx / 2)
+    return az
+
+
+def vector_potential_z(bx, by, xn, yn, method="trapezoid"):
+    """Z component ``Az`` of the vector potential of a 2D field: ``Bx = dAz/dy``,
+    ``By = -dAz/dx``, in the gauge of zero mean ``<Az> = 0`` over the grid.
+
+    bx, by : (xn.size, yn.size) node values, ``bx[i, j]`` at ``(xn[i], yn[j])``
+    xn, yn : 1D node coordinates
+    method : any case of the names below.
+             "trapezoid" (default) -- ``-int_0^x By(x', y0) dx' + int_0^y Bx(x, y') dy'``
+             (cumulative trapezoids), any grid; the result depends on the path when the
+             discrete divB is not null.
+             "FFT" -- solution of ``lap Az = dBx/dy - dBy/dx`` by Fourier transforms; xn, yn
+             must be the uniform nodes of one whole period, both ends included (the last
+             node is the first one), as ``0, dl, ..., L``. The mean field ``<Bx>, <By>``
+             gives the non-periodic part ``<Bx> y - <By> x`` of Az. Does not check that the
+             run is periodic: see ``check_vector_potential_periodicity``.
+    Returns Az (float64, the shape of bx); ``<Az>`` is the trapezoid mean over the grid.
+    """
+    method = vector_potential_method(method)
+    # C order: the sums (gauge) do not depend on the memory layout of the input, so the
+    # same values give the same Az to the last bit
+    bx, by = (np.ascontiguousarray(b, dtype=np.float64) for b in (bx, by))
+    xn, yn = np.asarray(xn, dtype=np.float64), np.asarray(yn, dtype=np.float64)
+    if bx.shape != (xn.size, yn.size) or by.shape != bx.shape:
+        raise ValueError(f"bx {bx.shape} and by {by.shape} must have the shape "
+                         f"{(xn.size, yn.size)} of the (xn, yn) grid")
+    if method == "FFT":
+        az = _vector_potential_z_FFT(bx, by, xn, yn)
+    else:
+        az = _vector_potential_z_trapezoid(bx, by, xn, yn)
+    return az - _domain_mean(az, xn, yn)
+
+
+def vector_potential_z_of_field(B, interp="nearest", xn=None, yn=None, Xn=None, Yn=None,
+                                time=None, method="trapezoid"):
+    """Z component ``Az`` of the vector potential of a 2D B field (``vector_potential_z``).
 
     B      : VectorField (one time, or ``time=``), painted on the node grid of its finest
              level (``finest()``), as master's merged finest data
     xn, yn : 1D node coordinates of the output grid. None -> the finest level's nodes
-             ``0, dl, ..., L``, as master. Given -> the finest-level values are interpolated
-             there with ``interp`` on ``Xn, Yn`` (default
-             ``meshgrid(xn, yn, indexing="ij")``).
+             ``0, dl, ..., L``, as master. Given -> see ``method``; the points are
+             ``Xn, Yn`` (default ``meshgrid(xn, yn, indexing="ij")``).
     interp : "nearest", or "linear"/"bilinear" (master's name). It only applies to given
              ``xn, yn``: the default grid IS the finest node grid, nothing is interpolated
              (nodes no level holds come from ``finest()``'s cubic fill), so every interp
              gives the same Az there.
-    Returns ``(Az, (xn, yn))`` with ``Az[i, j]`` at ``(xn[i], yn[j])``, float64:
-    ``Az = -int_0^x By(x', 0) dx' + int_0^y Bx(x, y') dy'`` (cumulative trapezoids).
-    Raises ValueError for a field that is not 2D or another interp (as master).
+    method : "trapezoid" (default): B is interpolated on the given grid, then integrated
+             there. "FFT": Az is solved on the finest node grid, then interpolated on the
+             given grid; ValueError unless B is periodic in both directions.
+    Returns ``(Az, (xn, yn))`` with ``Az[i, j]`` at ``(xn[i], yn[j])``, float64, of zero
+    mean over the grid Az is solved on.
+    Raises ValueError for a field that is not 2D, another interp or another method.
     """
-    from scipy.integrate import cumulative_trapezoid
-
     if B.ndim != 2:
-        raise ValueError(f"the magnetic flux function needs a 2D field, this one is {B.ndim}D")
+        raise ValueError(f"the vector potential Az needs a 2D field, this one is {B.ndim}D")
     if interp not in ("nearest", "linear", "bilinear"):
         raise ValueError(f"interp={interp!r}: interp can only be 'nearest' or 'bilinear' "
                          "('linear' is accepted too)")
+    method = check_vector_potential_periodicity(method, B.periodic)
     g = B.finest(time=time, names=("x", "y"))
     bx, by = (np.asarray(g[c], dtype=np.float64) for c in ("x", "y"))
+    gx, gy = np.asarray(g.x, dtype=np.float64), np.asarray(g.y, dtype=np.float64)
     if xn is None or yn is None:
-        xn, yn = np.asarray(g.x, dtype=np.float64), np.asarray(g.y, dtype=np.float64)
-    else:
-        from scipy.interpolate import RegularGridInterpolator
+        return vector_potential_z(bx, by, gx, gy, method), (gx, gy)
 
-        xn, yn = np.asarray(xn, dtype=np.float64), np.asarray(yn, dtype=np.float64)
-        if Xn is None or Yn is None:
-            Xn, Yn = np.meshgrid(xn, yn, indexing="ij")
-        method = "nearest" if interp == "nearest" else "linear"
-        pts = np.stack([np.asarray(Xn).ravel(), np.asarray(Yn).ravel()], axis=-1)
+    from scipy.interpolate import RegularGridInterpolator
 
-        def at(v):
-            f = RegularGridInterpolator((g.x, g.y), v, method=method, bounds_error=False,
-                                        fill_value=None)
-            return f(pts).reshape(np.shape(Xn))
+    xn, yn = np.asarray(xn, dtype=np.float64), np.asarray(yn, dtype=np.float64)
+    if Xn is None or Yn is None:
+        Xn, Yn = np.meshgrid(xn, yn, indexing="ij")
+    how = "nearest" if interp == "nearest" else "linear"
+    pts = np.stack([np.asarray(Xn).ravel(), np.asarray(Yn).ravel()], axis=-1)
 
-        bx, by = at(bx), at(by)
-    Az_x0 = -cumulative_trapezoid(by[:, 0], xn, initial=0)
-    Az = cumulative_trapezoid(bx, yn, axis=1, initial=0)
-    Az += Az_x0[:, np.newaxis]
-    return Az, (xn, yn)
+    def at(v):
+        f = RegularGridInterpolator((gx, gy), v, method=how, bounds_error=False,
+                                    fill_value=None)
+        return f(pts).reshape(np.shape(Xn))
+
+    if method == "FFT":
+        return at(vector_potential_z(bx, by, gx, gy, method)), (xn, yn)
+    return vector_potential_z(at(bx), at(by), xn, yn, method), (xn, yn)
 
 
-def _flux_kernel(ctx, interp="nearest", xn=None, yn=None, Xn=None, Yn=None):
-    return magnetic_flux(ctx.field("EM_B"), interp, xn, yn, Xn, Yn)
+def _vector_potential_z_kernel(ctx, interp="nearest", xn=None, yn=None, Xn=None, Yn=None,
+                 method="trapezoid"):
+    return vector_potential_z_of_field(ctx.field("EM_B"), interp, xn, yn, Xn, Yn, method=method)
 
 
 RECIPES = {
@@ -283,11 +400,13 @@ RECIPES = {
                    "away from coarse-fine faces); vtkhdf: NaN at one-sided nodes by default"),
         Recipe("Pe", ("ions_charge_density",), _electron_pressure, halo=0,
                doc="Ni * Te (isothermal closure); phareh5 only"),
-        Recipe("Az", ("EM_B",), _flux_kernel, halo=0,
-               doc="magnetic flux function on the finest level's grid, 2D"),
+        Recipe("Az", ("EM_B",), _vector_potential_z_kernel, halo=0,
+               doc="z component of the vector potential, <Az> = 0, on the finest level's "
+                   "grid, 2D"),
     )
 }
 
 
-__all__ = ["RECIPES", "Recipe", "RecipeContext", "evaluate", "magnetic_flux", "relabel",
-           "widen"]
+__all__ = ["RECIPES", "VECTOR_POTENTIAL_METHODS", "Recipe", "RecipeContext",
+           "check_vector_potential_periodicity", "evaluate", "relabel", "vector_potential_method",
+           "vector_potential_z", "vector_potential_z_of_field", "widen"]
