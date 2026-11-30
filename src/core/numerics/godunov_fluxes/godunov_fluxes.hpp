@@ -148,7 +148,7 @@ private:
                         });
 
                         fluxes.template get_dir<direction>({indices...})
-                            = riemann_.template solve<direction>(uL, uR, fL, fR, jL, jR);
+                            = solve_<direction, poynting_flux_from_ct>(uL, uR, fL, fR, jL, jR);
 
                         ct_state.template save<direction>(riemann_.vt, riemann_.jt, riemann_.rhot,
                                                           riemann_.uct_coefs, {indices...});
@@ -161,7 +161,7 @@ private:
                         });
 
                         fluxes.template get_dir<direction>({indices...})
-                            = riemann_.template solve<direction>(uL, uR, fL, fR);
+                            = solve_<direction, poynting_flux_from_ct>(uL, uR, fL, fR);
 
                         ct_state.template save<direction>(riemann_.vt, riemann_.uct_coefs,
                                                           {indices...});
@@ -179,6 +179,15 @@ private:
                                                                                      F.Etot());
                         });
         });
+    }
+
+    template<auto direction, bool poynting_flux_from_ct>
+    auto solve_(auto&... args)
+    {
+        if constexpr (poynting_flux_from_ct)
+            return riemann_.template solve<direction, true>(args...);
+        else
+            return riemann_.template solve<direction>(args...);
     }
 
     template<auto direction>

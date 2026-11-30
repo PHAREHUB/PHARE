@@ -20,7 +20,7 @@ public:
     {
     }
 
-    template<auto direction>
+    template<auto direction, bool poynting_flux_from_ct = false>
     auto solve(auto& uL, auto& uR, auto const& fL, auto const& fR)
     {
         auto const hydro_speed = rusanov_speeds_<direction>(uL, uR);
@@ -28,19 +28,31 @@ public:
         uL.to_conservative(gamma_);
         uR.to_conservative(gamma_);
 
+        if constexpr (poynting_flux_from_ct)
+        {
+            uL.remove_magnetic_energy();
+            uR.remove_magnetic_energy();
+        }
+
         auto const [Frho, FrhoVx, FrhoVy, FrhoVz, FBx, FBy, FBz, FEtot]
             = rusanov_(uL.as_tuple(), uR.as_tuple(), fL.as_tuple(), fR.as_tuple(), hydro_speed);
 
         return PerIndex{Frho, {FrhoVx, FrhoVy, FrhoVz}, {FBx, FBy, FBz}, FEtot};
     }
 
-    template<auto direction>
+    template<auto direction, bool poynting_flux_from_ct = false>
     auto solve(auto& uL, auto& uR, auto const& fL, auto const& fR, auto const& jL, auto const& jR)
     {
         auto const speeds = rusanov_speeds_<direction>(uL, uR, jL, jR);
 
         uL.to_conservative(gamma_);
         uR.to_conservative(gamma_);
+
+        if constexpr (poynting_flux_from_ct)
+        {
+            uL.remove_magnetic_energy();
+            uR.remove_magnetic_energy();
+        }
 
         auto const [hydro_speed, mag_speed] = speeds;
 
