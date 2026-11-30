@@ -43,28 +43,30 @@ TaggerFactory<Model>::make(PHARE::initializer::PHAREDict const& dict)
     if constexpr (solver::is_hybrid_model_v<Model>)
     {
         std::string const methodName = dict["hybrid_method"];
+        int const denoise            = cppdict::get_value(dict, "hybrid_denoise", 0);
 
         if (methodName == "default")
-            return std::make_unique<HT>(std::make_unique<HTS>(dict));
+            return std::make_unique<HT>(std::make_unique<HTS>(dict), denoise);
         if (methodName == "lohner-per-direction")
-            return std::make_unique<HT>(std::make_unique<LPD>(dict));
+            return std::make_unique<HT>(std::make_unique<LPD>(dict), denoise);
         if (methodName == "lohner-cross-derivatives")
-            return std::make_unique<HT>(std::make_unique<LCD>(dict));
+            return std::make_unique<HT>(std::make_unique<LCD>(dict), denoise);
         if (methodName == "gradient-scale")
-            return std::make_unique<HT>(std::make_unique<GS>(dict));
+            return std::make_unique<HT>(std::make_unique<GS>(dict), denoise);
     }
     else if constexpr (solver::is_mhd_model_v<Model>)
     {
         std::string const methodName = dict["mhd_method"];
+        int const denoise            = cppdict::get_value(dict, "mhd_denoise", 0);
 
         if (methodName == "default")
-            return std::make_unique<HT>(std::make_unique<HTS>(dict));
+            return std::make_unique<HT>(std::make_unique<HTS>(dict), denoise);
         if (methodName == "lohner-per-direction")
-            return std::make_unique<HT>(std::make_unique<LPD>(dict));
+            return std::make_unique<HT>(std::make_unique<LPD>(dict), denoise);
         if (methodName == "lohner-cross-derivatives")
-            return std::make_unique<HT>(std::make_unique<LCD>(dict));
+            return std::make_unique<HT>(std::make_unique<LCD>(dict), denoise);
         if (methodName == "gradient-scale")
-            return std::make_unique<HT>(std::make_unique<GS>(dict));
+            return std::make_unique<HT>(std::make_unique<GS>(dict), denoise);
     }
     else
         static_assert(core::dependent_false_v<Model>);

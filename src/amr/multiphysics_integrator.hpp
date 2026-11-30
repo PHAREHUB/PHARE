@@ -119,7 +119,7 @@ namespace solver
             , level0DtShrinkMax_{isAdaptive_
                                      ? dict["time_step"]["level0_dt_shrink_max"].template to<int>()
                                      : 0}
-            , tagFilter_{dimension, nbrOfLevels_}
+            , tagFilter_{nbrOfLevels_}
 
         {
             // auto mhdSolver = std::make_unique<SolverMHD<ResourcesManager>>(resourcesManager_);
@@ -427,8 +427,8 @@ namespace solver
                 auto& tagger = getTagger_(levelNumber);
                 tagger.tag(model, *patch, tag_index);
             }
-            if (tagFilter_.active())
-                tagFilter_(hierarchy, levelNumber, tag_index, error_data_time);
+            if (auto const K = getTagger_(levelNumber).denoise(); K > 0)
+                tagFilter_(hierarchy, levelNumber, tag_index, error_data_time, K);
         }
 
 
@@ -790,7 +790,7 @@ namespace solver
         CFLNumbers const cfl_;
         int const fineLevelSubstepsMax_; //!< limit on the number of substeps of a fine level
         int const level0DtShrinkMax_;    //!< limit on the level 0 dt decrease during the run
-        amr::TagFilter tagFilter_; //!< EXPERIMENT #1439: drops isolated tags (PHARE_TAG_FILTER)
+        amr::TagFilter tagFilter_;       //!< drops isolated tags (tagging "denoise")
         double firstLevel0Dt_ = std::numeric_limits<double>::quiet_NaN(); //!< first L0 stable dt
 
 
