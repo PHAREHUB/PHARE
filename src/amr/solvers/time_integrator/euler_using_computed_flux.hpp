@@ -34,6 +34,8 @@ public:
 
         TimeSetter{level, model, newTime}(statenew.B1);
 
+        model.updateExternalField(level, newTime);
+
         bc.fillStateGhosts(statenew, level, newTime);
     }
 
