@@ -17,13 +17,19 @@ public:
     {
     }
 
-    template<auto direction>
+    template<auto direction, bool poynting_flux_from_ct = false>
     auto solve(auto& uL, auto& uR, auto const& fL, auto const& fR)
     {
         auto const [hydro_speedL, hydro_speedR] = hll_speeds_<direction>(uL, uR);
 
         uL.to_conservative(gamma_);
         uR.to_conservative(gamma_);
+
+        if constexpr (poynting_flux_from_ct)
+        {
+            uL.remove_magnetic_energy();
+            uR.remove_magnetic_energy();
+        }
 
         auto const [Frho, FrhoVx, FrhoVy, FrhoVz, FBx, FBy, FBz, FEtot] = hll_(
             uL.as_tuple(), uR.as_tuple(), fL.as_tuple(), fR.as_tuple(), hydro_speedL, hydro_speedR);
