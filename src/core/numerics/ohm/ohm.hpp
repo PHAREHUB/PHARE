@@ -3,6 +3,7 @@
 
 
 #include "core/utilities/index/index.hpp"
+#include <array>
 #include "core/utilities/meta/enum_meta.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
@@ -148,48 +149,35 @@ private:
     auto ideal_(Field const& n, VecField const& G, VecField const& B,
                 MeshIndex<dimension> index) const
     {
-        auto const& Gx = G(Component::X);
-        auto const& Gy = G(Component::Y);
-        auto const& Gz = G(Component::Z);
+        using enum Component;
+        if constexpr (component == X)
+            return -throughB_<Z, Y, X>(n, G, B, index) + throughB_<Y, Z, X>(n, G, B, index);
+        if constexpr (component == Y)
+            return throughB_<Z, X, Y>(n, G, B, index) - throughB_<X, Z, Y>(n, G, B, index);
+        if constexpr (component == Z)
+            return -throughB_<Y, X, Z>(n, G, B, index) + throughB_<X, Y, Z>(n, G, B, index);
+    }
 
-        // B_c / n on the B_c node, times the electron flux component Gq averaged to it
-        auto omegaG = [&]<auto c, auto Bq, auto Eq>(auto const& Gq, auto const& ijk) {
-            auto const nOnB = GridLayout::template project<Scalar::rho, Bq>(n, ijk);
-            return B(c)(ijk) / nOnB * GridLayout::template project<Eq, Bq>(Gq, ijk);
-        };
-        auto wxG = [&]<auto Eq>(auto const& Gq) {
-            return [&](auto const& ijk) {
-                return omegaG.template operator()<Component::X, Scalar::Bx, Eq>(Gq, ijk);
-            };
-        };
-        auto wyG = [&]<auto Eq>(auto const& Gq) {
-            return [&](auto const& ijk) {
-                return omegaG.template operator()<Component::Y, Scalar::By, Eq>(Gq, ijk);
-            };
-        };
-        auto wzG = [&]<auto Eq>(auto const& Gq) {
-            return [&](auto const& ijk) {
-                return omegaG.template operator()<Component::Z, Scalar::Bz, Eq>(Gq, ijk);
-            };
-        };
 
-        if constexpr (component == Component::X)
-            return -GridLayout::template project<Scalar::Bz, Scalar::Ex>(
-                       wzG.template operator()<Scalar::Ey>(Gy), index)
-                   + GridLayout::template project<Scalar::By, Scalar::Ex>(
-                       wyG.template operator()<Scalar::Ez>(Gz), index);
+    // P_{Bb->Ee}(B_b / n P_{Eg->Bb} G_g): the electron flux component g averaged from its E node
+    // to the B_b node, times B_b / n there, averaged back to the node of E_e
+    template<auto b, auto g, auto e, typename VecField, typename Field>
+    auto throughB_(Field const& n, VecField const& G, VecField const& B,
+                   MeshIndex<dimension> index) const
+    {
+        constexpr std::array Bq{Scalar::Bx, Scalar::By, Scalar::Bz};
+        constexpr std::array Eq{Scalar::Ex, Scalar::Ey, Scalar::Ez};
+        constexpr auto Bb = Bq[static_cast<std::size_t>(b)];
+        constexpr auto Eg = Eq[static_cast<std::size_t>(g)];
+        constexpr auto Ee = Eq[static_cast<std::size_t>(e)];
 
-        if constexpr (component == Component::Y)
-            return GridLayout::template project<Scalar::Bz, Scalar::Ey>(
-                       wzG.template operator()<Scalar::Ex>(Gx), index)
-                   - GridLayout::template project<Scalar::Bx, Scalar::Ey>(
-                       wxG.template operator()<Scalar::Ez>(Gz), index);
-
-        if constexpr (component == Component::Z)
-            return -GridLayout::template project<Scalar::By, Scalar::Ez>(
-                       wyG.template operator()<Scalar::Ex>(Gx), index)
-                   + GridLayout::template project<Scalar::Bx, Scalar::Ez>(
-                       wxG.template operator()<Scalar::Ey>(Gy), index);
+        auto const& Bc = B(b);
+        auto const& Gq = G(g);
+        auto const wG  = [&](auto const& ijk) {
+            return Bc(ijk) / GridLayout::template project<Scalar::rho, Bb>(n, ijk)
+                   * GridLayout::template project<Eg, Bb>(Gq, ijk);
+        };
+        return GridLayout::template project<Bb, Ee>(wG, index);
     }
 
 

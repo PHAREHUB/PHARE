@@ -111,7 +111,7 @@ void IonUpdater<Ions, Electromag, GridLayout>::updatePopulations(Ions& ions, Ele
 template<typename Ions, typename Electromag, typename GridLayout>
 void IonUpdater<Ions, Electromag, GridLayout>::updateIons(Ions& ions)
 {
-    ions.computeLoopMoments();
+    ions.computeDensitiesAndFluxE();
 }
 
 // this is to detach how we partition particles from the updater directly

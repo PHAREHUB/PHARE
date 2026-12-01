@@ -203,7 +203,7 @@ namespace solver
             // that Ohm reads is not: fillIonMomentGhosts_
             for (auto& patch : rm.enumerate(level, ions))
             {
-                ions.computeLoopMoments();
+                ions.computeDensitiesAndFluxE();
             }
         }
 

@@ -168,9 +168,9 @@ namespace core
         // fluxes: the charge density and the E-node charge flux, which Ohm reads, and the mass
         // density, which the bulk velocity of the outputs divides by (HybridLazyMoments) and the
         // mass_density output writes. The population fluxes on the moment nodes, their total and
-        // the bulk velocity are computed only for outputs; until then they hold the value of the
-        // last output (NaN on a level that never had one: fields are allocated NaN)
-        void computeLoopMoments()
+        // the bulk velocity are computed only for outputs; until then they hold the last output's
+        // values, or NaN in debug builds (resetMoments) and on a level that never had an output
+        void computeDensitiesAndFluxE()
         {
             computeChargeDensity();
             computeMassDensity();

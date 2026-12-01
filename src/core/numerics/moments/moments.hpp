@@ -4,6 +4,8 @@
 
 #include "core/numerics/interpolator/interpolator.hpp"
 
+#include <algorithm>
+#include <limits>
 #include <ranges>
 
 
@@ -11,6 +13,28 @@ namespace PHARE
 {
 namespace core
 {
+    // the moments computed only when an output asks for them (HybridLazyMoments): the
+    // moment-node fluxes, the bulk velocity and the momentum tensors. Debug builds set them to
+    // NaN at each step, so code reading them between two outputs gets NaN, not the last
+    // output's values
+    template<typename Ions>
+    void invalidateOutputMoments(Ions& ions)
+    {
+        auto const setNaN = [](auto& vecOrTensor) {
+            for (auto& component : vecOrTensor)
+                std::ranges::fill(component, std::numeric_limits<double>::quiet_NaN());
+        };
+        for (auto& pop : ions)
+        {
+            setNaN(pop.flux());
+            setNaN(pop.momentumTensor());
+        }
+        setNaN(ions.chargeFlux());
+        setNaN(ions.velocity());
+        setNaN(ions.momentumTensor());
+    }
+
+
     // zeroes the moments the time loop deposits: population densities and E-node fluxes (the
     // moment-node flux is deposited for outputs only, see HybridLazyMoments)
     template<typename Ions>
@@ -21,6 +45,7 @@ namespace core
             pop.particleDensity().zero();
             pop.fluxE().zero();
         }
+        PHARE_DEBUG_DO(invalidateOutputMoments(ions);)
     }
 
 

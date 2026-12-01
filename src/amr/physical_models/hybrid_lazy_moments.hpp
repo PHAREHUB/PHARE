@@ -71,14 +71,7 @@ public:
         auto& rm         = *rmPtr;
         auto const time  = synchronisedTime_(hierarchy, rm, ions);
         auto const level = hierarchy.getPatchLevel(levelNumber);
-        auto& done       = done_[levelNumber];
-        // the time is a cache key: same value means same instant, so compare the bits rather than
-        // the doubles (CodeQL cpp/equality-on-floats)
-        bool const sameLevelAndTime
-            = done.level.lock() == level and done.level.lock() != nullptr
-              and std::bit_cast<std::uint64_t>(done.time) == std::bit_cast<std::uint64_t>(time);
-        if (!sameLevelAndTime)
-            done = Done{level, time, What{}};
+        auto& done       = doneOn_(levelNumber, level, time);
 
         What const todo{what.flux and !done.what.flux,
                         what.momentumTensor and !done.what.momentumTensor};
@@ -86,16 +79,44 @@ public:
             return;
 
         declareSums_(rmPtr, ions);
-        auto const& ownership = ownershipOf_(hierarchy, levelNumber);
+        depositPopulations_(rm, *level, ions, ownershipOf_(hierarchy, levelNumber), todo);
+        sumBorders_(level, ions, time, todo);
+        computeTotals_(rm, *level, ions, todo);
 
+        done.what
+            = What{done.what.flux or todo.flux, done.what.momentumTensor or todo.momentumTensor};
+    }
+
+
+private:
+    // what is already computed on level `levelNumber`: nothing, unless it is the same level
+    // object at the same time
+    auto& doneOn_(int const levelNumber, auto const& level, double const time)
+    {
+        auto& done = done_[levelNumber];
+        // the time is a cache key: same value means same instant, so compare the bits rather than
+        // the doubles (CodeQL cpp/equality-on-floats)
+        bool const sameLevelAndTime
+            = done.level.lock() == level and done.level.lock() != nullptr
+              and std::bit_cast<std::uint64_t>(done.time) == std::bit_cast<std::uint64_t>(time);
+        if (!sameLevelAndTime)
+            done = Done{level, time, What{}};
+        return done;
+    }
+
+    // each patch deposits, per population, its domain particles and the level ghost particles it
+    // owns (none on the root level)
+    void depositPopulations_(ResourcesManager& rm, auto& level, Ions& ions, auto const& ownership,
+                             What const todo)
+    {
         core::Interpolator<dimension, interp_order> interpolate;
         core::MomentumTensorInterpolator<dimension, interp_order> interpolateMomentumTensor;
 
-        for (auto& patch : rm.enumerate(*level, ions, density_))
+        for (auto& patch : rm.enumerate(level, ions, density_))
         {
             auto const layout = layoutFromPatch<GridLayout>(*patch);
             auto const* ghostOwnership
-                = levelNumber > 0 ? &ownership.at(patch->getGlobalId()) : nullptr;
+                = level.getLevelNumber() > 0 ? &ownership.at(patch->getGlobalId()) : nullptr;
 
             for (auto& pop : ions)
             {
@@ -122,7 +143,11 @@ public:
                 }
             }
         }
+    }
 
+    // adds up the deposits of the patches sharing a node (collective)
+    void sumBorders_(auto const& level, Ions const& ions, double const time, What const todo)
+    {
         for (std::size_t i = 0; i < ions.size(); ++i)
         {
             if (todo.flux)
@@ -130,8 +155,12 @@ public:
             if (todo.momentumTensor)
                 tensorSums_[i].fillTransient(nullptr, level, time);
         }
+    }
 
-        for ([[maybe_unused]] auto& patch : rm.enumerate(*level, ions))
+    // the totals over the populations
+    void computeTotals_(ResourcesManager& rm, auto& level, Ions& ions, What const todo)
+    {
+        for ([[maybe_unused]] auto& patch : rm.enumerate(level, ions))
         {
             if (todo.flux)
             {
@@ -141,13 +170,8 @@ public:
             if (todo.momentumTensor)
                 ions.computeFullMomentumTensor();
         }
-
-        done.what
-            = What{done.what.flux or todo.flux, done.what.momentumTensor or todo.momentumTensor};
     }
 
-
-private:
     // the time stamp of the ions, which must be the same on every level and every rank.
     // The earliest and latest times are reduced over all ranks before any decision, so every rank
     // returns the same time, or throws: a rank throwing alone would leave the others waiting in
@@ -210,12 +234,7 @@ private:
 
         entry = LevelOwnership{level, {}};
         if (levelNumber > 0)
-        {
-            auto const neighbors = makeLevelGhostNeighbors<GridLayout>(hierarchy, levelNumber);
-            for (auto const& patch : *level)
-                entry.ownership.emplace(patch->getGlobalId(),
-                                        makeLevelGhostOwnershipFor<GridLayout>(*patch, neighbors));
-        }
+            entry.ownership = makeLevelGhostOwnershipOfLevel<GridLayout>(hierarchy, levelNumber);
         return entry.ownership;
     }
 

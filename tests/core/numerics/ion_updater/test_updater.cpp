@@ -559,7 +559,7 @@ struct IonUpdaterTest : public ::testing::Test
                          LevelGhostDeposit{ownership});
 
 
-        ions.computeLoopMoments();
+        ions.computeDensitiesAndFluxE();
     } // end Ctor
 
 

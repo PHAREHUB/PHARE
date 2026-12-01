@@ -440,7 +440,7 @@ namespace amr
             PHARE_LOG_SCOPE(1, "HybridHybridMessengerStrategy::fillIonMomentGhosts");
             if (level.getLevelNumber() == rootLevelNumber)
                 return;
-            fillIonMomentGhosts_(ions, level, [&]() {
+            fillIonMomentGhostsCheckingNaN_(ions, level, [&]() {
                 momentGhostsRefiners_.fill(level.getLevelNumber(), fillTime);
             });
         }
@@ -452,7 +452,7 @@ namespace amr
             auto const levelNumber = level.getLevelNumber();
             if (levelNumber == rootLevelNumber)
                 return;
-            fillIonMomentGhosts_(ions, level, [&]() {
+            fillIonMomentGhostsCheckingNaN_(ions, level, [&]() {
                 momentGhostsRefiners_.fillTransient(
                     hierarchy, hierarchy->getPatchLevel(levelNumber), fillTime);
             });
@@ -718,12 +718,7 @@ namespace amr
             if (levelNumber != rootLevelNumber)
             {
                 auto& ownership = levelGhostOwnership_[levelNumber];
-                ownership.clear();
-                auto const neighbors
-                    = makeLevelGhostNeighbors<GridLayoutT>(*hierarchy, levelNumber);
-                for (auto const& patch : *level)
-                    ownership.emplace(patch->getGlobalId(),
-                                      makeLevelGhostOwnershipFor<GridLayoutT>(*patch, neighbors));
+                ownership = makeLevelGhostOwnershipOfLevel<GridLayoutT>(*hierarchy, levelNumber);
                 PHARE_DEBUG_DO(checkLevelGhostOwnership<GridLayoutT>(
                                    *hierarchy, *level, [&](auto const& patch) -> auto const& {
                                        return ownership.at(patch.getGlobalId());
@@ -1094,7 +1089,7 @@ namespace amr
         // node is reached by a copy (periodic images included) or a refinement, and a NaN left
         // afterwards is a bug in the fill. Non-periodic hybrid boundaries would need a boundary
         // condition for these moments, like E and B.
-        void fillIonMomentGhosts_(IonsT& ions, level_t& level, auto&& fill)
+        void fillIonMomentGhostsCheckingNaN_(IonsT& ions, level_t& level, auto&& fill)
         {
             for ([[maybe_unused]] auto& patch : resourcesManager_->enumerate(level, ions))
             {

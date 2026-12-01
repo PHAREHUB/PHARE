@@ -42,6 +42,21 @@ PHARE_ALWAYS_INLINE T* depositFluxPointer(Flux& flux, std::ptrdiff_t const offse
         return nullptr;
 }
 
+// stands for a flux component the fused deposit is told not to write: it has no data, so a
+// kernel that would write it does not compile
+struct SwitchedOff
+{
+};
+
+template<bool write, typename Density, typename Flux>
+PHARE_ALWAYS_INLINE bool sameShapeIfWritten(Density const& density, Flux const& flux)
+{
+    if constexpr (write)
+        return density.shape() == flux.shape();
+    else
+        return true;
+}
+
 
 
 /** \brief the class Weight aims at computing the weight coefficient for
@@ -303,7 +318,7 @@ public:
 //! Its flux components can be switched off at compile time (`writes`, x y z): the time loop
 //! deposits only those it needs, with the same arithmetic as the full deposit. A component
 //! switched off is never accessed (no data pointer, no shape check, see depositFluxPointer):
-//! its field argument may be any field
+//! the caller passes a SwitchedOff for it
 template<std::size_t dim>
 class ParticleToMesh
 {
@@ -341,9 +356,9 @@ public:
     {
         auto const& [xStartIndex] = startIndex;
 
-        assert(not writes[0] or density.shape() == xFlux.shape());
-        assert(not writes[1] or density.shape() == yFlux.shape());
-        assert(not writes[2] or density.shape() == zFlux.shape());
+        assert((sameShapeIfWritten<writes[0]>(density, xFlux)));
+        assert((sameShapeIfWritten<writes[1]>(density, yFlux)));
+        assert((sameShapeIfWritten<writes[2]>(density, zFlux)));
 
         auto const offset = xStartIndex;
         using T           = std::remove_pointer_t<decltype(density.data())>;
@@ -416,9 +431,9 @@ public:
     {
         auto const& [xStartIndex, yStartIndex] = startIndex;
 
-        assert(not writes[0] or density.shape() == xFlux.shape());
-        assert(not writes[1] or density.shape() == yFlux.shape());
-        assert(not writes[2] or density.shape() == zFlux.shape());
+        assert((sameShapeIfWritten<writes[0]>(density, xFlux)));
+        assert((sameShapeIfWritten<writes[1]>(density, yFlux)));
+        assert((sameShapeIfWritten<writes[2]>(density, zFlux)));
 
         auto* const rho   = &density(xStartIndex, yStartIndex);
         auto const offset = rho - density.data();
@@ -503,9 +518,9 @@ public:
         auto const& shape                                   = density.shape();
         std::size_t const yStride                           = shape[2];
 
-        assert(not writes[0] or density.shape() == xFlux.shape());
-        assert(not writes[1] or density.shape() == yFlux.shape());
-        assert(not writes[2] or density.shape() == zFlux.shape());
+        assert((sameShapeIfWritten<writes[0]>(density, xFlux)));
+        assert((sameShapeIfWritten<writes[1]>(density, yFlux)));
+        assert((sameShapeIfWritten<writes[2]>(density, zFlux)));
 
         auto* const rho   = &density(xStartIndex, yStartIndex, zStartIndex);
         auto const offset = rho - density.data();
@@ -730,10 +745,11 @@ public:
             indexAndWeights_<QtyCentering, QtyCentering::dual>(layout, iCell, delta);
             indexAndWeights_<QtyCentering, QtyCentering::primal>(layout, iCell, delta);
 
-            // the components switched off are not accessed: the density stands in for them
-            auto& xMoment = select_<onMomentNodes[0]>(xFluxE, particleDensity);
-            auto& yMoment = select_<onMomentNodes[1]>(yFluxE, particleDensity);
-            auto& zMoment = select_<onMomentNodes[2]>(zFluxE, particleDensity);
+            // the fused kernel writes only the components on the moment nodes
+            SwitchedOff off;
+            auto& xMoment = select_<onMomentNodes[0]>(xFluxE, off);
+            auto& yMoment = select_<onMomentNodes[1]>(yFluxE, off);
+            auto& zMoment = select_<onMomentNodes[2]>(zFluxE, off);
             particleToMesh_.template operator()<onMomentNodes>(
                 particleDensity, xMoment, yMoment, zMoment, *currPart, primal_startIndex_,
                 primal_weights_, coef);
