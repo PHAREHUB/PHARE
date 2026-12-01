@@ -79,7 +79,7 @@ One scratch buffer
    **Problem.** Temporary arrays per class waste memory.
    **Fix.** One shared buffer per linked ``phare_core``; ``ScratchWrite`` throws if anyone
    else holds it, ``ScratchRead`` does not check for a writer
-   (:src:`src/core/data/field/field_scratch.hpp#L11-L55`).
+   (:src:`src/core/utilities/scratch.hpp#L11-L55`).
 
 Go deeper
 ---------

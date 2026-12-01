@@ -1,7 +1,7 @@
 #ifndef PHARE_SRC_AMR_TENSORFIELD_TENSORFIELD_DATA_HPP
 #define PHARE_SRC_AMR_TENSORFIELD_TENSORFIELD_DATA_HPP
 
-#include "core/data/field/field_scratch.hpp"
+#include "core/utilities/scratch.hpp"
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "core/logger.hpp"

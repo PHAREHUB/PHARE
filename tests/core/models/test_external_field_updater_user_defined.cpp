@@ -1,4 +1,4 @@
-#include "core/data/field/field_scratch.hpp"
+#include "core/utilities/scratch.hpp"
 #include "core/data/tensorfield/tensorfield.hpp"
 #include "core/models/external_field_updater_user_defined.hpp"
 #include "core/utilities/point/point.hpp"

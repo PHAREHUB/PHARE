@@ -4,7 +4,7 @@
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "core/logger.hpp"
-#include "core/data/field/field_scratch.hpp"
+#include "core/utilities/scratch.hpp"
 #include "core/data/field/field_box.hpp"
 
 #include "amr/samrai.hpp" // restarts

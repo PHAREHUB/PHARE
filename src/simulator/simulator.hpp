@@ -7,7 +7,7 @@
 #include "core/errors.hpp"
 #include "core/logger.hpp"
 #include "core/utilities/env.hpp"
-#include "core/data/field/field_scratch.hpp"
+#include "core/utilities/scratch.hpp"
 #include "mpi/mpi_utils.hpp"
 #include "core/utilities/timestamps.hpp"
 
