@@ -14,6 +14,8 @@
 
 #include "amr/resources_manager/amr_utils.hpp"
 
+#include "mpi/mpi_utils.hpp"
+
 #include "SAMRAI/hier/Box.h"
 #include "SAMRAI/hier/Patch.h"
 #include "SAMRAI/hier/IntVector.h"
@@ -24,6 +26,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <iostream>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -34,6 +37,23 @@ namespace PHARE::amr
 {
 //! which particles of the first hybrid level a fill from the MHD level makes
 enum class SpawnSet { none, domain, levelGhostOld, levelGhostNew };
+
+
+/**
+ * @brief Stops the run on an error found where the ranks do not all go: inside a communication
+ * schedule, or before one. A rank throwing alone there leaves the others waiting for it, so with
+ * several ranks the message goes to stderr and every rank is ended (mpi::abort). With one rank,
+ * the error is thrown.
+ */
+[[noreturn]] inline void stopCoupledRun(std::string const& message)
+{
+    if (mpi::size() > 1)
+    {
+        std::cerr << message << std::endl;
+        mpi::abort(1);
+    }
+    throw std::runtime_error(message);
+}
 
 
 //! what the particles of one ion population of the first hybrid level are made with
@@ -84,7 +104,8 @@ struct SpawnCellState
  * independently, and the old level ghost particles made at a regrid are the new ones the last
  * coarse step made at the same time.
  *
- * rho <= 0 or Pi <= 0 in a cell is an error, reported with the level, cell and time.
+ * rho <= 0 or Pi <= 0 in a cell is an error, reported with the level, cell and time, which stops
+ * every rank (stopCoupledRun).
  */
 template<typename MHDModel, typename HybridModel>
 class MHDHybridSpawnPatchStrategy : public SAMRAI::xfer::RefinePatchStrategy
@@ -163,6 +184,10 @@ public:
 
     SpawnSet target() const { return set_; }
 
+    //! the electron density (ion charge density) per unit mass density: sum_s(q_s f_s) / sum_s(f_s
+    //! m_s)
+    double chargePerMass() const { return chargePerNumber_ / meanMass_; }
+
 
     //! the per cell conversion, see SpawnCellState
     SpawnCellState cellState(double const rho, std::array<double, 3> const& rhoV,
@@ -240,7 +265,7 @@ public:
 
             auto const state = cellState(rho, rhoV, B, Etot_(index));
             if (!(rho > 0) or !(state.Pi > 0))
-                throw std::runtime_error(invalidCell_(level, cell, rho, state));
+                stopCoupledRun(invalidCell_(level, cell, rho, state));
 
             auto const iCell
                 = core::for_N_make_array<dimension>([&](auto i) { return int{cell[i]}; });
