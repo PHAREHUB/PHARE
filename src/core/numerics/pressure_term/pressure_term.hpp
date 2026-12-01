@@ -2,7 +2,7 @@
 #define PHARE_CORE_NUMERICS_PRESSURE_TERM_HPP
 
 #include "core/data/field/field.hpp"
-#include "core/data/field/field_scratch.hpp"
+#include "core/utilities/scratch.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 #include "core/numerics/differential_operators.hpp"
 
@@ -38,12 +38,11 @@ public:
     {
         using NodeField = Field<GridLayout::dimension, typename Density::physical_quantity_type>;
 
-        // ln(n) lives in the shared scratch buffer, held until the term is written. The gradient
+        // ln(n) lives in a scratch buffer, held until the term is written. The gradient
         // on E's domain box reads n on domain nodes only, so ln(n) is computed there only: its
         // ghost nodes keep whatever the buffer held before, and are never read.
-        ScratchWrite scratch;
-        auto& lnNData = scratch.get().get_no_copy(n.size())();
-        auto lnN      = NodeField{"lnN", n.physicalQuantity(), lnNData.data(), n.shape()};
+        Scratch<typename NodeField::value_type> scratch{n.size()};
+        auto lnN = NodeField{"lnN", n.physicalQuantity(), scratch.data(), n.shape()};
         layout.evalOnBox(n, [&](auto const&... ijk) { lnN(ijk...) = std::log(n(ijk...)); });
 
         auto const gradLnN = grad(layout, lnN);

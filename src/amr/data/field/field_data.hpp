@@ -4,7 +4,7 @@
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "core/logger.hpp"
-#include "core/data/field/field_scratch.hpp"
+#include "core/utilities/scratch.hpp"
 #include "core/data/field/field_box.hpp"
 
 #include "amr/samrai.hpp" // restarts
@@ -216,9 +216,8 @@ namespace amr
         {
             PHARE_LOG_SCOPE(3, "packStream");
 
-            auto const buffer_size = getDataStreamSize_(overlap) / sizeof(value_type);
-            core::ScratchWrite scratch;
-            auto& buffer = scratch.get().get_no_copy(buffer_size)();
+            core::Scratch<value_type> scratch{getDataStreamSize_(overlap) / sizeof(value_type)};
+            auto const buffer = scratch.span();
 
             packTo(buffer, overlap);
 
@@ -273,9 +272,8 @@ namespace amr
             PHARE_LOG_SCOPE(3, "unpackStream");
 
             // For unpacking we need to know how much element we will need to extract
-            core::ScratchWrite scratch;
-            auto& buffer
-                = scratch.get().get_no_copy(getDataStreamSize(overlap) / sizeof(value_type))();
+            core::Scratch<value_type> scratch{getDataStreamSize(overlap) / sizeof(value_type)};
+            auto const buffer = scratch.span();
 
             // We flush a portion of the stream on the buffer.
             stream.unpack(buffer.data(), buffer.size());
