@@ -44,15 +44,15 @@ The two coarse values
 * **Old** is a copy the coarse level makes at the start of each of its own steps
   (``prepareStep``), stamped with that time. Hybrid saves B and E; MHD saves
   :math:`\rho`, :math:`\rho \mathbf v`, :math:`E_\text{tot}` and B
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L580-L597`,
-  :src:`src/amr/messengers/mhd_messenger.hpp#L324-L342`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L558-L575`,
+  :src:`src/amr/messengers/mhd_messenger.hpp#L319-L337`).
 
 .. claim C-ti-01
 
 * **New** is the coarse model array itself, already advanced to the end of the
   coarse step when the fine level steps
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L789-L831`,
-  :src:`src/amr/messengers/mhd_messenger.hpp#L554-L590`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L790-L832`,
+  :src:`src/amr/messengers/mhd_messenger.hpp#L549-L585`).
 
 .. claim C-ti-02
 
@@ -144,15 +144,15 @@ Which fields, and when they are filled
 
 * Hybrid fill times are in the PPC step: B and Bpred at ``newTime``, E at
   ``newTime``, :math:`E_\text{avg}` at ``(currentTime + newTime)/2``
-  (:src:`src/amr/solvers/solver_ppc.hpp#L427`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L508`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L528`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L561`).
+  (:src:`src/amr/solvers/solver_ppc.hpp#L426`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L507`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L527`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L560`).
 
 .. claim C-ti-04
 
 * The hybrid current J is never communicated: each level computes it from its
-  time-interpolated B (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L834-L835`).
+  time-interpolated B (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L840-L841`).
 
 .. claim C-ti-09
 
