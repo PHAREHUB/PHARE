@@ -66,61 +66,62 @@ public:
         auto const dx        = *std::min_element(meshSize.begin(), meshSize.end());
         auto const nu_dx2    = nu * dx * dx;
 
-        Constexprifier{isResistive, isHyperResistive,
-                       hyper_mode}([&]<bool isResistiveV, bool isHyperResistiveV, HyperMode hyper>() {
-            for_N<3>([&](auto i) {
-                constexpr auto component = static_cast<Component>(i());
-                auto& Ec                 = E(component);
-                auto const& Jc           = J(component);
-                layout_.evalOnLines(Ec, [&](MeshIndex<dimension> const& first,
-                                            std::uint32_t const n) {
-                    double* ec       = &Ec(first);
-                    double const* jc = &Jc(first);
+        Constexprifier{isResistive, isHyperResistive, hyper_mode}(
+            [&]<bool isResistiveV, bool isHyperResistiveV, HyperMode hyper>() {
+                for_N<3>([&](auto i) {
+                    constexpr auto component = static_cast<Component>(i());
+                    auto& Ec                 = E(component);
+                    auto const& Jc           = J(component);
+                    layout_.evalOnSpans(Ec, [&](MeshIndex<dimension> const& first,
+                                                std::uint32_t const n) {
+                        double* ec       = &Ec(first);
+                        double const* jc = &Jc(first);
 
-                    if constexpr (isHyperResistiveV)
-                    {
-                        // laplacian(layout_, Jc, .) on the line: Jc one point before and after
-                        // along each direction
-                        std::array<double const*, dimension> jm, jp;
-                        std::array<double, dimension> inv2;
-                        for_N<dimension>([&](auto d) {
-                            auto before = first, after = first;
-                            before[d] -= 1;
-                            after[d] += 1;
-                            jm[d]          = &Jc(before);
-                            jp[d]          = &Jc(after);
-                            auto const inv = layout_.inverseMeshSize(static_cast<Direction>(d()));
-                            inv2[d]        = inv * inv;
-                        });
-                        auto const coef = hyper_coef_<component, hyper>(B, rho, nu_dx2, first);
+                        if constexpr (isHyperResistiveV)
+                        {
+                            // laplacian(layout_, Jc, .) on the line: Jc one point before and after
+                            // along each direction
+                            std::array<double const*, dimension> jm, jp;
+                            std::array<double, dimension> inv2;
+                            for_N<dimension>([&](auto d) {
+                                auto before = first, after = first;
+                                before[d] -= 1;
+                                after[d] += 1;
+                                jm[d] = &Jc(before);
+                                jp[d] = &Jc(after);
+                                auto const inv
+                                    = layout_.inverseMeshSize(static_cast<Direction>(d()));
+                                inv2[d] = inv * inv;
+                            });
+                            auto const coef = hyper_coef_<component, hyper>(B, rho, nu_dx2, first);
 
-                        PHARE_VECTORIZE_IVDEP
-                        for (std::uint32_t k = 0; k < n; ++k)
-                        {
-                            double e = 0.;
-                            if constexpr (isResistiveV)
-                                e += eta * jc[k];
-                            double lap = 0.;
-                            for (std::size_t d = 0; d < dimension; ++d)
-                                lap += inv2[d] * (jp[d][k] - 2.0 * jc[k] + jm[d][k]);
-                            e -= coef(k) * lap;
-                            ec[k] = e;
+                            PHARE_VECTORIZE_IVDEP
+                            for (std::uint32_t k = 0; k < n; ++k)
+                            {
+                                double e = 0.;
+                                if constexpr (isResistiveV)
+                                    e += eta * jc[k];
+                                double lap = 0.;
+                                for (std::size_t d = 0; d < dimension; ++d)
+                                    lap += inv2[d] * (jp[d][k] - 2.0 * jc[k] + jm[d][k]);
+                                e -= coef(k) * lap;
+                                ec[k] = e;
+                            }
                         }
-                    }
-                    else
-                    {
-                        PHARE_VECTORIZE_IVDEP
-                        for (std::uint32_t k = 0; k < n; ++k)
+                        else
                         {
-                            double e = 0.;
-                            if constexpr (isResistiveV)
-                                e += eta * jc[k];
-                            ec[k] = e;
+                            PHARE_VECTORIZE_IVDEP
+                            for (std::uint32_t k = 0; k < n; ++k)
+                            {
+                                double e = 0.;
+                                if constexpr (isResistiveV)
+                                    e += eta * jc[k];
+                                ec[k] = e;
+                            }
                         }
-                    }
+                    });
                 });
             });
-        });
 
         // the Hall field, added on its own pass so the dissipative line kernels stay vectorised
         if (isHall)

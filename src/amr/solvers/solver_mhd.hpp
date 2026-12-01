@@ -448,7 +448,7 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
         core::Scratch<double> lineDt{2 * lineSize};
         double* const dtl = lineDt.data();
         double* const inv = dtl + lineSize;
-        layout.evalOnLines(rho, [&](core::MeshIndex<dimension> const& first,
+        layout.evalOnSpans(rho, [&](core::MeshIndex<dimension> const& first,
                                     std::uint32_t const n) {
             auto const at    = [&](auto const& F) -> double const* { return &F(first); };
             auto const bxc   = GridLayout::template projectLine<Scalar::Bx, Scalar::rho>(Bx, first);
