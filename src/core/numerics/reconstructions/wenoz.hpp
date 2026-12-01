@@ -1,9 +1,9 @@
 #ifndef CORE_NUMERICS_RECONSTRUCTION_WENOZ_HPP
 #define CORE_NUMERICS_RECONSTRUCTION_WENOZ_HPP
 
-#include "core/data/vecfield/vecfield_component.hpp"
-#include "core/utilities/index/index.hpp"
 #include "core/numerics/reconstructions/stencil.hpp"
+#include <cmath>
+#include <tuple>
 #include <utility>
 
 namespace PHARE::core
@@ -13,54 +13,6 @@ class WENOZReconstruction
 {
 public:
     static constexpr auto nghosts = 3;
-
-    using GridLayout_t = GridLayout;
-
-    template<auto direction, typename Field>
-    static auto reconstruct(Field const& F, MeshIndex<Field::dimension> index)
-    {
-        auto u_3
-            = F(GridLayout::template previous<direction>(GridLayout::template previous<direction>(
-                GridLayout::template previous<direction>(index))));
-        auto u_2 = F(GridLayout::template previous<direction>(
-            GridLayout::template previous<direction>(index)));
-        auto u_1 = F(GridLayout::template previous<direction>(index));
-        auto u   = F(index);
-        auto u1  = F(GridLayout::template next<direction>(index));
-        auto u2
-            = F(GridLayout::template next<direction>(GridLayout::template next<direction>(index)));
-
-        return std::make_pair(recons_wenoz_L_(u_3, u_2, u_1, u, u1),
-                              recons_wenoz_R_(u_2, u_1, u, u1, u2));
-    }
-
-    template<auto direction, auto src, auto dst, typename Field>
-    static auto center_reconstruct(Field const& U, MeshIndex<Field::dimension> index)
-    {
-        auto u_3 = GridLayout::template project<src, dst>(
-            U, GridLayout::template previous<direction>(GridLayout::template previous<direction>(
-                   GridLayout::template previous<direction>(index))));
-        auto u_2 = GridLayout::template project<src, dst>(
-            U, GridLayout::template previous<direction>(
-                   GridLayout::template previous<direction>(index)));
-        auto u_1 = GridLayout::template project<src, dst>(
-            U, GridLayout::template previous<direction>(index));
-        auto u  = GridLayout::template project<src, dst>(U, index);
-        auto u1 = GridLayout::template project<src, dst>(
-            U, GridLayout::template next<direction>(index));
-        auto u2 = GridLayout::template project<src, dst>(
-            U, GridLayout::template next<direction>(GridLayout::template next<direction>(index)));
-
-        return std::make_pair(recons_wenoz_L_(u_3, u_2, u_1, u, u1),
-                              recons_wenoz_R_(u_2, u_1, u, u1, u2));
-    }
-
-    // values at the lower and upper faces of cell `index`, from the one stencil centred on it
-    template<auto direction, typename Field>
-    static auto cell_faces(Field const& F, MeshIndex<Field::dimension> index)
-    {
-        return faces_of(centred_stencil<GridLayout, nghosts - 1, direction>(F, index));
-    }
 
     // lower and upper face values of the centre cell of a 2 * (nghosts - 1) + 1 stencil
     static auto faces_of(auto const& u)
@@ -87,20 +39,6 @@ private:
     static constexpr auto dR0 = 3. / 10.;
     static constexpr auto dR1 = 3. / 5.;
     static constexpr auto dR2 = 1. / 10.;
-
-    static auto recons_wenoz_L_(auto const ull, auto const ul, auto const u, auto const ur,
-                                auto const urr)
-    {
-        auto const [x0, x1, x2] = wenoz_scaled_(ull, ul, u, ur, urr);
-        return recons_wenoz_L_from_(ull, ul, u, ur, urr, normalized_(x0, x1, x2, dL0, dL1, dL2));
-    }
-
-    static auto recons_wenoz_R_(auto const ull, auto const ul, auto const u, auto const ur,
-                                auto const urr)
-    {
-        auto const [x0, x1, x2] = wenoz_scaled_(ull, ul, u, ur, urr);
-        return recons_wenoz_R_from_(ull, ul, u, ur, urr, normalized_(x0, x1, x2, dR0, dR1, dR2));
-    }
 
     static auto recons_wenoz_L_from_(auto const ull, auto const ul, auto const u, auto const ur,
                                      auto const urr, auto const& w)
@@ -146,18 +84,6 @@ private:
 
         return std::make_tuple((D0 + tau5) * (D1 * D2), (D1 + tau5) * (D0 * D2),
                                (D2 + tau5) * (D0 * D1));
-    }
-
-    static auto normalized_(auto const r0, auto const r1, auto const r2, auto const d0,
-                            auto const d1, auto const d2)
-    {
-        auto const alpha0 = d0 * r0;
-        auto const alpha1 = d1 * r1;
-        auto const alpha2 = d2 * r2;
-
-        auto const inv_sum = 1. / (alpha0 + alpha1 + alpha2);
-
-        return std::make_tuple(alpha0 * inv_sum, alpha1 * inv_sum, alpha2 * inv_sum);
     }
 };
 

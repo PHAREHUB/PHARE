@@ -1,32 +1,22 @@
 #ifndef CORE_NUMERICS_RECONSTRUCTIONS_STENCIL_HPP
 #define CORE_NUMERICS_RECONSTRUCTIONS_STENCIL_HPP
 
-#include "core/utilities/index/index.hpp"
-
 #include <array>
 #include <cstddef>
-#include <type_traits>
 
 namespace PHARE::core
 {
-// the 2w+1 values of F along `direction` centred on `index`
-template<typename GridLayout, int w, auto direction, typename Field>
-auto centred_stencil(Field const& F, MeshIndex<Field::dimension> index)
+// distance between two neighbours along dimension d in a C-ordered array of this shape
+std::ptrdiff_t stride_along(auto const& shape, std::size_t const d)
 {
-    std::array<std::decay_t<decltype(F(index))>, 2 * w + 1> u;
-    auto at = index;
-    for (int m = 0; m < w; ++m)
-        at = GridLayout::template previous<direction>(at);
-    for (int m = 0; m < 2 * w + 1; ++m)
-    {
-        u[m] = F(at);
-        at   = GridLayout::template next<direction>(at);
-    }
-    return u;
+    std::ptrdiff_t stride = 1;
+    for (std::size_t i = d + 1; i < shape.size(); ++i)
+        stride *= shape[i];
+    return stride;
 }
 
 // Reconstruction::faces_of for n consecutive cells of a contiguous line, the stencil running
-// with `stride` through `u`: same values as cell_faces, in a loop the compiler can vectorise
+// with `stride` through `u`, in a loop the compiler can vectorise
 template<typename Reconstruction>
 void cell_faces_line(double const* u, std::ptrdiff_t const stride, int const n, double* lower,
                      double* upper)

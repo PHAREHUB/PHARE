@@ -664,7 +664,6 @@ namespace core
         }
 
 
-
         /**
          * @brief Returns the index of @p index mirrored across a boundary.
          *
@@ -996,18 +995,25 @@ namespace core
             evalOnAnyBox(domainBoxFor(field), fn);
         }
 
-        // fn(first, n) for each line of the field's physical box along the last (contiguous)
-        // dimension, first being the line's first index and n its number of points: the kernel
-        // walks its fields through raw line pointers, in a loop the compiler can vectorise
-        template<typename Field, typename Fn>
-        void evalOnLines(Field const& field, Fn&& fn) const
+        // fn(first, n) for each line of the box along the last (contiguous) dimension, first
+        // being the line's first index and n its number of points: the kernel walks its fields
+        // through raw line pointers, in a loop the compiler can vectorise
+        template<typename Fn>
+        static void evalOnLines(Box<std::uint32_t, dimension> const& box, Fn&& fn)
         {
-            for_each_span(domainBoxFor(field), [&](auto const& start, std::uint32_t const n) {
+            for_each_span(box, [&](auto const& start, std::uint32_t const n) {
                 MeshIndex<dimension> first;
                 for (std::size_t d = 0; d < dimension; ++d)
                     first[d] = start[d];
                 fn(first, n);
             });
+        }
+
+        // evalOnLines on the field's physical box
+        template<typename Field, typename Fn>
+        void evalOnLines(Field const& field, Fn&& fn) const
+        {
+            evalOnLines(domainBoxFor(field), fn);
         }
 
         template<typename Field, typename Fn>

@@ -450,24 +450,10 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
             double* const dtl = lineDt.data();
             double* const inv = dtl + n;
 
-            auto const at = [&](auto const& F) -> double const* { return &F(first); };
-            // GridLayout::project's weights to the cell centre, and its points as pointers along
-            // the line
-            auto const projection = [&]<auto src>(auto const& F) {
-                constexpr auto wps = core::recenteringStencil<GridLayout::centering(src),
-                                                              GridLayout::centering(Scalar::rho)>();
-                std::array<double, wps.size()> coefs;
-                std::array<double const*, wps.size()> points;
-                for (std::size_t w = 0; w < wps.size(); ++w)
-                {
-                    coefs[w]  = wps[w].coef;
-                    points[w] = &F(first + wps[w].indexes);
-                }
-                return std::make_pair(coefs, points);
-            };
-            auto const [cx, px] = projection.template operator()<Scalar::Bx>(Bx);
-            auto const [cy, py] = projection.template operator()<Scalar::By>(By);
-            auto const [cz, pz] = projection.template operator()<Scalar::Bz>(Bz);
+            auto const at    = [&](auto const& F) -> double const* { return &F(first); };
+            auto const bxc   = GridLayout::template projectLine<Scalar::Bx, Scalar::rho>(Bx, first);
+            auto const byc   = GridLayout::template projectLine<Scalar::By, Scalar::rho>(By, first);
+            auto const bzc   = GridLayout::template projectLine<Scalar::Bz, Scalar::rho>(Bz, first);
             double const *pr = at(rho), *pvx = at(rhoVx), *pvy = at(rhoVy), *pvz = at(rhoVz),
                          *pE = at(Etot);
 
@@ -479,20 +465,9 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
                 auto const vy = pvy[k] / r;
                 auto const vz = pvz[k] / r;
 
-                // pack expansions, so that the loop over k is the innermost one
-                auto const projected
-                    = [&]<std::size_t... w>(auto const& coefs, auto const& points,
-                                            std::index_sequence<w...>) PHARE_LAMBDA_ALWAYS_INLINE {
-                          double value = 0.;
-                          ((value += coefs[w] * points[w][k]), ...);
-                          return value;
-                      };
-                auto const bx = projected(
-                    cx, px, std::make_index_sequence<std::tuple_size_v<decltype(cx)>>{});
-                auto const by = projected(
-                    cy, py, std::make_index_sequence<std::tuple_size_v<decltype(cy)>>{});
-                auto const bz = projected(
-                    cz, pz, std::make_index_sequence<std::tuple_size_v<decltype(cz)>>{});
+                auto const bx = bxc(k);
+                auto const by = byc(k);
+                auto const bz = bzc(k);
 
                 auto const P     = core::eosEtotToP(gamma_, r, vx, vy, vz, bx, by, bz, pE[k]);
                 auto const BdotB = bx * bx + by * by + bz * bz;
