@@ -53,6 +53,11 @@ ph.MHDModel(
         "nbr_part_per_cell": 20,
         "init": {"seed": 2026},
     },
-    heavy={"mass": 4.0, "fraction": 0.2, "nbr_part_per_cell": 20, "init": {"seed": 2027}},
+    heavy={
+        "mass": 4.0,
+        "fraction": 0.2,
+        "nbr_part_per_cell": 20,
+        "init": {"seed": 2027},
+    },
 )
 ph.ElectronModel(closure="isothermal", Te=0.1)
