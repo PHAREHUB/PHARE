@@ -8,6 +8,10 @@ from pyphare.core.box import Box
 from pyphare.core.gridlayout import HybridGridLayoutFor
 from pyphare.pharein import global_vars
 
+# adiabatic index of the ion particles (non-relativistic, three velocity components): the gamma
+# of the fluid limit of the hybrid model
+PARTICLE_ADIABATIC_INDEX = 5.0 / 3.0
+
 
 class MaxwellianFluidModel:
     """
