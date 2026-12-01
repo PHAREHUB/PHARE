@@ -351,6 +351,11 @@ void Simulator<opts>::check_coupled_run(initializer::PHAREDict const& dict)
                                  + std::to_string(maxMHDLevel_) + ") < max_nbr_levels ("
                                  + std::to_string(maxLevelNumber_) + ")");
 
+    // in adaptive mode the integrator asks every level's solver for a stable time step, which the
+    // hybrid solver cannot give
+    if (timeStepType_ != core::TimeStepType::constant)
+        throw std::runtime_error("a run with both models needs a fixed time_step");
+
     if (dict["simulation"].contains("diagnostics"))
         throw std::runtime_error("diagnostics are not supported yet in a run with both models");
 
