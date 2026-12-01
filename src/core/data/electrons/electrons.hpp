@@ -193,6 +193,14 @@ public:
 
     NO_DISCARD VecField const& pressureTerm() const { return pressureTerm_; }
 
+    //! Ohm's electron pressure term on the E edges for the electron density ne (primal), in the
+    //! same discrete form as computePressureTerm
+    template<typename Density>
+    void pressureTermAt(GridLayout const& layout, Density const& ne, VecField& term) const
+    {
+        isothermalPressureTerm_(layout, ne, term);
+    }
+
 private:
     Ions ions_;
     double const Te_ = 0;
@@ -273,6 +281,12 @@ public:
 
     NO_DISCARD double pressureAt(double const ne) const { return pressureClosure_.pressureAt(ne); }
 
+    template<typename Density>
+    void pressureTermAt(GridLayout const& layout, Density const& ne, VecField& term) const
+    {
+        pressureClosure_.pressureTermAt(layout, ne, term);
+    }
+
 private:
     FluxComputer fluxComput_;
     IsothermalElectronPressureClosure<Ions> pressureClosure_;
@@ -347,6 +361,14 @@ public:
 
     //! the electron pressure the closure gives at electron density (ion charge density) ne
     NO_DISCARD double pressureAt(double const ne) const { return momentModel_.pressureAt(ne); }
+
+    //! Ohm's electron pressure term on the E edges for the electron density ne (primal nodes),
+    //! as the closure computes it from the ion charge density
+    template<typename Density>
+    void pressureTermAt(GridLayout const& layout, Density const& ne, VecField& term) const
+    {
+        momentModel_.pressureTermAt(layout, ne, term);
+    }
 
 private:
     ElectronMomentModel<Ions> momentModel_;
