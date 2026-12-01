@@ -118,9 +118,11 @@ particle data or field data is refined. The specific operation performed also
 depends on the type of field being refined: for instance, the magnetic field
 refinement must preserve the divergence-free character of the field.
 
-In PHARE, a level's finer levels are regridded every 2 steps of that level.
+In PHARE, a level's finer levels can be regridded every 2 steps of that level.
 With fixed refinement boxes the new levels have the same boxes; with tagging
-they follow the tagged cells (see :ref:`tagging-for-refinement`).
+they follow the tagged cells (see :ref:`tagging-for-refinement`), and by
+default (``regrid="auto"``, :doc:`/user_guide/amr_tagging`) a regrid happens
+only when the tags need it.
 
 
 Field refinement

@@ -59,32 +59,32 @@ Deposit, then sum over patch borders
   (``resetMoments``, :src:`src/core/numerics/moments/moments.hpp#L15-L22`).
 * **Deposit** domain and patch ghost particles on :term:`primal` nodes:
   density += w·S, flux += w·v·S, S the particle shape
-  (``ParticleToMesh``, :src:`src/core/numerics/interpolator/interpolator.hpp#L290-L351`).
-* **Sum** over patch borders, per population: copy to a scratch field, add the
-  neighbours' values on the overlap of the two ghost boxes, copy back
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L388-L434`).
-* **Level ghosts**: add Old × (1−α) and New × α near a refined level's border
-  (:doc:`/dev/level_ghost_particles`).
+  (``ParticleToMesh``, :src:`src/core/numerics/interpolator/interpolator.hpp#L284-L509`).
+* **Level ghosts**: near a refined level's border, each patch adds Old × (1−α) and
+  New × α of the level ghost particles it owns
+  (:src:`src/amr/solvers/solver_ppc.hpp#L619-L623`, :doc:`/dev/level_ghost_particles`).
+* **Sum** over patch borders, per population: add the neighbours' values on the
+  overlap of the two ghost boxes, in place, in the same order on every patch
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L396-L409`).
 * **Totals**: ρ = Σ q·n, V = Σ m·F / Σ m·n, charge flux Σ q·F
-  (:src:`src/core/data/ions/ions.hpp#L85-L197`); then, on nodes shared by two
-  ghost boxes, each patch keeps the larger value of ρ and of the charge flux
-  (``fillIonBorders``, ``SetMax``,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L437-L446`).
+  (:src:`src/core/data/ions/ions.hpp#L85-L179`).
 
 This runs after each of the two pushes of a step (:doc:`/dev/ppc_order`).
 
 The tricks
 ----------
 
-Sum into a scratch copy
-^^^^^^^^^^^^^^^^^^^^^^^
+Store the contributions, then add them
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Problem.** Adding in place, B would add A's value that already holds B's part.
-**Fix.** Write into ``sumField_`` / ``sumVec_``, read the neighbours' untouched
-arrays, copy back (comment at :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L394-L397`).
+**Fix.** The schedule's transactions store each neighbour's contribution instead
+of adding it; once it has run, they are added in place, in the same order on
+every patch (comment at :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L394-L395`,
+``field_border_sum.hpp``).
 Overlap = the two ghost boxes' intersection: ``FieldGhostInterpOverlapFillPattern``
 for density, ``TensorFieldGhostInterpOverlapFillPattern`` for flux
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L880-L908`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L892-L903`).
 
 Leavers are deposited by the patch they leave
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -105,16 +105,18 @@ Time weights only for Old and New
 
 Only the Old and New level ghost arrays are deposited with 1−α and α
 (``fillIonPopMomentGhosts``,
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L457-L495`);
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L422-L459`);
 every other deposit uses weight 1, including pushable level ghosts that enter
 the domain in push 1.
 
-Why two copies of a node can differ before the max
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Level ghosts before the sum
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Each patch adds the level ghosts of its own layer after the border sum: near a
-level border, A's ghost node can miss particles only B holds. Why the maximum
-was chosen is not documented (it came with :pr:`1146`).
+**Problem.** Level ghosts deposited after the sum, each patch from its own copies, left
+two copies of a border node different.
+**Fix.** Each patch deposits only the level ghosts it owns, before the sum; the sum then
+gives every copy the same total
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L412-L421`). :pr:`1583`.
 
 Go deeper
 ---------

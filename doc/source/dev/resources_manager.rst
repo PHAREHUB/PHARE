@@ -82,11 +82,11 @@ What the SAMRAI side holds
 
 * ``FieldData``: a ``GridLayout`` and the ``Grid``; ``getPointer()`` returns it
   (:src:`src/amr/data/field/field_data.hpp#L25-L52`,
-  :src:`src/amr/data/field/field_data.hpp#L294`).
+  :src:`src/amr/data/field/field_data.hpp#L321`).
 * ``ParticlesData``: five particle arrays and a ``ParticlesPack`` of pointers to them
   (:src:`src/amr/data/particles/particles_data.hpp#L460-L468`).
 * ``TensorFieldData``: the grids of all components
-  (:src:`src/amr/data/tensorfield/tensor_field_data.hpp#L319`).
+  (:src:`src/amr/data/tensorfield/tensor_field_data.hpp#L346`).
 
 Times and restarts
 ------------------
