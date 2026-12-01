@@ -278,6 +278,9 @@ namespace solver
             return messenger.name();
         }
 
+        //! the messenger between level iLevel and the next coarser level
+        auto& messengerWithCoarser(int const iLevel) { return getMessengerWithCoarser_(iLevel); }
+
 
 
         // -----------------------------------------------------------------------------------------------
