@@ -25,11 +25,11 @@ public:
 
     void operator()(MHDModel& model, Super::MHDStateT& state, Super::FluxT& fluxes,
                     Super::Messenger& bc, Super::level_t& level, double const currentTime,
-                    double const newTime) override
+                    double const newTime, bool const keepFluxes) override
     {
         euler_(model, state, state, fluxes, bc, level, currentTime, newTime);
 
-        if (this->keepFluxes_)
+        if (keepFluxes)
             this->setButcherFluxes_(model, state.E, fluxes, level);
     }
 

@@ -38,7 +38,7 @@ public:
     // delegated to the solver.
     void operator()(MHDModel& model, Super::MHDStateT& state, Super::FluxT& fluxes,
                     Super::Messenger& bc, Super::level_t& level, double const currentTime,
-                    double const newTime) override
+                    double const newTime, bool const keepFluxes) override
     {
         auto& state1 = this->extra_states_[0];
         auto& state2 = this->extra_states_[1];
@@ -69,7 +69,7 @@ public:
 
         // Un+1 = 1/3*Un + 2/3*Euler(U2)
         this->finalUpdate_(model, state, state2.E, fluxes, w11_, bc, level, newTime,
-                           newTime - currentTime);
+                           newTime - currentTime, keepFluxes);
     }
 
     void registerResources(MHDModel& model) override

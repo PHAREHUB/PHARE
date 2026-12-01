@@ -51,8 +51,10 @@ public:
 
     virtual ~BaseMHDTimestepper() = default;
 
+    // keepFluxes: whether the step's time-integrated fluxes are read after the step (flux sum,
+    // reflux): when not, the last stage's update reads them as a sum it never stores
     virtual void operator()(MHDModel& model, MHDStateT& state, FluxT& fluxes, Messenger& bc,
-                            level_t& level, double currentTime, double newTime)
+                            level_t& level, double currentTime, double newTime, bool keepFluxes)
         = 0;
 
     virtual void registerResources(MHDModel& model)
@@ -95,10 +97,6 @@ public:
         return extra_states_;
     }
 
-    // whether the step's time-integrated fluxes are read after the step (flux sum, reflux): when
-    // not, the last stage's update reads them as a sum it never stores
-    void keepFluxes(bool const keep) { keepFluxes_ = keep; }
-
     auto exposeFluxes() { return std::forward_as_tuple(butcherFluxes_, butcherE_); }
 
     auto exposeFluxes() const { return std::forward_as_tuple(butcherFluxes_, butcherE_); }
@@ -129,10 +127,11 @@ protected:
 
     // Un+1 = Un - dt div(butcher + coef F), B with the E accumulated likewise
     void finalUpdate_(MHDModel& model, MHDStateT& state, auto& E, auto& fluxes, double const coef,
-                      Messenger& bc, auto& level, double const newTime, double const dt)
+                      Messenger& bc, auto& level, double const newTime, double const dt,
+                      bool const keepFluxes)
     {
         auto& rm = *model.resourcesManager;
-        if (keepFluxes_)
+        if (keepFluxes)
         {
             accumulateButcherFluxes_(model, E, fluxes, level, coef);
             EulerUsingComputedFlux<MHDModel>{}(model, state, state, butcherE_, butcherFluxes_, bc,
@@ -145,7 +144,6 @@ protected:
                                            fluxes, bc, level, newTime, dt);
     }
 
-    bool keepFluxes_ = true;
     std::vector<MHDStateT> extra_states_;
     core::AllFluxes<FieldT, VecFieldT> butcherFluxes_;
     VecFieldT butcherE_;
