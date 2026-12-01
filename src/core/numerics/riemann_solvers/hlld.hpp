@@ -29,6 +29,8 @@ public:
     {
         auto hlld_speeds = hlld_speeds_<direction>(uL, uR);
 
+        uct_coefs_<direction>(uL, uR, hlld_speeds);
+
         return fluxes_<direction>(uL, uR, fL, fR, hlld_speeds);
     }
 
@@ -70,65 +72,30 @@ private:
     double SR_;
 
     template<auto direction>
-    PHARE_ALWAYS_INLINE auto hlld_speeds_(auto const& uL, auto const& uR)
+    PHARE_ALWAYS_INLINE auto hlld_speeds_(auto const& uL, auto const& uR) const
     {
-        auto const BdotBL = uL.B.x * uL.B.x + uL.B.y * uL.B.y + uL.B.z * uL.B.z;
-        auto const BdotBR = uR.B.x * uR.B.x + uR.B.y * uR.B.y + uR.B.z * uR.B.z;
+        auto const waves    = face_waves<direction>(gamma_, uL, uR);
+        auto const [SL, SR] = waves.fan();
+        auto const vL       = waves.vL;
+        auto const vR       = waves.vR;
 
-        auto compute_hll_speeds
-            = [&](auto rhoL, auto rhoR, auto PL, auto PR, auto BdotBL, auto BdotBR, auto VcompL,
-                  auto VcompR, auto BcompL, auto BcompR) PHARE_LAMBDA_ALWAYS_INLINE {
-                  auto cfastL = compute_fast_magnetosonic_(gamma_, uL.rho, BcompL, BdotBL, uL.P);
-                  auto cfastR = compute_fast_magnetosonic_(gamma_, uR.rho, BcompR, BdotBR, uR.P);
-                  // two-argument min/max: the initializer_list overloads keep their operands in
-                  // memory, which stops clang vectorising the face loop
-                  auto SL = std::min(VcompL - cfastL, VcompR - cfastR);
-                  auto SR = std::max(VcompL + cfastL, VcompR + cfastR);
+        auto const PtL = uL.P + 0.5 * waves.BdotBL;
+        auto const PtR = uR.P + 0.5 * waves.BdotBR;
 
-                  return std::make_tuple(SL, SR);
-              };
+        auto const Bn = uL.B(direction); // is the same on both sides
+        // auto const Bn = (SR * uR.B(direction) - SL * uL.B(direction)) / (SR - SL);
 
-        auto compute_hlld_speeds
-            = [&](auto rhoL, auto rhoR, auto PL, auto PR, auto BdotBL, auto BdotBR, auto VcompL,
-                  auto VcompR, auto BcompL, auto BcompR) PHARE_LAMBDA_ALWAYS_INLINE {
-                  auto [SL, SR] = compute_hll_speeds(rhoL, rhoR, PL, PR, BdotBL, BdotBR, VcompL,
-                                                     VcompR, BcompL, BcompR);
+        auto const SM_numerator   = uR.rho * vR * (SR - vR) - uL.rho * vL * (SL - vL) - PtR + PtL;
+        auto const SM_denominator = uR.rho * (SR - vR) - uL.rho * (SL - vL);
+        auto const SM             = SM_numerator / SM_denominator;
 
-                  auto PtL = PL + 0.5 * BdotBL;
-                  auto PtR = PR + 0.5 * BdotBR;
+        auto const rhoL_s = uL.rho * (SL - vL) / (SL - SM);
+        auto const rhoR_s = uR.rho * (SR - vR) / (SR - SM);
 
-                  auto const Bn = BcompL; // is the same on both sides
-                  // auto const Bn = (SR * BcompR - SL * BcompL) / (SR - SL);
+        auto const SL_s = SM - std::abs(Bn) / std::sqrt(rhoL_s);
+        auto const SR_s = SM + std::abs(Bn) / std::sqrt(rhoR_s);
 
-                  auto SM_numerator
-                      = rhoR * VcompR * (SR - VcompR) - rhoL * VcompL * (SL - VcompL) - PtR + PtL;
-                  auto SM_denominator = rhoR * (SR - VcompR) - rhoL * (SL - VcompL);
-                  auto SM             = SM_numerator / SM_denominator;
-
-                  auto const rhoL_s = rhoL * (SL - VcompL) / (SL - SM);
-                  auto const rhoR_s = rhoR * (SR - VcompR) / (SR - SM);
-
-                  auto const SL_s = SM - std::abs(Bn) / std::sqrt(rhoL_s);
-                  auto const SR_s = SM + std::abs(Bn) / std::sqrt(rhoR_s);
-
-                  auto hlld_speeds = std::make_tuple(SL, SL_s, SM, SR_s, SR);
-
-                  uct_coefs_<direction>(uL, uR, hlld_speeds);
-
-
-                  return hlld_speeds;
-              };
-
-
-        if constexpr (direction == Direction::X)
-            return compute_hlld_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.x, uR.V.x,
-                                       uL.B.x, uR.B.x);
-        else if constexpr (direction == Direction::Y)
-            return compute_hlld_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.y, uR.V.y,
-                                       uL.B.y, uR.B.y);
-        else if constexpr (direction == Direction::Z)
-            return compute_hlld_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.z, uR.V.z,
-                                       uL.B.z, uR.B.z);
+        return std::make_tuple(SL, SL_s, SM, SR_s, SR);
     }
 
     // need some optimization, the star states should only be computed if we are in a star region

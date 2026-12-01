@@ -23,7 +23,9 @@ public:
     template<auto direction>
     PHARE_ALWAYS_INLINE auto solve(auto& uL, auto& uR, auto const& fL, auto const& fR)
     {
-        auto const [hydro_speedL, hydro_speedR] = hll_speeds_<direction>(uL, uR);
+        auto const [hydro_speedL, hydro_speedR] = face_waves<direction>(gamma_, uL, uR).fan();
+
+        uct_coefs_(uL, uR, hydro_speedL, hydro_speedR);
 
         uL.to_conservative(gamma_);
         uR.to_conservative(gamma_);
@@ -55,35 +57,6 @@ private:
     // riemann solver, but maybe not the best interface.
     double SL_;
     double SR_;
-
-    template<auto direction>
-    PHARE_ALWAYS_INLINE auto hll_speeds_(auto const& uL, auto const& uR)
-    {
-        auto const BdotBL = uL.B.x * uL.B.x + uL.B.y * uL.B.y + uL.B.z * uL.B.z;
-        auto const BdotBR = uR.B.x * uR.B.x + uR.B.y * uR.B.y + uR.B.z * uR.B.z;
-
-        auto compute_speeds = [&](auto rhoL, auto rhoR, auto PL, auto PR, auto BdotBL, auto BdotBR,
-                                  auto VcompL, auto VcompR, auto BcompL, auto BcompR) {
-            auto cfastL = compute_fast_magnetosonic_(gamma_, uL.rho, BcompL, BdotBL, uL.P);
-            auto cfastR = compute_fast_magnetosonic_(gamma_, uR.rho, BcompR, BdotBR, uR.P);
-            auto SL     = std::min(VcompL - cfastL, VcompR - cfastR);
-            auto SR     = std::max(VcompL + cfastL, VcompR + cfastR);
-
-            uct_coefs_(uL, uR, SL, SR);
-
-            return std::make_tuple(SL, SR);
-        };
-
-        if constexpr (direction == Direction::X)
-            return compute_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.x, uR.V.x,
-                                  uL.B.x, uR.B.x);
-        else if constexpr (direction == Direction::Y)
-            return compute_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.y, uR.V.y,
-                                  uL.B.y, uR.B.y);
-        else if constexpr (direction == Direction::Z)
-            return compute_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.z, uR.V.z,
-                                  uL.B.z, uR.B.z);
-    }
 
     PHARE_ALWAYS_INLINE auto hll_(auto const& uL, auto const& uR, auto const& fL, auto const& fR,
                                   auto const& SL, auto const& SR) const

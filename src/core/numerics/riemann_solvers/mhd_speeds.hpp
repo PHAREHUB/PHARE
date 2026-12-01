@@ -1,9 +1,12 @@
 #ifndef PHARE_CORE_NUMERICS_MHD_SPEEDS_HPP
 #define PHARE_CORE_NUMERICS_MHD_SPEEDS_HPP
 
+#include "core/def.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace PHARE::core
 {
@@ -27,6 +30,40 @@ auto compute_whistler_(auto const& invMeshSize, auto const& rho, auto const& Bdo
     auto const vA      = std::sqrt(BdotB) / sqrtRho;
     auto const x       = std::numbers::pi * invMeshSize / (2.0 * sqrtRho);
     return vA * (std::sqrt(1.0 + x * x) + x);
+}
+
+// the normal velocity, squared field and fast magnetosonic speed of the two states of a face
+struct FaceWaves
+{
+    double vL, vR, BdotBL, BdotBR, cL, cR;
+
+    // the largest wave speed in absolute value
+    PHARE_ALWAYS_INLINE auto largest() const
+    {
+        return std::max(std::abs(vL) + cL, std::abs(vR) + cR);
+    }
+
+    // the slowest and fastest waves of the Riemann fan
+    PHARE_ALWAYS_INLINE auto fan() const
+    {
+        // two-argument min/max: the initializer_list overloads keep their operands in memory,
+        // which stops clang vectorising the face loop
+        return std::pair{std::min(vL - cL, vR - cR), std::max(vL + cL, vR + cR)};
+    }
+};
+
+template<auto direction>
+PHARE_ALWAYS_INLINE auto face_waves(double const gamma, auto const& uL, auto const& uR)
+{
+    auto const BdotBL = uL.B.x * uL.B.x + uL.B.y * uL.B.y + uL.B.z * uL.B.z;
+    auto const BdotBR = uR.B.x * uR.B.x + uR.B.y * uR.B.y + uR.B.z * uR.B.z;
+
+    return FaceWaves{uL.V(direction),
+                     uR.V(direction),
+                     BdotBL,
+                     BdotBR,
+                     compute_fast_magnetosonic_(gamma, uL.rho, uL.B(direction), BdotBL, uL.P),
+                     compute_fast_magnetosonic_(gamma, uR.rho, uR.B(direction), BdotBR, uR.P)};
 }
 } // namespace PHARE::core
 
