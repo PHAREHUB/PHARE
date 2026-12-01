@@ -3,6 +3,7 @@
 #include "core/utilities/scratch.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <numeric>
@@ -38,7 +39,7 @@ TEST(Scratch, nestedHandlesGetDistinctStorage)
 
 TEST(Scratch, outerContentSurvivesInnerAcquisitionsAppendingBuffers)
 {
-    clean_scratch();
+    clean_scratch<double>();
     ASSERT_EQ(scratch_capacity<double>(), 0u);
 
     Scratch<double> outer{100};
@@ -62,7 +63,7 @@ TEST(Scratch, outerContentSurvivesInnerAcquisitionsAppendingBuffers)
 
 TEST(Scratch, releasedBufferIsReusedByTheNextAcquisition)
 {
-    clean_scratch();
+    clean_scratch<double>();
 
     Scratch<double> outer{50};
     double* released = nullptr;
@@ -80,7 +81,7 @@ TEST(Scratch, releasedBufferIsReusedByTheNextAcquisition)
 
 TEST(Scratch, eachTypeHasItsOwnPool)
 {
-    clean_scratch();
+    clean_scratch<double, float, int, std::size_t>();
     {
         Scratch<double> doubles{100};
     }
@@ -99,9 +100,28 @@ TEST(Scratch, eachTypeHasItsOwnPool)
 }
 
 
+TEST(Scratch, takesAFreeBufferBigEnoughBeforeGrowingASmallerOne)
+{
+    clean_scratch<double>();
+
+    double* large = nullptr;
+    {
+        Scratch<double> small{10};
+        Scratch<double> big{1000};
+        large = big.data();
+    }
+
+    Scratch<double> scratch{500};
+
+    EXPECT_EQ(scratch.data(), large);
+    EXPECT_EQ(scratch.size(), 500u);
+    EXPECT_EQ(scratch_capacity<double>(), 1010u);
+}
+
+
 TEST(Scratch, growsWhenTheFreeBufferIsTooSmall)
 {
-    clean_scratch();
+    clean_scratch<double>();
     {
         Scratch<double> small{10};
     }
@@ -116,7 +136,7 @@ TEST(Scratch, growsWhenTheFreeBufferIsTooSmall)
 
 TEST(Scratch, isNotReallocatedBySmallerRequestsInBetweenLargeOnes)
 {
-    clean_scratch();
+    clean_scratch<double>();
 
     double* large = nullptr;
     {
@@ -140,7 +160,7 @@ TEST(Scratch, isNotReallocatedBySmallerRequestsInBetweenLargeOnes)
 
 TEST(Scratch, cleanFreesUnusedBuffersAndLeavesHeldOnesIntact)
 {
-    clean_scratch();
+    clean_scratch<double>();
     ASSERT_EQ(scratch_capacity<double>(), 0u);
     {
         Scratch<double> first{100};
@@ -152,7 +172,7 @@ TEST(Scratch, cleanFreesUnusedBuffersAndLeavesHeldOnesIntact)
         }
         EXPECT_EQ(scratch_capacity<double>(), 5300u);
 
-        clean_scratch();
+        clean_scratch<double>();
         EXPECT_EQ(scratch_capacity<double>(), 300u);
 
         Scratch<double> fourth{400};
@@ -164,12 +184,12 @@ TEST(Scratch, cleanFreesUnusedBuffersAndLeavesHeldOnesIntact)
     }
     EXPECT_EQ(scratch_capacity<double>(), 700u);
 
-    clean_scratch();
+    clean_scratch<double>();
     EXPECT_EQ(scratch_capacity<double>(), 0u);
 }
 
 
-TEST(Scratch, cleanFreesThePoolsOfAllTypes)
+TEST(Scratch, cleanFreesThePoolsOfTheGivenTypesOnly)
 {
     {
         Scratch<double> doubles{10};
@@ -178,18 +198,34 @@ TEST(Scratch, cleanFreesThePoolsOfAllTypes)
         Scratch<std::size_t> sizes{40};
     }
 
-    clean_scratch();
+    clean_scratch<double, float, int>();
 
     EXPECT_EQ(scratch_capacity<double>(), 0u);
     EXPECT_EQ(scratch_capacity<float>(), 0u);
     EXPECT_EQ(scratch_capacity<int>(), 0u);
+    EXPECT_EQ(scratch_capacity<std::size_t>(), 40u);
+
+    clean_scratch<std::size_t>();
     EXPECT_EQ(scratch_capacity<std::size_t>(), 0u);
+}
+
+
+TEST(Scratch, holdsAnyDefaultConstructibleType)
+{
+    using Vector = std::array<double, 3>;
+
+    Scratch<Vector> vectors{5};
+    for (std::size_t i = 0; i < vectors.size(); ++i)
+        vectors.data()[i] = {1. * i, 2. * i, 3. * i};
+
+    EXPECT_EQ(vectors.data()[4][2], 12.);
+    EXPECT_EQ(scratch_capacity<Vector>(), 5u);
 }
 
 
 TEST(Scratch, eachThreadHasItsOwnPool)
 {
-    clean_scratch();
+    clean_scratch<double>();
     Scratch<double> held{100};
 
     std::size_t otherCapacityBefore = 1;

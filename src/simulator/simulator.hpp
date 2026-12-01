@@ -68,7 +68,7 @@ public:
     {
         if (coutbuf != nullptr)
             std::cout.rdbuf(coutbuf);
-        core::clean_scratch();
+        core::clean_scratch<double>();
     }
 
 
