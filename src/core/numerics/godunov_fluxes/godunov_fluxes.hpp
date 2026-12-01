@@ -97,8 +97,6 @@ public:
     explicit Godunov(GodunovInfo const& info, GridLayout const& layout)
         : Super{info}
         , layout_{layout}
-        , equations_{gamma}
-        , riemann_{gamma}
     {
     }
 
@@ -281,6 +279,9 @@ private:
             double* dLp                = &dL(f0);
             double* dRp                = &dR(f0);
 
+            double const g = gamma;
+            Equations const equations{g};
+
             auto state_at = [&](double const* p, int k) PHARE_LAMBDA_ALWAYS_INLINE {
                 auto const B = [&]() -> PerIndexVector<double> {
                     if constexpr (direction == Direction::X)
@@ -323,12 +324,12 @@ private:
             PHARE_VECTORIZE_IVDEP
             for (int k = 0; k < nf; ++k)
             {
-                auto riemann = riemann_;
-                auto uL      = state_at(up, k);
-                auto uR      = state_at(lw, k);
+                RiemannSolver_t riemann{g};
+                auto uL = state_at(up, k);
+                auto uR = state_at(lw, k);
 
-                auto const fL = equations_.template compute<direction>(uL);
-                auto const fR = equations_.template compute<direction>(uR);
+                auto const fL = equations.template compute<direction>(uL);
+                auto const fR = equations.template compute<direction>(uR);
 
                 auto const F = riemann.template solve<direction>(uL, uR, fL, fR);
                 store(k, riemann, F);
@@ -408,8 +409,6 @@ private:
     }
 
     GridLayout layout_;
-    Equations equations_;
-    RiemannSolver_t riemann_;
 };
 
 } // namespace PHARE::core
