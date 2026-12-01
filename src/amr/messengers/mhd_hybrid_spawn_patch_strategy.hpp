@@ -22,7 +22,6 @@
 #include "SAMRAI/xfer/RefinePatchStrategy.h"
 
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -98,11 +97,12 @@ struct SpawnCellState
  * In each cell, every population gets nbrPartPerCell particles of weight f_s n / nbrPartPerCell,
  * uniform positions and an isotropic Maxwellian of thermal velocity sqrt(T / m_s), as
  * MaxwellianParticleInitializer does. A cell draws from its own generator, keyed by the
- * population seed and name, the level, the AMR cell, the time of the MHD state (its bits) and
- * whether the particles are domain or level ghost ones: two patches holding the same cell hold the
- * same particles whatever the tiling and the number of ranks, successive coarse steps draw
- * independently, and the old level ghost particles made at a regrid are the new ones the last
- * coarse step made at the same time.
+ * population seed and name, the level, the AMR cell (core::cell_key), the index of the MHD state
+ * (the number of MHD steps whose end state it is, see setTarget) and whether the particles are
+ * domain or level ghost ones: two patches holding the same cell hold the same particles whatever
+ * the tiling and the number of ranks, successive coarse steps draw independently, and the old
+ * level ghost particles made at a regrid are the new ones the last coarse step made from the same
+ * state.
  *
  * rho <= 0 or Pi <= 0 in a cell is an error, reported with the level, cell and time, which stops
  * every rank (stopCoupledRun).
@@ -165,22 +165,24 @@ public:
 
 
     /**
-     * @brief What the next fills make: `set`, in the particles of `ions`, from the state at
-     * `time`, which keys the generators. levelGhostCells gives, per patch, the level ghost cells
-     * (needed for the level ghost sets only).
+     * @brief What the next fills make: `set`, in the particles of `ions`, from the MHD state of
+     * index `stateIndex` (the end state of the stateIndex-th MHD step, which keys the
+     * generators) at `time` (for the error messages). levelGhostCells gives, per patch, the
+     * level ghost cells (needed for the level ghost sets only).
      */
-    void setTarget(SpawnSet const set, double const time, IonsT* ions,
-                   std::map<SAMRAI::hier::GlobalId, LevelGhosts_t> levelGhostCells = {})
+    void setTarget(SpawnSet const set, std::uint64_t const stateIndex, double const time,
+                   IonsT* ions, std::map<SAMRAI::hier::GlobalId, LevelGhosts_t> levelGhostCells = {})
     {
         if (set != SpawnSet::none and !ions)
             throw std::runtime_error("MHD-hybrid particle spawn: no ions to spawn into");
         set_             = set;
+        stateIndex_      = stateIndex;
         time_            = time;
         ions_            = ions;
         levelGhostCells_ = std::move(levelGhostCells);
     }
 
-    void clearTarget() { setTarget(SpawnSet::none, 0, nullptr); }
+    void clearTarget() { setTarget(SpawnSet::none, 0, 0, nullptr); }
 
     SpawnSet target() const { return set_; }
 
@@ -281,7 +283,7 @@ public:
                 auto const key = core::hash_combine(
                     core::hash_combine(
                         core::cell_key(spawnPop.seed, populationKeys_[ipop], level, iCell),
-                        std::bit_cast<std::uint64_t>(time_)),
+                        stateIndex_),
                     static_cast<std::uint64_t>(isDomain ? 0 : 1));
                 core::SplitMix64 randGen{key};
                 core::ParticleDeltaDistribution<double> deltaDistrib;
@@ -352,7 +354,8 @@ private:
     double chargePerNumber_; //!< sum_s f_s q_s
 
     SpawnSet set_{SpawnSet::none};
-    double time_ = 0;
+    std::uint64_t stateIndex_ = 0;
+    double time_              = 0;
     std::map<SAMRAI::hier::GlobalId, LevelGhosts_t> levelGhostCells_;
 };
 

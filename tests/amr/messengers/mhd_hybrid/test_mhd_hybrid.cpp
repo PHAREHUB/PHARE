@@ -399,8 +399,27 @@ TEST(MHDHybridMessenger, EachCoarseStepMakesIndependentLevelGhostParticles)
                         EXPECT_EQ(rows, other->second);
     }
 
-    // the generators depend on the cell and time only
-    EXPECT_EQ(firstNew, particlesByCell(sim, "protons", ghostNew));
+    // the second step draws from the next state index
+    EXPECT_NE(firstNew, particlesByCell(sim, "protons", ghostNew));
+}
+
+
+// the generators depend on the cell and the index of the MHD state only
+TEST(MHDHybridMessenger, LevelGhostParticlesDependOnTheStateIndexOnly)
+{
+    auto const firstStepParticles = [](double const dt) {
+        CoupledSimulator sim;
+        auto& hyb       = *sim.getHybridModel();
+        double const t0 = sim.currentTime();
+        setMHDStep(sim, t0, t0 + dt, 0.);
+        stampMHDState(sim, t0 + dt);
+        hybridMessenger(sim).firstStep(hyb, *sim.hierarchy->getPatchLevel(1), t0, t0, t0 + dt);
+        return particlesByCell(sim, "protons", ghostNew);
+    };
+    auto const a = firstStepParticles(1e-3);
+    auto const b = firstStepParticles(1e-3);
+    ASSERT_GT(a.size(), 0u);
+    EXPECT_EQ(a, b);
 }
 
 

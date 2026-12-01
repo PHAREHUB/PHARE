@@ -37,7 +37,6 @@
 #include "initializer/data_provider.hpp"
 
 #include <array>
-#include <bit>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -263,7 +262,7 @@ namespace amr
             assertFirstLevel_(ln);
 
             {
-                SpawnTarget target{*spawn_, SpawnSet::domain, initDataTime, ions};
+                SpawnTarget target{*spawn_, SpawnSet::domain, mhdStateIndex_, initDataTime, ions};
                 shadowInitRefiners_.fillTransient(hierarchy, levelPh, initDataTime);
             }
             copyShadowB_(level, hybridModel.state.electromag.B, /*onlyNaN=*/false);
@@ -302,7 +301,7 @@ namespace amr
                 ->fillData(initDataTime);
 
             {
-                SpawnTarget target{*spawn_, SpawnSet::domain, initDataTime, ions};
+                SpawnTarget target{*spawn_, SpawnSet::domain, mhdStateIndex_, initDataTime, ions};
                 shadowInitRefiners_.regrid(hierarchy, levelNumber, oldLevel, initDataTime);
             }
             copyShadowB_(*level, B, /*onlyNaN=*/false);
@@ -433,6 +432,8 @@ namespace amr
                     "Error : prevCoarserTime (" + std::to_string(prevCoarserTime)
                     + ") should be < newCoarserTime (" + std::to_string(newCoarserTime) + ")");
 
+            // the MHD level holds the end state of one more step
+            ++mhdStateIndex_;
             spawnLevelGhosts_(nullptr, level, dynamic_cast<HybridModel&>(model),
                               SpawnSet::levelGhostNew, newCoarserTime, /*transient=*/false);
 
@@ -507,17 +508,23 @@ namespace amr
         //! drawn once per simulation, the same on all ranks
         std::uint64_t spawnSeedBase() const { return seedBase_; }
 
+        //! the index of the MHD state the spawn draws from, which keys its generators with the
+        //! seed: the number of MHD steps made since the first hybrid level exists (the coarse
+        //! step index for a level made at the start), the same on all ranks
+        std::uint64_t mhdStateIndex() const { return mhdStateIndex_; }
+
     private:
         // sets the particles the fills make while in scope
         struct SpawnTarget
         {
             SpawnTarget(
-                SpawnStrategy& spawn, SpawnSet const set, double const time, IonsT& ions,
+                SpawnStrategy& spawn, SpawnSet const set, std::uint64_t const stateIndex,
+                double const time, IonsT& ions,
                 std::map<SAMRAI::hier::GlobalId, core::LevelGhostCells<dimension>> levelGhostCells
                 = {})
                 : spawn_{spawn}
             {
-                spawn_.setTarget(set, time, &ions, std::move(levelGhostCells));
+                spawn_.setTarget(set, stateIndex, time, &ions, std::move(levelGhostCells));
             }
             ~SpawnTarget() { spawn_.clearTarget(); }
 
@@ -766,7 +773,7 @@ namespace amr
                         .clear();
 
             prepareShadowGhostFill_(level, model.state.electromag.B);
-            SpawnTarget target{*spawn_, set, time, ions, levelGhostCells_(level)};
+            SpawnTarget target{*spawn_, set, mhdStateIndex_, time, ions, levelGhostCells_(level)};
             if (transient)
                 shadowGhostRefiners_.fillTransient(hierarchy, hierarchy->getPatchLevel(ln), time);
             else
@@ -993,7 +1000,8 @@ namespace amr
         VecFieldT mirrorPressureTerm_{stratName + "_mirrorPressureTerm",
                                       core::HybridQuantity::Vector::E};
 
-        std::uint64_t seedBase_ = 0;
+        std::uint64_t seedBase_      = 0;
+        std::uint64_t mhdStateIndex_ = 0;
         std::shared_ptr<SpawnStrategy> spawn_;
 
         double beforePushCoarseTime_ = 0;
