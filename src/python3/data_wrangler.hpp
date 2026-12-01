@@ -15,6 +15,7 @@
 #include <array>
 #include <memory>
 #include <vector>
+#include <unordered_map>
 #include <cstddef>
 #include <iterator>
 #include <stdexcept>
@@ -47,6 +48,37 @@ public:
     auto getPatchLevel(size_t lvl)
     {
         return PatchLevel<opts>{*hierarchy_, *simulator_.getHybridModel(), lvl};
+    }
+
+    /**
+     * @brief The MHD conserved state (rho, rhoV, Etot, B components, ghosts included) of the
+     * patches of level lvl, for tests of runs with both models: on the MHD levels, and on the
+     * first hybrid level, which holds the state refined from the MHD level below it.
+     */
+    auto getMHDState(size_t lvl)
+    {
+        using Datas = std::vector<PatchData<std::vector<double>, dimension>>;
+        std::unordered_map<std::string, Datas> state;
+        if constexpr (has_mhd_v<opts>)
+        {
+            auto& model  = *simulator_.getMHDModel();
+            using Layout = std::decay_t<decltype(model)>::gridlayout_type;
+            auto& s      = model.state;
+            auto add     = [&](auto const& field, Layout& layout, std::string const& patchID) {
+                setPatchDataFromField(state[field.name()].emplace_back(), field, layout, patchID);
+            };
+            auto visit = [&](Layout& layout, std::string patchID, std::size_t /*iLevel*/) {
+                add(s.rho, layout, patchID);
+                add(s.Etot, layout, patchID);
+                for (auto const& field : s.rhoV)
+                    add(field, layout, patchID);
+                for (auto const& field : s.B)
+                    add(field, layout, patchID);
+            };
+            amr::visitLevel<Layout>(*hierarchy_->getPatchLevel(lvl), *model.resourcesManager, visit,
+                                    s.rho, s.Etot, s.rhoV, s.B);
+        }
+        return state;
     }
 
     auto sort_merge_1d(std::vector<PatchData<std::vector<double>, dimension>> const&& input,
