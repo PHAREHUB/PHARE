@@ -5,6 +5,7 @@
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/utilities/meta/for_N.hpp"
 #include "core/utilities/numeric.hpp"
+#include "core/utilities/scratch.hpp"
 #include "core/utilities/box/box.hpp"
 #include "core/data/ndarray/ndarray_vector.hpp"
 #include "core/utilities/index/index.hpp"
@@ -20,7 +21,6 @@
 
 #include <array>
 #include <limits>
-#include <vector>
 #include <utility>
 #include <tuple>
 #include <cstddef>
@@ -109,7 +109,8 @@ public:
 
         constexpr auto num_directions = std::tuple_size_v<std::decay_t<decltype(directions)>>;
 
-        double const* const centred = cell_centred_(state);
+        Scratch<double> scratch{nCentred * product(state.rho.shape(), std::size_t{1})};
+        double const* const centred = cell_centred_(state, scratch.data());
 
         for_N<num_directions>([&](auto i) {
             constexpr Direction direction = std::get<i>(directions);
@@ -132,6 +133,8 @@ private:
     };
     constexpr static std::size_t nRec = 7;
 
+    constexpr static std::size_t nCentred = 3;
+
     // the face loop's flux outputs, fetched out of line: when GCC sees how these pointers
     // derive from the fluxes, the face loop it builds runs markedly slower (clang is unaffected)
     template<auto direction>
@@ -146,16 +149,10 @@ private:
     // the directions: each reads its transverse B.
     // The face states of every direction reach the same cells, the physical ones and the
     // reconstruction's ghosts around them (primal and dual indexes start together).
-    double const* cell_centred_(auto const& state) const
+    double const* cell_centred_(auto const& state, double* const scratch) const
     {
-        constexpr std::size_t nC = 3;
-
         auto const shape    = state.rho.shape();
         std::size_t const N = product(shape, std::size_t{1});
-        static thread_local std::vector<double> buffer;
-        if (buffer.size() < nC * N)
-            buffer.resize(nC * N);
-        double* const scratch = buffer.data(); // one thread_local lookup, not one per access
 
         auto const cells
             = grow(layout_.domainBoxFor(state.rho), static_cast<std::uint32_t>(nghosts));
@@ -200,10 +197,8 @@ private:
         int const n = d == dimension - 1 ? nf + 1 : nf;
         // two line buffers of nRec lower and nRec upper face values, so face states stay in
         // cache between the cell and face passes
-        static thread_local std::vector<double> buffer;
-        if (buffer.size() < 4 * nRec * n)
-            buffer.resize(4 * nRec * n);
-        double* const scratch = buffer.data(); // one thread_local lookup, not one per access
+        Scratch<double> buffer{4 * nRec * static_cast<std::size_t>(n)};
+        double* const scratch = buffer.data();
         std::array<double*, 2> lines{scratch, scratch + 2 * nRec * n};
         auto const lower = [](double* line) { return line; };
         auto const upper = [n](double* line) { return line + nRec * n; };
