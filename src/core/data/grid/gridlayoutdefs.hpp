@@ -6,6 +6,7 @@
 #include "core/utilities/point/point.hpp"
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <tuple>
@@ -54,12 +55,12 @@ namespace core
 
 
     template<auto src, auto dst, std::size_t order = 2, typename Field>
-    NO_DISCARD inline auto project(Field const& field,
-                                   Point<std::size_t, Field::dimension> const& index)
+    NO_DISCARD inline auto project(Field const& field, Point<std::size_t, src.size()> const& index)
+        requires std::invocable<Field const&, Point<std::size_t, src.size()> const&>
     {
         constexpr auto stencil = recenteringStencil<src, dst, order>();
 
-        typename Field::type result = 0.;
+        std::decay_t<decltype(field(index))> result = 0.;
         for (auto const& wp : stencil)
             result += wp.coef * field(index + wp.indexes);
         return result;
