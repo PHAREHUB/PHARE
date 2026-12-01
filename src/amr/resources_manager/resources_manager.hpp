@@ -495,15 +495,27 @@ namespace amr
         // the real pointer or a nullptr to the correct type.
 
         /** \brief Returns a pointer to the patch data instantiated in the patch
-         * is used by getResourcesPointer_ when view code wants the pointer to the data
+         * is used by getResourcesPointer_ when view code wants the pointer to the data.
+         * A nullptr when the data is not allocated on the patch, so the view stays unusable.
+         * Throws when the data has another type than the view expects.
          */
         template<typename ResourceType>
         auto getPatchData_(ResourcesInfo const& resourcesVariableInfo,
                            SAMRAI::hier::Patch const& patch) const
         {
+            using PatchData_t = ResourceType::patch_data_type;
+
             auto patchData = patch.getPatchData(resourcesVariableInfo.variable, context_);
-            return (std::dynamic_pointer_cast<typename ResourceType::patch_data_type>(patchData))
-                ->getPointer();
+            auto typed     = std::dynamic_pointer_cast<PatchData_t>(patchData);
+            if (!typed)
+            {
+                if (patchData)
+                    throw std::runtime_error("ResourcesManager: patch data "
+                                             + resourcesVariableInfo.variable->getName()
+                                             + " has another type than its view expects");
+                return decltype(typed->getPointer()){nullptr};
+            }
+            return typed->getPointer();
         }
 
 
