@@ -1088,6 +1088,9 @@ namespace solver
         ISolver<AMR_Types> const& getSolver_(int iLevel) const
         {
             auto& descriptor = levelDescriptors_[iLevel];
+            if (descriptor.solverIndex == LevelDescriptor::NOT_SET)
+                throw std::runtime_error("Error - no solver assigned to level "
+                                         + std::to_string(iLevel));
             return *solvers_[descriptor.solverIndex];
         }
 
@@ -1105,7 +1108,8 @@ namespace solver
         IPhysicalModel<AMR_Types> const& getModel_(int iLevel) const
         {
             auto& descriptor = levelDescriptors_[iLevel];
-            if (models_[descriptor.modelIndex] == nullptr)
+            if (descriptor.modelIndex == LevelDescriptor::NOT_SET
+                or models_[descriptor.modelIndex] == nullptr)
                 throw std::runtime_error("Error - no model assigned to level "
                                          + std::to_string(iLevel));
             return *models_[descriptor.modelIndex];
@@ -1115,7 +1119,8 @@ namespace solver
         amr::Tagger<AMR_Types> const& getTagger(int iLevel) const
         {
             auto& descriptor = levelDescriptors_[iLevel];
-            if (taggers_[descriptor.taggerIndex] == nullptr)
+            if (descriptor.taggerIndex == LevelDescriptor::NOT_SET
+                or taggers_[descriptor.taggerIndex] == nullptr)
             {
                 throw std::runtime_error("Error - no tagger assigned to level "
                                          + std::to_string(iLevel));
@@ -1128,7 +1133,8 @@ namespace solver
         amr::Tagger<AMR_Types>& getTagger_(int iLevel)
         {
             auto& descriptor = levelDescriptors_[iLevel];
-            if (taggers_[descriptor.taggerIndex] == nullptr)
+            if (descriptor.taggerIndex == LevelDescriptor::NOT_SET
+                or taggers_[descriptor.taggerIndex] == nullptr)
             {
                 throw std::runtime_error("Error - no tagger assigned to level "
                                          + std::to_string(iLevel));
