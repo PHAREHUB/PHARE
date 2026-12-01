@@ -79,6 +79,15 @@ def _key(box):
     return tuple(box.lower.tolist()) + tuple(box.upper.tolist())
 
 
+def _by_box(hier):
+    """``hier`` with each level's patches sorted by box: master sorts patch ids as text
+    (p0#10 before p0#2), the new reader as numbers, and hierarchy_compare pairs by index."""
+    for levels in hier.time_hier.values():
+        for lvl in levels.values():
+            lvl.patches = sorted(lvl.patches, key=lambda p: _key(p.box))
+    return hier
+
+
 def f32_ulp(ref):
     """One float32 ulp at each value of ``ref`` (float64 array)."""
     return np.spacing(np.abs(ref).astype(np.float32)).astype(np.float64)
@@ -219,10 +228,10 @@ class TestAgainstMaster(unittest.TestCase):
             rl, rn = self.Run(path, legacy=True), self.Run(path, legacy=False)
             t0, t1 = (float(t) for t in rn.times("Ni")[-2:])
             with self.subTest(run=run):
-                new, master = rn.GetNi(t1), rl.GetNi(t1)
+                new, master = _by_box(rn.GetNi(t1)), _by_box(rl.GetNi(t1))
                 self.assertTrue(bool(hierarchy_compare(new, master)))
                 self.assertTrue(bool(hierarchy_compare(master, new)))
-                self.assertTrue(bool(hierarchy_compare(master, rl.GetNi(t1))))
+                self.assertTrue(bool(hierarchy_compare(master, _by_box(rl.GetNi(t1)))))
                 for a, b in ((new, rl.GetNi(t0)), (rn.GetNi(t0), master),
                              (master, rl.GetNi(t0))):
                     report = hierarchy_compare(a, b)
@@ -421,12 +430,15 @@ class TestMasterHelpers(unittest.TestCase):
             new = open_field(os.path.join(path, "EM_B.h5"), times=[t])
             d_ref, c_ref = flat_finest_field(master, "y", time=t)
             d_new, c_new = flat_finest_field(new, "y", time=t)
-            # same points (patch order may differ: compare sorted by coordinates)
-            def order(c, d):
+            # same points (patch order may differ: compare sorted by coordinates, then by
+            # value, since neighbour patches both hold their shared border points)
+            def order(c, d, dtype):
                 c2 = np.asarray(c).reshape(len(d), -1)
-                return np.lexsort(c2.T[::-1])
+                v = np.asarray(d).astype(dtype)
+                return np.lexsort((np.where(np.isnan(v), np.inf, v),) + tuple(c2.T[::-1]))
 
-            o_ref, o_new = order(c_ref, d_ref), order(c_new, d_new)
+            dtype = np.asarray(d_new).dtype
+            o_ref, o_new = order(c_ref, d_ref, dtype), order(c_new, d_new, dtype)
             np.testing.assert_allclose(np.asarray(c_new)[o_new], np.asarray(c_ref)[o_ref],
                                        atol=1e-12)
             # By: 2 cells per node; one correct rounding in both readers, so the new value is
