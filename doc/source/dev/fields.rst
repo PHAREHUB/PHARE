@@ -77,9 +77,10 @@ Derivatives are views too
 
 One scratch pool
    **Problem.** Temporary arrays per class waste memory.
-   **Fix.** One pool of buffers per thread, value type and linked ``phare_core``; a
-   ``Scratch<T>`` handle takes the first free buffer and gives it back when destroyed, nested
-   handles get distinct buffers (:src:`src/core/utilities/scratch.hpp#L15-L39`).
+   **Fix.** One pool of buffers per thread and value type; a ``Scratch<T>`` handle takes the
+   first free buffer and gives it back when destroyed, nested handles get distinct buffers,
+   ``clean_scratch<Ts...>()`` frees the free buffers of the types given
+   (:src:`src/core/utilities/scratch.hpp#L28-L71`).
 
 Go deeper
 ---------

@@ -232,7 +232,7 @@ TYPED_TEST(UserDefinedTest, ignoresWhatItsWorkingSpaceHeldBefore)
     using VecField_t = TypeParam::VecField_t;
     auto& setup      = this->setup;
 
-    clean_scratch();
+    clean_scratch<double>();
     {
         Scratch<typename VecField_t::value_type> scratch{
             alloc_size<VecField_t>(VecField_t::tensor_t::E, setup.layout)};
@@ -251,13 +251,15 @@ TYPED_TEST(UserDefinedTest, leavesAloneTheWorkingSpaceSomeoneElseHolds)
 {
     auto& setup = this->setup;
 
-    clean_scratch();
+    clean_scratch<double>();
     Scratch<double> held{8};
     std::ranges::fill(held.span(), 42.);
 
     setup.update(2.);
 
     EXPECT_TRUE(std::ranges::all_of(held.span(), [](auto const v) { return v == 42.; }));
+    EXPECT_TRUE(allFinite(setup.layout, setup.externalField.B0()));
+    EXPECT_TRUE(allFinite(setup.layout, setup.externalField.dB0dt()));
     EXPECT_LT(setup.maxErrorOnB0(2.), setup.toleranceOnB0(2.));
     EXPECT_LT(setup.maxErrorOnTimeDerivative(2.), setup.toleranceOnTimeDerivative(2.));
 }
