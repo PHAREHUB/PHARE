@@ -100,6 +100,25 @@ TEST(Scratch, eachTypeHasItsOwnPool)
 }
 
 
+TEST(Scratch, takesAFreeBufferBigEnoughBeforeGrowingASmallerOne)
+{
+    clean_scratch<double>();
+
+    double* large = nullptr;
+    {
+        Scratch<double> small{10};
+        Scratch<double> big{1000};
+        large = big.data();
+    }
+
+    Scratch<double> scratch{500};
+
+    EXPECT_EQ(scratch.data(), large);
+    EXPECT_EQ(scratch.size(), 500u);
+    EXPECT_EQ(scratch_capacity<double>(), 1010u);
+}
+
+
 TEST(Scratch, growsWhenTheFreeBufferIsTooSmall)
 {
     clean_scratch<double>();

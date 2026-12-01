@@ -80,7 +80,7 @@ One scratch pool
    **Fix.** One pool of buffers per thread and value type; a ``Scratch<T>`` handle takes the
    first free buffer and gives it back when destroyed, nested handles get distinct buffers,
    ``clean_scratch<Ts...>()`` frees the free buffers of the types given
-   (:src:`src/core/utilities/scratch.hpp#L28-L71`).
+   (:src:`src/core/utilities/scratch.hpp#L28-L75`).
 
 Go deeper
 ---------

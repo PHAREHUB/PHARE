@@ -27,8 +27,8 @@ namespace detail
 
 // A temporary array, rather than static vectors per class or function: size values of T of
 // unspecified content, taken from this thread's pool of T buffers and given back by the
-// destructor. Nested handles get distinct buffers. A pool buffer only grows, clean_scratch<T>()
-// frees those not held.
+// destructor. It takes the first free buffer big enough, otherwise grows the first free one. Nested
+// handles get distinct buffers. A pool buffer only grows, clean_scratch<T>() frees those not held.
 template<typename T>
 class Scratch
 {
@@ -38,7 +38,11 @@ public:
     {
         auto& pool = detail::scratch_pool<T>;
 
-        auto it = std::ranges::find(pool, false, &detail::ScratchBuffer<T>::held);
+        auto it = std::ranges::find_if(pool, [size](auto const& buffer) {
+            return !buffer.held && buffer.data && buffer.capacity >= size;
+        });
+        if (it == pool.end())
+            it = std::ranges::find(pool, false, &detail::ScratchBuffer<T>::held);
         if (it == pool.end())
             it = pool.emplace(it);
 
