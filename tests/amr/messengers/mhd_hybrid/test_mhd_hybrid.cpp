@@ -3,6 +3,8 @@
 #include "tests/simulator/per_test.hpp"
 
 #include "amr/messengers/hybrid_messenger.hpp"
+#include "amr/messengers/mhd_hybrid_messenger_strategy.hpp"
+#include "core/numerics/moments/moments.hpp"
 #include "amr/messengers/mhd_messenger.hpp"
 #include "amr/messengers/refinement_config.hpp"
 #include "amr/data/field/field_variable_fill_pattern.hpp"
@@ -26,7 +28,12 @@
  * - each coarse step makes new level ghost particles, drawn independently of the previous ones
  *   and of the neighbouring cells;
  * - a regrid keeps the particles of the cells the level already had, and makes them in the
- *   new ones.
+ *   new ones;
+ * - the level ghosts of the hybrid E at a time within the MHD step are the E of the MHD level
+ *   (the mirror, the hybrid Ohm's law on its state at the start and at the end of its step)
+ *   linearly interpolated in time, then refined;
+ * - the level ghost moments are the deposits of the old and new level ghost particles weighted by
+ *   the fraction of the MHD step elapsed.
  */
 
 using CoupledSimulator = SimulatorTestParam<SimOpts{2, 1, 4, MHDOpts::ReconstructionType::WENOZ,
@@ -41,6 +48,11 @@ using MHDVecField = MHDModel::vecfield_type;
 using MHDVecFieldData
     = PHARE::amr::TensorFieldData<1, MHDLayout, MHDGrid, PHARE::core::MHDQuantity>;
 using HybridLayout  = HybridModel::gridlayout_type;
+using HybridGrid    = HybridModel::grid_type;
+using HybVecField   = HybridModel::vecfield_type;
+using HybVecFieldData
+    = PHARE::amr::TensorFieldData<1, HybridLayout, HybridGrid, PHARE::core::HybridQuantity>;
+using Strategy = PHARE::amr::MHDHybridMessengerStrategy<MHDModel, HybridModel>;
 using Cell          = std::array<int, 2>;
 using Row           = std::array<double, 6>; // weight, v, delta
 using CellParticles = std::map<Cell, std::vector<Row>>;
@@ -194,20 +206,21 @@ void stampMHDState(CoupledSimulator& sim, double const t1)
 // AMR index of a node of level 1 -> value, for the nodes no patch of level 1 has inside
 using GhostValues = std::map<std::array<int, 3>, double>;
 
+// the interiors are those of the components of the hybrid vector field `interior` (B if none)
 template<typename Layout, typename VecField>
 GhostValues levelGhostValues(CoupledSimulator& sim, auto& rm, VecField& B,
-                             std::size_t const hybridGhosts)
+                             std::size_t const hybridGhosts, HybVecField* interior = nullptr)
 {
     auto& level = *sim.hierarchy->getPatchLevel(1);
     std::vector<std::array<PHARE::core::Box<int, 2>, 3>> interiors;
+    auto& hybV = interior ? *interior : sim.getHybridModel()->state.electromag.B;
     for (auto& patch : level)
     {
         auto const layout = PHARE::amr::layoutFromPatch<HybridLayout>(*patch);
-        auto& hybB        = sim.getHybridModel()->state.electromag.B;
-        auto onPatch      = sim.getHybridModel()->resourcesManager->setOnPatch(*patch, hybB);
-        interiors.push_back({layout.AMRBoxFor(hybB(components[0])),
-                             layout.AMRBoxFor(hybB(components[1])),
-                             layout.AMRBoxFor(hybB(components[2]))});
+        auto onPatch      = sim.getHybridModel()->resourcesManager->setOnPatch(*patch, hybV);
+        interiors.push_back({layout.AMRBoxFor(hybV(components[0])),
+                             layout.AMRBoxFor(hybV(components[1])),
+                             layout.AMRBoxFor(hybV(components[2]))});
     }
     GhostValues values;
     for (auto& patch : rm.enumerate(level, B))
@@ -490,6 +503,158 @@ TEST(MHDHybridMessenger, RegridKeepsTheParticlesOfTheCellsTheLevelHad)
         });
     }
     EXPECT_LT(maxDiv, 1e-10);
+}
+
+
+// the level ghosts of the hybrid E of level 1 refined from the mirror E of level 0 set to its
+// value at alpha, no time interpolation in the schedule
+GhostValues refinedFromMirror(CoupledSimulator& sim, double const alpha, double const time)
+{
+    auto& hyb     = *sim.getHybridModel();
+    auto& rm      = *hyb.resourcesManager;
+    auto& E       = hyb.state.electromag.E;
+    auto& level0  = *sim.hierarchy->getPatchLevel(0);
+    auto& level1  = *sim.hierarchy->getPatchLevel(1);
+    auto const qE = PHARE::core::HybridQuantity::Vector::E;
+    HybVecField mirror{Strategy::mirrorEName(), qE}, mirrorOld{Strategy::mirrorEoldName(), qE};
+
+    std::vector<std::vector<double>> saved;
+    for (auto& patch : rm.enumerate(level0, mirror, mirrorOld))
+        for (auto const c : components)
+        {
+            saved.emplace_back(mirror(c).data(), mirror(c).data() + mirror(c).size());
+            for (std::size_t i = 0; i < mirror(c).size(); ++i)
+                mirror(c).data()[i]
+                    = (1. - alpha) * mirrorOld(c).data()[i] + alpha * mirror(c).data()[i];
+        }
+
+    // the ghost nodes of E are NaN, the refinement fills those
+    for (auto& patch : rm.enumerate(level1, E))
+    {
+        auto const layout = PHARE::amr::layoutFromPatch<HybridLayout>(*patch);
+        for (auto const c : components)
+        {
+            auto const domain = layout.AMRBoxFor(E(c));
+            layout.ghost_amr_lcl_idx(E(c), [&](auto const& amr, auto const& lcl) {
+                if (!PHARE::core::isIn(amr, domain))
+                    E(c)(lcl) = std::numeric_limits<double>::quiet_NaN();
+            });
+        }
+    }
+
+    auto const eId      = *rm.getID(E.name());
+    auto const mirrorId = *rm.getID(mirror.name());
+    SAMRAI::xfer::RefineAlgorithm algo;
+    algo.registerRefine(eId, mirrorId, eId,
+                        std::make_shared<PHARE::amr::KernelVecFieldRefineOperator<HybVecFieldData>>(
+                            PHARE::amr::makeRefineKernel<HybridLayout, HybridGrid>(
+                                PHARE::amr::RefinementConfig{}.order)),
+                        std::make_shared<PHARE::amr::TensorFieldFillPattern<2>>());
+    algo.createSchedule(sim.hierarchy->getPatchLevel(1), nullptr, 0, sim.hierarchy)
+        ->fillData(time);
+
+    std::size_t k = 0;
+    for (auto& patch : rm.enumerate(level0, mirror))
+        for (auto const c : components)
+            std::copy(saved[k].begin(), saved[k].end(), mirror(c).data()), ++k;
+
+    return levelGhostValues<HybridLayout>(sim, rm, E, HybridLayout::options.field_ghost_width, &E);
+}
+
+
+TEST(MHDHybridMessenger, ELevelGhostsAreLinearInTimeBetweenTheMirrors)
+{
+    CoupledSimulator sim;
+    auto& hyb       = *sim.getHybridModel();
+    auto& E         = hyb.state.electromag.E;
+    auto& level1    = *sim.hierarchy->getPatchLevel(1);
+    double const t0 = sim.currentTime();
+    double const dt = sim.timeStep();
+    double const t1 = t0 + dt;
+
+    // the MHD state at the start and at the end of a step, the mirrors made from them
+    setMHDStep(sim, t0, t1, 0.05);
+    stampMHDState(sim, t1);
+    hybridMessenger(sim).firstStep(hyb, level1, t0, t0, t1);
+
+    std::vector<GhostValues> coupledAt;
+    for (double const alpha : {0., 0.5, 1.})
+    {
+        double const time = t0 + alpha * dt;
+        hybridMessenger(sim).fillElectricGhosts(E, level1, time);
+        auto const coupled = levelGhostValues<HybridLayout>(
+            sim, *hyb.resourcesManager, E, HybridLayout::options.field_ghost_width, &E);
+        coupledAt.push_back(coupled);
+        auto const reference = refinedFromMirror(sim, alpha, time);
+
+        ASSERT_EQ(coupled.size(), reference.size());
+        ASSERT_GT(coupled.size(), 0u);
+        double maxDiff = 0;
+        for (auto const& [node, value] : coupled)
+        {
+            ASSERT_TRUE(std::isfinite(value));
+            maxDiff = std::max(maxDiff, std::abs(value - reference.at(node)));
+        }
+        EXPECT_LT(maxDiff, 1e-14) << "alpha = " << alpha;
+    }
+
+    double change = 0;
+    for (auto const& [node, value] : coupledAt[0])
+        change = std::max(change, std::abs(coupledAt[2].at(node) - value));
+    EXPECT_GT(change, 1e-3);
+}
+
+
+// the moments of each population of level 1 deposited from the level ghost particles at `time`
+std::vector<double> levelGhostMoments(CoupledSimulator& sim, double const time)
+{
+    auto& hyb    = *sim.getHybridModel();
+    auto& ions   = hyb.state.ions;
+    auto& level1 = *sim.hierarchy->getPatchLevel(1);
+    for (auto& patch : hyb.resourcesManager->enumerate(level1, ions))
+        PHARE::core::resetMoments(ions);
+    hybridMessenger(sim).fillIonPopMomentGhosts(ions, level1, time);
+
+    std::vector<double> moments;
+    for (auto& patch : hyb.resourcesManager->enumerate(level1, ions))
+        for (auto& pop : ions)
+        {
+            auto const& n = pop.particleDensity();
+            moments.insert(moments.end(), n.data(), n.data() + n.size());
+            for (auto const c : components)
+                moments.insert(moments.end(), pop.flux()(c).data(),
+                               pop.flux()(c).data() + pop.flux()(c).size());
+        }
+    return moments;
+}
+
+
+TEST(MHDHybridMessenger, LevelGhostMomentsWeighTheOldAndNewParticlesByTheElapsedFraction)
+{
+    CoupledSimulator sim;
+    auto& hyb       = *sim.getHybridModel();
+    auto& level1    = *sim.hierarchy->getPatchLevel(1);
+    double const t0 = sim.currentTime();
+    double const dt = sim.timeStep();
+    double const t1 = t0 + dt;
+
+    setMHDStep(sim, t0, t1, 0.);
+    stampMHDState(sim, t1);
+    hybridMessenger(sim).firstStep(hyb, level1, t0, t0, t1);
+
+    auto const old  = levelGhostMoments(sim, t0);
+    auto const now  = levelGhostMoments(sim, t1);
+    auto const quarter = levelGhostMoments(sim, t0 + 0.25 * dt);
+    ASSERT_EQ(old.size(), quarter.size());
+
+    double maxDiff = 0, change = 0;
+    for (std::size_t i = 0; i < old.size(); ++i)
+    {
+        maxDiff = std::max(maxDiff, std::abs(quarter[i] - (0.75 * old[i] + 0.25 * now[i])));
+        change  = std::max(change, std::abs(now[i] - old[i]));
+    }
+    EXPECT_LT(maxDiff, 1e-13);
+    EXPECT_GT(change, 1e-3); // other draws
 }
 
 

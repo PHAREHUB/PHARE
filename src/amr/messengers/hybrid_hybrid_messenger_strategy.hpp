@@ -1022,8 +1022,8 @@ namespace amr
                     setNaNsOnFieldGhosts(field);
         }
 
-        VecFieldT Bold_{stratName + "_Bold", core::HybridQuantity::Vector::B};
-        VecFieldT Eold_{stratName + "_Eold", core::HybridQuantity::Vector::E};
+        VecFieldT Bold_{HybridSubstepStartNames::B, core::HybridQuantity::Vector::B};
+        VecFieldT Eold_{HybridSubstepStartNames::E, core::HybridQuantity::Vector::E};
 
         // scratch fields of the diagnostics, which use them under these names
         // (diagnostic_model_view.hpp)

@@ -52,9 +52,11 @@ public:
 
 
     MessengerFactory(std::vector<MessengerDescriptor> messengerDescriptors,
-                     RefinementConfig const& refinementConfig = {})
+                     RefinementConfig const& refinementConfig = {},
+                     MHDHybridConfig const& mhdHybridConfig   = {})
         : descriptors_{messengerDescriptors}
         , refinementConfig_{refinementConfig}
+        , mhdHybridConfig_{mhdHybridConfig}
     {
     }
 
@@ -113,8 +115,8 @@ private:
         {
             auto& mhdCoarseModel   = dynamic_cast<MHDModel const&>(coarseModel);
             auto& hybridFineModel  = dynamic_cast<HybridModel const&>(fineModel);
-            auto messengerStrategy = std::make_unique<Strategy>(mhdCoarseModel, hybridFineModel,
-                                                                firstLevel, refinementConfig_);
+            auto messengerStrategy = std::make_unique<Strategy>(
+                mhdCoarseModel, hybridFineModel, firstLevel, refinementConfig_, mhdHybridConfig_);
             return std::make_unique<HybridMessenger<HybridModel>>(std::move(messengerStrategy));
         }
         else if constexpr (std::is_base_of_v<HybridMessengerStrategy<HybridModel>, Strategy>)
@@ -140,6 +142,7 @@ private:
 
     std::vector<MessengerDescriptor> descriptors_;
     RefinementConfig refinementConfig_;
+    MHDHybridConfig mhdHybridConfig_;
 };
 
 } // namespace PHARE::amr

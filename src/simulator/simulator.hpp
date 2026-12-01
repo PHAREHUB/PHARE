@@ -469,7 +469,8 @@ void Simulator<opts>::setup(PHARE::initializer::PHAREDict const& dict)
 
     modelNames_       = dict["simulation"]["models"].template to<std::vector<std::string>>();
     descriptors_      = PHARE::amr::makeDescriptors(modelNames_);
-    messengerFactory_ = MessengerFactory{descriptors_, PHARE::amr::RefinementConfig::FROM(dict)};
+    messengerFactory_ = MessengerFactory{descriptors_, PHARE::amr::RefinementConfig::FROM(dict),
+                                         PHARE::amr::MHDHybridConfig::FROM(dict)};
     maxLevelNumber_   = dict["simulation"]["AMR"]["max_nbr_levels"].template to<int>();
     maxMHDLevel_      = dict["simulation"]["AMR"]["max_mhd_level"].template to<int>();
     dt_               = cppdict::get_value(dict, "simulation/time_step/value", 0.);

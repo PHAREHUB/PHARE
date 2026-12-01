@@ -9,6 +9,7 @@
 #include <SAMRAI/hier/PatchHierarchy.h>
 
 
+#include <string>
 #include <utility>
 
 
@@ -16,6 +17,17 @@ namespace PHARE
 {
 namespace amr
 {
+    /**
+     * @brief The B and E of a hybrid level at the start of its substep, which the ghosts of the
+     * next finer hybrid level are interpolated from in time. The messenger of the level, whatever
+     * the model of the level below it, keeps them under these names.
+     */
+    struct HybridSubstepStartNames
+    {
+        static inline std::string const B = "HybridModel-HybridModel_Bold";
+        static inline std::string const E = "HybridModel-HybridModel_Eold";
+    };
+
     template<typename HybridModel>
     class HybridMessengerStrategy
     {
