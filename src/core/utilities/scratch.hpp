@@ -49,7 +49,6 @@ public:
         if (!it->data || it->capacity < size)
         {
             it->data.reset();
-            it->capacity = 0;
             it->data     = std::make_unique_for_overwrite<T[]>(size);
             it->capacity = size;
         }
