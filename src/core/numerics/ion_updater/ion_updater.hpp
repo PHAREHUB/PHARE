@@ -6,6 +6,7 @@
 #include "core/utilities/box/box.hpp"
 #include "core/utilities/range/range.hpp"
 #include "core/numerics/pusher/pusher.hpp"
+#include "core/numerics/ion_updater/level_ghost_cells.hpp"
 #include "core/numerics/moments/moments.hpp"
 #include "core/numerics/pusher/pusher_factory.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"
@@ -131,6 +132,8 @@ struct UpdaterSelectionBoxing
     std::vector<Box_t> const nonOwnedBoxes{};
     Box_t const domainBox = layout.AMRBox();
     Box_t const ghostBox  = grow(domainBox, partGhostWidth);
+    // outside-domain cells included (no domainClip), see LevelGhostCells
+    LevelGhostCells<GridLayout::dimension> const levelGhostCells{ghostBox, nonLevelGhostBox};
 
     static bool isOwned(auto const& cell, Box_t const& domainBox,
                         std::vector<Box_t> const& nonOwnedBoxes)
@@ -166,12 +169,10 @@ struct UpdaterSelectionBoxing
 
     // ghost cells outside the level: cells of a same-level neighbour's domain are excluded, a
     // level ghost particle entering one is that neighbour's (it holds its own copy)
-    Selector_t const inLevelGhostLayer
-        = [ghostBox = ghostBox, nonLevelGhostBox = nonLevelGhostBox](auto& particleRange) {
-              return particleRange.array().partition(particleRange, [&](auto const& cell) {
-                  return isIn(cell, ghostBox) and !isIn(cell, nonLevelGhostBox);
-              });
-          };
+    Selector_t const inLevelGhostLayer = [levelGhostCells = levelGhostCells](auto& particleRange) {
+        return particleRange.array().partition(
+            particleRange, [&](auto const& cell) { return levelGhostCells.contains(cell); });
+    };
 
     Selector_t const outsideGhostBox = [ghostBox = ghostBox](auto& particleRange) {
         return particleRange.array().partition(

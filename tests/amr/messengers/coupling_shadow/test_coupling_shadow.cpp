@@ -1411,13 +1411,23 @@ void runQ5(Layout const& lay)
                         if (inGhostBox(i, j))
                             A.insert({i, j});
                     }
-        auto const nonLevelGhost
-            = amr::makeNonLevelGhostBoxFor<typename T::HLayout>(*patch, neighbors);
-        std::set<Cell> B;
+        // B: the ion updater's level ghost cells; C: the same restricted to the physical
+        // domain, the cells the spawn makes particles in. Both from one function.
+        auto const updaterCells
+            = amr::makeLevelGhostCellsFor<typename T::HLayout>(*patch, neighbors);
+        auto const spawnCells = amr::makeLevelGhostCellsFor<typename T::HLayout>(
+            *patch, neighbors, amr::physicalDomainClipFor<dim>(*h.hier, l1));
+        std::set<Cell> B, C;
         for (int i = P[0] - pgw; i <= P[1] + pgw; ++i)
             for (int j = P[2] - pgw; j <= P[3] + pgw; ++j)
-                if (!core::isIn(core::Point<int, dim>{i, j}, nonLevelGhost))
+            {
+                if (updaterCells.contains(core::Point<int, dim>{i, j}))
                     B.insert({i, j});
+                if (spawnCells.contains(core::Point<int, dim>{i, j}))
+                    C.insert({i, j});
+            }
+        EXPECT_EQ(A, C) << "layout " << lay.name << " interp " << T::interp_order << " patch "
+                        << str(pb);
         std::vector<Cell> AmB, BmA;
         std::set_difference(A.begin(), A.end(), B.begin(), B.end(), std::back_inserter(AmB));
         std::set_difference(B.begin(), B.end(), A.begin(), A.end(), std::back_inserter(BmA));
@@ -1431,6 +1441,8 @@ void runQ5(Layout const& lay)
         std::size_t outB = 0;
         for (auto const& c : BmA)
             outB += !lay.periodicX && (c.first < 0 || c.first >= nDom);
+        EXPECT_EQ(outB, BmA.size()) << "updater level ghost cells inside the domain not filled";
+        EXPECT_TRUE(AmB.empty());
         emit("Q5 layout=" + lay.name + " interp=" + std::to_string(T::interp_order)
              + " pgw=" + std::to_string(pgw) + " patch " + str(pb) + " fillCells(raw, ring "
              + std::to_string(T::MLayout::options.field_ghost_width)
@@ -1594,7 +1606,7 @@ void forEachShadowComponent(SAMRAI::hier::Patch& patch, Ids const& ids, Fn&& fn,
         if (auto d = std::dynamic_pointer_cast<typename T::MVecData>(pd))
         {
             for (std::size_t c = 0; c < 3; ++c)
-                fn(name, name + "xyz"[c], d->grids[c], d->gridLayout);
+                fn(name, name + "xyz"[c], d -> grids[c], d -> gridLayout);
         }
         else if (auto d = std::dynamic_pointer_cast<typename T::MFieldData>(pd))
             fn(name, name, d->field, d->gridLayout);
@@ -1731,9 +1743,8 @@ std::string compareHookToFinal(SAMRAI::hier::PatchLevel& level, Ids const& ids,
             [&](std::string const&, std::string const& c, auto& field, auto const& layout) {
                 if (c != comp)
                     return;
-                auto const f = field(layout.AMRToLocal(core::Point<int, dim>{i, j}));
-                bool const eq
-                    = std::bit_cast<std::uint64_t>(f) == std::bit_cast<std::uint64_t>(v);
+                auto const f  = field(layout.AMRToLocal(core::Point<int, dim>{i, j}));
+                bool const eq = std::bit_cast<std::uint64_t>(f) == std::bit_cast<std::uint64_t>(v);
                 eq ? ++same : ++differ;
                 if (!eq && firstDiff.empty())
                     firstDiff = comp + "@(" + std::to_string(i) + "," + std::to_string(j) + ")";
@@ -1747,8 +1758,11 @@ std::string compareHookToFinal(SAMRAI::hier::PatchLevel& level, Ids const& ids,
 // call order inside one schedule, consecutive identical events collapsed
 void emitSequence(std::string const& head, Ids const& ids, std::size_t maxLines = 60)
 {
-    std::map<int, std::string> idName{
-        {ids.mB, "B"}, {ids.mRho, "rho"}, {ids.mRhoV, "rhoV"}, {ids.mEtot, "Etot"}, {ids.part, "particles"}};
+    std::map<int, std::string> idName{{ids.mB, "B"},
+                                      {ids.mRho, "rho"},
+                                      {ids.mRhoV, "rhoV"},
+                                      {ids.mEtot, "Etot"},
+                                      {ids.part, "particles"}};
     std::vector<std::pair<std::string, int>> seq;
     for (auto const& e : g_log)
     {
@@ -1798,8 +1812,8 @@ void runF5a(Layout const& lay)
     ghost.registerRefine(ids.mRho, ids.mRho, ids.mRho, ops.mScalar, ops.fNonOverwrite);
     ghost.registerRefine(ids.mRhoV, ids.mRhoV, ids.mRhoV, ops.mVec, ops.tfNonOverwrite);
     ghost.registerRefine(ids.mEtot, ids.mEtot, ids.mEtot, ops.mScalar, ops.fNonOverwrite);
-    auto probe = std::make_shared<ShadowProbeStrategy<T>>(
-        ids, 1, lay.periodicX, ops.mhdStrategy(ids.mB, "f5a.strat"));
+    auto probe = std::make_shared<ShadowProbeStrategy<T>>(ids, 1, lay.periodicX,
+                                                          ops.mhdStrategy(ids.mB, "f5a.strat"));
 
     g_log.clear();
     ghost.createSchedule(h.hier->getPatchLevel(1), 0, h.hier, probe.get())->fillData(0.);
@@ -1854,8 +1868,8 @@ void runF5b(Layout const& lay, int b, bool shadowOnL2)
     algo.registerRefine(ids.mRho, ids.mRho, ids.mRho, ops.mScalar, ops.fNonOverwrite);
     algo.registerRefine(ids.mRhoV, ids.mRhoV, ids.mRhoV, ops.mVec, ops.tfNonOverwrite);
     algo.registerRefine(ids.mEtot, ids.mEtot, ids.mEtot, ops.mScalar, ops.fNonOverwrite);
-    auto probe = std::make_shared<ShadowProbeStrategy<T>>(
-        ids, 2, lay.periodicX, ops.mhdStrategy(ids.mB, "f5b.strat"));
+    auto probe = std::make_shared<ShadowProbeStrategy<T>>(ids, 2, lay.periodicX,
+                                                          ops.mhdStrategy(ids.mB, "f5b.strat"));
 
     auto const head = "F5b layout=" + lay.name + " interp=" + std::to_string(T::interp_order)
                       + " b=" + std::to_string(b)
