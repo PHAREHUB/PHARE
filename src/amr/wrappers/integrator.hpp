@@ -62,16 +62,22 @@ public:
 
     double currentTime() const { return timeRefIntegrator_->getIntegratorTime(); }
 
+    // one step of dt: SAMRAI adds dt to its time
+    void advance(double const dt)
+    {
+        bool rebalance_coarsest_now = _should_rebalance_now();
+        timeRefIntegrator_->advanceHierarchy(dt, rebalance_coarsest_now);
+        ++time_step_idx;
+    }
+
+    // one step that ends exactly at newTime (the final time)
     void advanceTo(double const newTime)
     {
-        auto const t                = currentTime();
-        bool rebalance_coarsest_now = _should_rebalance_now();
+        auto const t = currentTime();
 
-        // pass the dt such that SAMRAI's internal time follows exactly the PHARE one.
-        timeRefIntegrator_->advanceHierarchy(core::dt_between(t, newTime), rebalance_coarsest_now);
-        ++time_step_idx;
+        // the dt such that SAMRAI's t + dt lands on newTime exactly
+        advance(core::dt_between(t, newTime));
 
-        // forbid PHARE and SAMRAI's times to drift apart.
         if (!core::reaches_target(currentTime(), newTime))
             throw std::runtime_error(
                 "Integrator::advanceTo: SAMRAI time " + core::to_string_exact(currentTime())

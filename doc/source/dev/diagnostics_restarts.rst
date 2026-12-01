@@ -44,15 +44,18 @@ When a dump happens
   step; restarts first, then diagnostics
   (:src:`pyphare/pyphare/simulator/simulator.py#L130-L165`,
   :src:`pyphare/pyphare/simulator/simulator.py#L230-L238`).
-* A requested time ``t_req`` is due when ``t_req − t < dt``; all passed
-  times are consumed at once (``needsAction_``,
-  :src:`src/diagnostic/diagnostic_manager.hpp#L124-L144`; restarts:
-  :src:`src/restarts/restarts_manager.hpp#L74-L94`).
-* Data are labelled with the step time ``t``, not ``t_req``.
-* ``t`` is ``origin + dt × step`` (constant ``dt``) or a compensated sum
-  (adaptive ``dt``), carried across restarts (:src:`src/simulator/simulator.hpp#L592`,
-  :src:`src/core/utilities/timestamps.hpp#L76-L226`): a dump is never
-  missed or doubled, but could fire one step early (panel 2).
+* ``t`` is SAMRAI's: the sum of the steps, so it drifts from ``n × dt`` by
+  their rounding (~1e-11 relative after 1e6 steps); the last step lands on
+  the final time exactly (:src:`src/simulator/simulator.hpp#L593-L597`).
+* Constant ``dt``: requested times are on the step grid; ``t_req`` is due at
+  the nearest step end, ``t_req − t < dt / 2``, and the data are labelled
+  ``t_req`` (``is_due``, :src:`src/core/utilities/timestamps.hpp#L68-L78`;
+  :src:`src/diagnostic/diagnostic_manager.hpp#L268`).
+* Adaptive ``dt``: ``t_req`` is due when ``t_req − t < dt`` compared in
+  float, at the last step end before it, and the data are labelled ``t``;
+  a dump is never missed or doubled, panel 2 shows why the float.
+* All passed times are consumed at once; restarts use the same rule
+  (:src:`src/restarts/restarts_manager.hpp#L79-L98`).
 
 Writing in parallel (``phareh5``)
 ---------------------------------
@@ -134,13 +137,13 @@ Open the restart file before the hierarchy exists
    (:src:`src/amr/wrappers/hierarchy.hpp#L36-L73`, :src:`src/amr/wrappers/hierarchy.hpp#L112`).
 
 A restarted run takes the times of the run it continues
-   **Problem.** The restarted run computed its step ends as ``restored time + dt × k``, the run it
-   continues as ``dt × n``: the two round differently, steps differed in the last bit, and PIC noise
-   made the runs part.
+   **Problem.** PHARE computed each step end itself (``dt × n``, or a compensated sum) and
+   nudged SAMRAI onto it. A restarted run computed ``restored time + dt × k`` instead, or lost
+   the compensation: steps differed in the last bit, and PIC noise made the runs part.
 
-   **Fix.** Each restart file saves the time stamper's state (origin and step count, or the
-   compensated sum), and a restarted run goes on from it when it reaches the restored time
-   (:src:`src/simulator/time_stamper_restart.hpp`, :src:`src/simulator/simulator.hpp#L303-L307`).
+   **Fix.** SAMRAI's ``t += dt`` is the only clock. Its whole state is ``t``, which restart files
+   already keep exactly, so a restarted run adds the same steps to the same time. The labels the
+   PHARE clock kept clean come from the requested times instead (see above).
 
 A restarted run regrids like the run it continues
    **Problem.** With refinement boxes, SAMRAI rebuilds the refined levels at a regrid only if the

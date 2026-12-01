@@ -111,7 +111,12 @@ def on_step_grid(times, start, step, steps_tol=1e-6):
     times = np.asarray(times, dtype=float)
     steps = (times - start) / step
     rounding = 2 * np.spacing(np.maximum(np.abs(times), abs(start))) / step
-    return bool(np.all(np.abs(steps - np.rint(steps)) < steps_tol + rounding))
+    # The time of a run is the sum of its steps (SAMRAI adds dt each step), so a restarted
+    # run starts from a sum of start / step steps, each rounded by up to half an ulp: it may
+    # be off the grid of the run it continues, which the times asked for are on, by that much.
+    # Capped at a quarter step, so that a time half a step off is always refused.
+    drift = min(abs(start) / step * np.spacing(abs(start)) / step, 0.25)
+    return bool(np.all(np.abs(steps - np.rint(steps)) < steps_tol + rounding + drift))
 
 
 def fp_less_equal(a, b, atol=1e-6):

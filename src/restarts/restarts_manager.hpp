@@ -4,6 +4,7 @@
 
 #include "core/def.hpp"
 #include "core/logger.hpp"
+#include "core/utilities/timestamps.hpp"
 
 #include "initializer/data_provider.hpp"
 
@@ -21,6 +22,8 @@ class IRestartsManager
 {
 public:
     virtual bool dump(double timeStamp, double timeStep) = 0;
+    // whether the requested times are on the step grid (constant dt), see core::is_due
+    virtual void requests_on_step_grid(bool) {}
     inline virtual ~IRestartsManager();
 };
 IRestartsManager::~IRestartsManager() {}
@@ -32,6 +35,8 @@ class RestartsManager : public IRestartsManager
 {
 public:
     bool dump(double timeStamp, double timeStep) override;
+
+    void requests_on_step_grid(bool const on_grid) override { onStepGrid_ = on_grid; }
 
 
 
@@ -71,12 +76,10 @@ public:
     RestartsManager& operator=(RestartsManager&&)      = delete;
 
 private:
-    // Returns true if nextTime < timeStamp + timeStep
     NO_DISCARD bool needsCadenceAction_(double const nextTime, double const timeStamp,
                                         double const timeStep) const
     {
-        // casting to float to truncate double to avoid trailing imprecision
-        return static_cast<float>(nextTime - timeStamp) < static_cast<float>(timeStep);
+        return core::is_due(nextTime, timeStamp, timeStep, onStepGrid_);
     }
 
     // Advances id such as times[id] is past timeStamp + timeStep. If there is no such time, id =
@@ -119,6 +122,7 @@ private:
     std::unique_ptr<Writer> writer_;
     std::size_t nextWriteSimUnit_ = 0;
     std::size_t nextWriteElapsed_ = 0;
+    bool onStepGrid_              = false;
 
     std::time_t const start_time_{mpi::unix_timestamp_now()};
 };

@@ -315,13 +315,14 @@ class RestartsTest(SimulatorTest):
         first regrid: refinement boxes regrid every second coarse step, and a restarted
         run used to rebuild the refined levels at its first regrids (SAMRAI forgets which
         tagging method it used, it is not in restart files). With 3 levels, level 1 regrids
-        level 2 within the first step after the restart. dt=0.001 restarted at step 9
-        also makes "restart time + dt * k" round differently from "dt * n" one and two
-        steps after the restart, which the clock must not do either.
+        level 2 within the first step after the restart. The time is the sum of the steps
+        (0.001 nine times is 0.009000000000000001): the restarted run goes on from that sum,
+        and both runs end exactly at the final time they are given.
         """
         ndim, time_step, restart_idx, time_step_nbr = 1, 0.001, 9, 21
 
-        simput = dup(dict(time_step_nbr=time_step_nbr, time_step=time_step))
+        simput = dup(dict(final_time=time_step * time_step_nbr, time_step=time_step))
+        del simput["time_step_nbr"]
         for key in ["cells", "dl"]:
             simput[key] = [simput[key]] * ndim
         simput["refinement_boxes"] = refinement_boxes
@@ -342,8 +343,7 @@ class RestartsTest(SimulatorTest):
         diag_dir0 = sim.diag_options["options"]["dir"]
         diag_dir1 = diag_dir0 + "_n2"
 
-        # restarted run, from step 9 to step 21
-        simput["time_step_nbr"] = time_step_nbr - restart_idx
+        # restarted run, from step 9 to the same final time
         simput["restart_options"]["dir"] = diag_dir0
         simput["restart_options"]["restart_time"] = restart_time
         del simput["restart_options"]["timestamps"]

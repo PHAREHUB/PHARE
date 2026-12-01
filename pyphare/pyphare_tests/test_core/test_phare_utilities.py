@@ -31,6 +31,13 @@ class PhareUtilitiesTest(unittest.TestCase):
         start, step, nbr = 0.30000000000000004, 1e-9, 10000
         self.assertTrue(on_step_grid([start, start + nbr * step], start, step))
 
+    def test_on_step_grid_absorbs_the_drift_of_a_restored_start(self):
+        # a restart after 1e6 steps of 0.001 starts at their sum, not at 1000
+        start = np.add.accumulate(np.full(1_000_000, 0.001))[-1]
+        self.assertNotEqual(start, 1000.0)
+        self.assertTrue(on_step_grid([1000.5, 1001.0], start, 0.001))
+        self.assertFalse(on_step_grid([1001.0005], start, 0.001))
+
     def test_on_step_grid_absorbs_rounding_of_a_large_start(self):
         start, step = 1048576.0, 1e-5
         self.assertTrue(on_step_grid(start + np.arange(1, 4) * step, start, step))
