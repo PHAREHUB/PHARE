@@ -995,11 +995,11 @@ namespace core
             evalOnAnyBox(domainBoxFor(field), fn);
         }
 
-        // fn(first, n) for each line of the box along the last (contiguous) dimension, first
-        // being the line's first index and n its number of points: the kernel walks its fields
-        // through raw line pointers, in a loop the compiler can vectorise
+        // fn(first, n) for each span of the box, a line of points along the last (contiguous)
+        // dimension, first being its first index and n its number of points: the kernel walks
+        // its fields through raw line pointers, in a loop the compiler can vectorise
         template<typename Fn>
-        static void evalOnLines(Box<std::uint32_t, dimension> const& box, Fn&& fn)
+        static void evalOnSpans(Box<std::uint32_t, dimension> const& box, Fn&& fn)
         {
             for_each_span(box, [&](auto const& start, std::uint32_t const n) {
                 MeshIndex<dimension> first;
@@ -1009,11 +1009,11 @@ namespace core
             });
         }
 
-        // evalOnLines on the field's physical box
+        // evalOnSpans on the field's physical box
         template<typename Field, typename Fn>
-        void evalOnLines(Field const& field, Fn&& fn) const
+        void evalOnSpans(Field const& field, Fn&& fn) const
         {
-            evalOnLines(domainBoxFor(field), fn);
+            evalOnSpans(domainBoxFor(field), fn);
         }
 
         template<typename Field, typename Fn>

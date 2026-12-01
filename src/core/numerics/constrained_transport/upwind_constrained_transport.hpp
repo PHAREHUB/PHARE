@@ -54,7 +54,7 @@ public:
                 constexpr auto c = static_cast<Component>(i());
                 auto& Ec         = E(c);
                 auto const& Edc  = Enonideal(c);
-                layout_.evalOnLines(Ec,
+                layout_.evalOnSpans(Ec,
                                     [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
                                         double* ec        = &Ec(first);
                                         double const* edc = &Edc(first);
@@ -174,7 +174,7 @@ private:
             Slab const slab{x0, std::min(x0 + nx - 1, end),
                             static_cast<std::size_t>(x0 - 1) * plane, Ns, scratch};
             states(slab);
-            layout_.evalOnLines(
+            layout_.evalOnSpans(
                 slab_box_(Ec, slab), [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
                     line(first, n, slab.at(NdArrayViewer<dimension>::idx(shape, first)), slab.N);
                 });
@@ -212,7 +212,7 @@ private:
 
         // one contiguous line (last dimension) at a time per field
         auto const shape = E.shape();
-        layout_.evalOnLines(cells, [&](MeshIndex<dimension> const& c, std::uint32_t const n) {
+        layout_.evalOnSpans(cells, [&](MeshIndex<dimension> const& c, std::uint32_t const n) {
             auto const atC = NdArrayViewer<dimension>::idx(shape, c);
             auto const atAbove
                 = NdArrayViewer<dimension>::idx(shape, GridLayout::template next<D>(c));

@@ -73,7 +73,7 @@ public:
                 constexpr auto component = static_cast<Component>(i());
                 auto& Ec                 = E(component);
                 auto const& Jc           = J(component);
-                layout_.evalOnLines(Ec, [&](MeshIndex<dimension> const& first,
+                layout_.evalOnSpans(Ec, [&](MeshIndex<dimension> const& first,
                                             std::uint32_t const n) {
                     double* ec       = &Ec(first);
                     double const* jc = &Jc(first);

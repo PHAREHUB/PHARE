@@ -86,7 +86,7 @@ private:
             coefs[d] = dt_ * layout_.inverseMeshSize(static_cast<Direction>(d));
 
         // each flux F_d is read at the cell's index and at its next index along d
-        layout_.evalOnLines(Unew, [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
+        layout_.evalOnSpans(Unew, [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
             using FluxLine = decltype(lineAt(std::size_t{0}, first));
             std::array<FluxLine, nFluxes> here, next;
             for (std::size_t d = 0; d < nFluxes; ++d)

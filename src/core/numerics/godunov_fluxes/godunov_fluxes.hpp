@@ -157,7 +157,7 @@ private:
         auto const cells
             = grow(layout_.domainBoxFor(state.rho), static_cast<std::uint32_t>(nghosts));
 
-        layout_.evalOnLines(cells, [&](MeshIndex<dimension> const& c, std::uint32_t const n) {
+        layout_.evalOnSpans(cells, [&](MeshIndex<dimension> const& c, std::uint32_t const n) {
             auto const o = NdArrayViewer<dimension>::idx(shape, c);
             auto project = [&]<auto src>(auto const& F, std::size_t const slot) {
                 auto const p = GridLayout::template projectLine<src, Scalar::rho>(F, c);
@@ -312,7 +312,7 @@ private:
         if constexpr (d == dimension - 1)
         {
             // faces and their two cells share a line: face k sits between cells k and k + 1
-            layout_.evalOnLines(faces, [&](MeshIndex<dimension> const& f0, std::uint32_t) {
+            layout_.evalOnSpans(faces, [&](MeshIndex<dimension> const& f0, std::uint32_t) {
                 cell_line(GridLayout::template previous<direction>(f0), lines[0]);
                 face_line(f0, upper(lines[0]), lower(lines[0]) + 1);
             });
@@ -323,7 +323,7 @@ private:
             // values of the previous cell line and the lower values of the current one
             auto firstFaces     = faces;
             firstFaces.upper[d] = firstFaces.lower[d];
-            layout_.evalOnLines(firstFaces, [&](MeshIndex<dimension> const& f, std::uint32_t) {
+            layout_.evalOnSpans(firstFaces, [&](MeshIndex<dimension> const& f, std::uint32_t) {
                 auto c = GridLayout::template previous<direction>(f);
                 cell_line(c, lines[0]);
                 for (auto i = faces.lower[d]; i <= faces.upper[d]; ++i)
@@ -354,7 +354,7 @@ private:
         auto const& Ba = B[static_cast<Component>(a)];
         auto const& Bb = B[static_cast<Component>(b)];
 
-        layout_.evalOnLines(
+        layout_.evalOnSpans(
             fluxes.template expose_centering<direction>(),
             [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
                 auto F0       = fluxes.template get_dir<direction>(first);
