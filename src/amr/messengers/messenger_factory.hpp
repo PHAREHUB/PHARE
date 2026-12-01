@@ -111,11 +111,10 @@ private:
 
         if constexpr (std::is_same_v<Strategy, MHDHybridMessengerStrategy<MHDModel, HybridModel>>)
         {
-            // No refinementConfig_ here, unlike the two branches below: MHDHybridMessengerStrategy
-            // is a coupling-only strategy — it builds no refine kernels/operators of its own, so
-            // there is nothing for the order config to reach. Deliberate, not a wiring gap.
-            auto& resourcesManager = dynamic_cast<HybridModel const&>(fineModel).resourcesManager;
-            auto messengerStrategy = std::make_unique<Strategy>(resourcesManager, firstLevel);
+            auto& mhdCoarseModel   = dynamic_cast<MHDModel const&>(coarseModel);
+            auto& hybridFineModel  = dynamic_cast<HybridModel const&>(fineModel);
+            auto messengerStrategy = std::make_unique<Strategy>(mhdCoarseModel, hybridFineModel,
+                                                                firstLevel, refinementConfig_);
             return std::make_unique<HybridMessenger<HybridModel>>(std::move(messengerStrategy));
         }
         else if constexpr (std::is_base_of_v<HybridMessengerStrategy<HybridModel>, Strategy>)
