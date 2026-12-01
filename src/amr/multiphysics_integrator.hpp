@@ -412,6 +412,26 @@ namespace solver
 
 
 
+        /**
+         * @brief SAMRAI calls this before removing a level that regridding left without patches.
+         *
+         * A finer level of the same model as its coarser level may vanish. The first level of
+         * another model may not: nothing yet hands its content back to the coarser model.
+         */
+        void processLevelBeforeRemoval(
+            std::shared_ptr<SAMRAI::hier::PatchHierarchy> const& /*hierarchy*/,
+            int const levelNumber,
+            std::shared_ptr<SAMRAI::hier::PatchLevel> const& /*oldLevel*/) override
+        {
+            auto const& model = getModel_(levelNumber);
+            if (levelNumber > 0 and model.name() != getModel_(levelNumber - 1).name())
+                throw std::runtime_error("level " + std::to_string(levelNumber) + ", the first "
+                                         + model.name()
+                                         + " level, vanished at regrid: not supported");
+        }
+
+
+
         void applyGradientDetector(std::shared_ptr<SAMRAI::hier::PatchHierarchy> const& hierarchy,
                                    int const levelNumber, double const /*error_data_time*/,
                                    int const tag_index, bool const /*initialTime*/,
