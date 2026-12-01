@@ -62,6 +62,11 @@ Close to the GitHub CI build (:src:`.github/workflows/cmake_ubuntu.yml#L64-L71`)
    * - ``withPhlop`` / ``withCaliper``
      - OFF
      - Timers, see :doc:`/hpc/measuring_performance`.
+   * - ``withIWYU``
+     - OFF
+     - include-what-you-use during the build on ``src/``, plus ``tests/`` with ``test`` and
+       ``tools/bench`` with ``bench``; the suggested changes end up in ``build/iwyu.diff``, see
+       :doc:`conventions`.
    * - ``-DPHARE_DIAG_DOUBLES=1`` (in ``CMAKE_CXX_FLAGS``)
      - float
      - Diagnostics in double precision, both formats

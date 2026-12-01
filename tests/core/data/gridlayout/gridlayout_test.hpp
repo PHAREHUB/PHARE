@@ -2,7 +2,7 @@
 #define TESTS_CORE_DATA_GRIDLAYOUT_GRIDLAYOUT_TEST_HPP
 
 
-#include "gtest/gtest.h"
+#include <gtest/gtest.h>
 
 
 template<auto options, template<auto> typename Param>

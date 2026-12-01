@@ -1,13 +1,14 @@
 //
 
-#include "core/errors.hpp"
+#include "mpi/mpi_utils.hpp"
 
-#include "mpi_utils.hpp"
+#include "core/errors.hpp" // IWYU pragma: keep // core::Errors, PHARE_ERRORS_USE_MPI_ABORT == 0 (devMode)
 
-#include <cstdlib>
-#include <iostream>
 #include <algorithm>
+#include <cstdlib>
 #include <ctime>
+#include <iostream>
+#include <iterator>
 
 #ifndef PHARE_ERRORS_USE_MPI_ABORT
 #define PHARE_ERRORS_USE_MPI_ABORT 1

@@ -1,17 +1,23 @@
 #ifndef PHARE_CORE_MODELS_EXTERNAL_FIELD_UPDATER_FACTORY_HPP
 #define PHARE_CORE_MODELS_EXTERNAL_FIELD_UPDATER_FACTORY_HPP
 
+#include "initializer/data_provider.hpp"
+#include "initializer/dict_utils.hpp"
+
 #include "core/models/external_field_updater.hpp"
 #include "core/models/external_field_updater_defs.hpp"
 #include "core/models/external_field_updater_dipole.hpp"
 #include "core/models/external_field_updater_user_defined.hpp"
 
-#include "initializer/data_provider.hpp"
-#include "initializer/dict_utils.hpp"
+#include <dict.hpp>
 
+#include <array>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace PHARE::core
 {

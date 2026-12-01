@@ -2,8 +2,8 @@
 
 #include "core/utilities/point/point.hpp"
 
-#include "gmock/gmock.h"
-#include "gtest/gtest.h"
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
 
 using namespace PHARE;
 

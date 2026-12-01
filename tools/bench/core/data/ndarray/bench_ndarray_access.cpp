@@ -5,10 +5,11 @@
 #include "core/utilities/index/index.hpp"
 #include "core/utilities/meta/for_N.hpp"
 
-#include "benchmark/benchmark.h"
+#include <benchmark/benchmark.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 namespace PHARE::core::bench

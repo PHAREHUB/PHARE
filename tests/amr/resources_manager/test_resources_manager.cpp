@@ -1,29 +1,29 @@
 
 
-#include "phare_core.hpp"
-#include "simulator/simulator_def.hpp"
-
-#include "core/data/grid/grid.hpp"
-#include "test_resources_manager.hpp"
-#include "core/models/hybrid_state.hpp"
-#include "core/data/vecfield/vecfield.hpp"
-#include "core/data/electrons/electrons.hpp"
-#include "core/data/electromag/electromag.hpp"
-#include "core/data/tensorfield/tensorfield.hpp"
-#include "core/data/ions/particle_initializers/maxwellian_particle_initializer.hpp"
+#include "tests/amr/resources_manager/test_resources_manager.hpp"
 
 #include "initializer/data_provider.hpp"
+
+#include "core/data/electromag/electromag.hpp"
+#include "core/data/electrons/electrons.hpp"
+#include "core/data/grid/grid.hpp"
+#include "core/data/ions/particle_initializers/maxwellian_particle_initializer.hpp"
+#include "core/data/tensorfield/tensorfield.hpp"
+#include "core/data/vecfield/vecfield.hpp"
+#include "core/models/hybrid_state.hpp"
+#include "phare_core.hpp"
+
+#include "simulator/simulator_def.hpp"
+
+#include "tests/initializer/init_functions.hpp"
 
 #include <SAMRAI/tbox/SAMRAIManager.h>
 #include <SAMRAI/tbox/SAMRAI_MPI.h>
 
+#include <gtest/gtest.h>
+
 #include <string>
 #include <vector>
-
-#include "gtest/gtest.h"
-
-
-#include "tests/initializer/init_functions.hpp"
 
 using namespace PHARE::initializer::test_fn::func_1d; // density/etc are here
 

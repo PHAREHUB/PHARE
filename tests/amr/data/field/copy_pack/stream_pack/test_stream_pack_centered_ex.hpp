@@ -1,16 +1,14 @@
 #ifndef PHARE_TEST_STREAM_PACK_CENTERED_EX_HPP
 #define PHARE_TEST_STREAM_PACK_CENTERED_EX_HPP
 
-#include "phare_mpi.hpp"
+#include "phare_mpi.hpp" // IWYU pragma: keep
 
-
-
-#include "field_data_test_param.hpp"
+#include "tests/amr/data/field/copy_pack/field_data_test_param.hpp"
 
 #include <SAMRAI/tbox/MessageStream.hpp>
 
-#include "gmock/gmock.h"
-#include "gtest/gtest.h"
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
 
 
 using testing::Eq;

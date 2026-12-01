@@ -1,9 +1,11 @@
-#include "gtest/gtest.h"
-
-#include "core/boundary/boundary_factory.hpp"
 #include "initializer/data_provider.hpp"
 
+#include "core/boundary/boundary_factory.hpp"
+
+#include "tests/core/data/vecfield/test_vecfield_fixtures_mhd.hpp"
 #include "tests/core/numerics/boundary_condition/mhd_bc_test_fixtures.hpp"
+
+#include <gtest/gtest.h>
 
 #include <array>
 #include <map>
