@@ -108,6 +108,118 @@ another.
 
 {ref}`tagging-for-refinement` provides the definition of the criteria.
 
+## Removing isolated tags
+
+In a hybrid run the particle noise lifts the criterion above its threshold in scattered cells, away
+from any structure. Each of these cells would get its own small fine patch. `"denoise"` removes
+them before `tag_buffer` and clustering:
+
+```python
+ph.Simulation(
+    # ...
+    refinement="tagging",
+    max_nbr_levels=3,
+    tagging={"denoise": 4},  # 2D: keep a tag only if >= 4 of its 3x3 block are tagged
+)
+```
+
+```{eval-rst}
+.. plot::
+   :filename-prefix: amr_tagging_denoise
+   :include-source: False
+   :caption: Tags of a 2D level before and after ``"denoise": 4``, drawn from the rule (not from
+      a run). A tag stays if at least 4 cells of the 3×3 block around it, itself included, are
+      tagged. The band two cells wide is kept, its tip included; the lone tag, the pair and the
+      line one cell wide are removed.
+
+   from phare_draw import *
+   from matplotlib.patches import Rectangle
+
+   nx, ny, K = 16, 9, 4
+   tags = {(x, y) for x in (2, 3) for y in range(1, 8)}          # band 2 cells wide
+   tags |= {(7, 4), (10, 7), (11, 7)}                             # lone tag, pair
+   tags |= {(x, 2) for x in range(8, 15)}                         # line 1 cell wide
+
+   def kept(c):
+       return sum((c[0] + i, c[1] + j) in tags for i in (-1, 0, 1) for j in (-1, 0, 1)) >= K
+
+   fig, axs = strip(2, ["raw tags", 'after "denoise": 4'], height=1.6, aspect=True)
+   for a, cells in zip(axs, (tags, {c for c in tags if kept(c)})):
+       grid(a, (0, 0, nx, ny))
+       for x, y in cells:
+           a.add_patch(Rectangle((x, y), 1, 1, color=C["ghost_edge"], alpha=0.9, zorder=3))
+       a.set_xlim(-0.2, nx + 0.2)
+       a.set_ylim(-0.2, ny + 0.2)
+   finish(fig, axs)
+```
+
+- `"denoise": K` keeps a tagged cell only if at least K cells of its block of $3^{\mathrm{ndim}}$
+  cells (itself included) are tagged. Neighbours in other patches count too.
+- The default is 2, 4 and 7 in 1D, 2D and 3D on hybrid levels. These values keep every cell,
+  corners included, of a structure at least two cells wide in each direction. In 1D, a tag needs
+  one tagged neighbour.
+- On MHD levels the default is 0 (off): a sharp front can be one cell wide there.
+- `"denoise": 0` keeps every tag. `denoise` acts on the tags only, never on the fields.
+- `denoise` must be an integer between 0 and $3^{\mathrm{ndim}}$, otherwise the `Simulation` raises
+  `ValueError`.
+
+## How often the hierarchy is rebuilt
+
+Every 2 steps of a level, the finer levels can be rebuilt from new tags (a regrid). The `regrid`
+keyword of the `Simulation` decides whether PHARE takes that chance:
+
+```python
+ph.Simulation(
+    # ...
+    refinement="tagging",
+    max_nbr_levels=3,
+    regrid="auto",  # default; "always" rebuilds the finer levels every 2 steps
+)
+```
+
+```{eval-rst}
+.. plot::
+   :filename-prefix: amr_tagging_regrid
+   :include-source: False
+   :caption: ``regrid="auto"`` in 1D, drawn from the rule (not from a run). Left: every tag of
+      level j is inside level j+1, so the finer level is kept as it is. Right: one tag left
+      level j+1, so level j+1 is rebuilt from the new tags.
+
+   from phare_draw import *
+   from matplotlib.patches import Rectangle
+
+   n = 24
+   cases = [("tags inside level j+1: kept", [9, 10, 11, 12]),
+            ("a tag outside level j+1: regrid", [11, 12, 13, 15])]
+   fig, axs = strip(2, [c[0] for c in cases], height=1.1, aspect=False)
+   for a, (_, tagged) in zip(axs, cases):
+       grid(a, (0, 0, n, 1))
+       a.add_patch(Rectangle((7, -0.15), 7, 1.3, fill=False, lw=2.5, ec=C["L1"], zorder=4))
+       text(a, 10.5, 1.45, "level j+1", color=C["L1"])
+       for c in tagged:
+           inside = 7 <= c < 14
+           a.add_patch(Rectangle((c, 0), 1, 1, color=C["ghost_edge"] if inside else C["bad"],
+                                 alpha=0.9, zorder=3))
+       a.set_xlim(3, 20)
+       a.set_ylim(-0.3, 1.8)
+   finish(fig, axs)
+```
+
+- `"always"` rebuilds the finer levels at every chance, as PHARE did before this keyword existed.
+- `"auto"` tags the levels first and rebuilds only when it is needed:
+  - a tag of a level lies outside the next finer level;
+  - a tag of a finer level sits too close to the edge of its parent level for the next
+    level to cover it, so the parent level must grow first;
+  - a level has no tag left (its finer level is removed), or the finest level has tags (a new
+    level is created);
+  - the finer level has grown larger than its tags need, and the time spent on the extra cells
+    since its last rebuild reaches the time of a regrid.
+- The refined regions differ slightly in time between the two choices, so the results are not
+  bitwise identical; on the runs compared, the difference stayed within particle noise.
+  `regrid="always"` with `tagging={"denoise": 0}` gives the behaviour of PHARE before these keywords.
+- `regrid` is used only with `refinement="tagging"`. Any value other than `"auto"` or `"always"`
+  raises `ValueError`.
+
 ## Examples
 
 Default criterion on the magnetic field, as when `tagging` is not given:

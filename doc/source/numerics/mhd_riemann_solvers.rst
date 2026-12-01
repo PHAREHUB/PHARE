@@ -39,7 +39,7 @@ The fastest signal along a face of normal :math:`n` is the fast magnetosonic wav
 
 with :math:`c_s^2=\gamma P/\rho` the sound speed, :math:`c_A^2=|\mathbf B|^2/\rho` the Alfvén
 speed and :math:`c_{A,n}^2=B_n^2/\rho` the Alfvén speed along the normal
-(:src:`src/core/numerics/riemann_solvers/mhd_speeds.hpp#L8-L21`). It is computed on the
+(:src:`src/core/numerics/riemann_solvers/mhd_speeds.hpp#L10-L24`). It is computed on the
 left and on the right.
 
 The three solvers

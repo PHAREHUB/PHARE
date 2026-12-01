@@ -42,16 +42,16 @@ When a dump happens
 
 * ``Simulator.initialize`` dumps once, ``Simulator.advance`` after every
   step; restarts first, then diagnostics
-  (:src:`pyphare/pyphare/simulator/simulator.py#L130-L165`,
-  :src:`pyphare/pyphare/simulator/simulator.py#L230-L238`).
+  (:src:`pyphare/pyphare/simulator/simulator.py#L130-L166`,
+  :src:`pyphare/pyphare/simulator/simulator.py#L234-L242`).
 * A requested time ``t_req`` is due when ``t_req − t < dt``; all passed
   times are consumed at once (``needsAction_``,
-  :src:`src/diagnostic/diagnostic_manager.hpp#L124-L144`; restarts:
-  :src:`src/restarts/restarts_manager.hpp#L74-L94`).
+  :src:`src/diagnostic/diagnostic_manager.hpp#L128-L148`; restarts: ``needsCadenceAction_``,
+  :src:`src/restarts/restarts_manager.hpp#L74-L95`).
 * Data are labelled with the step time ``t``, not ``t_req``.
 * ``t`` is ``start + dt × step`` (constant ``dt``) or a compensated sum
-  (adaptive ``dt``) (:src:`src/simulator/simulator.hpp#L577`,
-  :src:`src/core/utilities/timestamps.hpp#L30-L100`): a dump is never
+  (adaptive ``dt``) (:src:`src/simulator/simulator.hpp#L584-L591`,
+  :src:`src/core/utilities/timestamps.hpp#L87-L169`): a dump is never
   missed or doubled, but could fire one step early (panel 2).
 
 Writing in parallel (``phareh5``)
@@ -84,9 +84,9 @@ Writing in parallel (``phareh5``)
 * Pass 1 gathers each dataset's path and size from all ranks
   (``create_data_set_per_mpi``, :src:`src/hdf5/detail/h5/h5_file.hpp#L138-L158`;
   attributes: :src:`src/hdf5/detail/h5/h5_file.hpp#L204-L258`); pass 2
-  walks the patches and writes (:src:`src/diagnostic/detail/h5writer.hpp#L295-L364`).
+  walks the patches and writes (:src:`src/diagnostic/detail/h5writer.hpp#L302-L371`).
 * The writer is picked by ``format``: ``"phareh5"`` (default) or
-  ``"pharevtkhdf"`` (:src:`src/diagnostic/diagnostics.hpp#L47-L66`).
+  ``"pharevtkhdf"`` (:src:`src/diagnostic/diagnostics.hpp#L49-L68`).
   VTKHDF writes no ``particle``, ``meta``, ``info`` diagnostics, silently in
   a release build (:src:`src/diagnostic/detail/vtkh5_writer.hpp#L70-L86`).
 
@@ -100,18 +100,19 @@ Restarts
            11 chars, 5 decimals        of ranks
 
 * Written by SAMRAI's ``RestartManager``, one file per rank; PHARE adds the
-  patch data ids and the serialized simulation
-  (:src:`src/restarts/detail/h5writer.hpp#L42-L60`).
+  patch data ids, the serialized simulation and the time
+  (:src:`src/restarts/detail/h5writer.hpp#L42-L62`).
 * Path built in ``getRestartFileFullPath``
   (:src:`src/amr/wrappers/hierarchy.hpp#L75-L85`); on load, Python and
   SAMRAI open ``nodes.<current number of ranks>``: restart with the same
   number of ranks.
 * Load: ``restart_time="auto"`` picks the latest saved time
-  (:src:`pyphare/pyphare/pharein/restarts.py#L57-L74`); only ``cells``,
+  (:src:`pyphare/pyphare/pharein/restarts.py#L61-L66`,
+  :src:`pyphare/pyphare/pharein/restarts.py#L84-L95`); only ``cells``,
   ``dl``, ``max_nbr_levels`` are compared with the saved run
-  (:src:`pyphare/pyphare/pharein/restarts.py#L167-L187`).
+  (:src:`pyphare/pyphare/pharein/restarts.py#L189-L209`).
 * ``keep_last`` deletes older time folders after a new restart
-  (:src:`pyphare/pyphare/pharein/restarts.py#L17-L52`).
+  (:src:`pyphare/pyphare/pharein/restarts.py#L17-L54`).
 
 The tricks
 ----------
@@ -120,12 +121,12 @@ A rank with no patch still takes part
    **Problem.** A rank skipping an empty level would leave the others waiting in the collective calls.
 
    **Fix.** Every rank gets an entry, possibly empty, for every level up to the finest of all ranks
-   (:src:`src/diagnostic/detail/h5writer.hpp#L320-L324`).
+   (:src:`src/diagnostic/detail/h5writer.hpp#L327-L331`).
 
 Wall-clock times come from rank 0
    **Problem.** ``elapsed_timestamps`` compared to each node's clock: ranks could disagree.
 
-   **Fix.** ``mpi::unix_timestamp_now`` broadcasts rank 0's clock (:src:`src/mpi/mpi_utils.cpp#L93-L96`).
+   **Fix.** ``mpi::unix_timestamp_now`` broadcasts rank 0's clock (:src:`src/mpi/mpi_utils.cpp#L100-L103`).
 
 Open the restart file before the hierarchy exists
    **Problem.** SAMRAI's ``PatchHierarchy`` constructor checks whether the run is a restart.
@@ -137,9 +138,9 @@ Fine-level and emergency dumps
    **Problem.** Normal dumps happen only at level 0 step ends; a crash loses the state that caused it.
 
    **Fix.** ``fine_dump_lvl_max``: a refined level dumps all its diagnostics at its own sub-step ends,
-   ignoring write timestamps (:src:`src/amr/multiphysics_integrator.hpp#L464-L480`,
-   :src:`src/diagnostic/diagnostic_manager.hpp#L222-L231`). ``allow_emergency_dumps``: some errors
-   dump all levels first (:src:`src/simulator/simulator.hpp#L607-L618`), only in builds where errors
+   ignoring write timestamps (:src:`src/amr/multiphysics_integrator.hpp#L533-L549`,
+   :src:`src/diagnostic/diagnostic_manager.hpp#L226-L235`). ``allow_emergency_dumps``: some errors
+   dump all levels first (:src:`src/simulator/simulator.hpp#L621-L632`), only in builds where errors
    are exceptions (``devMode``, :doc:`/dev/hpc_internals`).
 
 .. note:: Known issues
