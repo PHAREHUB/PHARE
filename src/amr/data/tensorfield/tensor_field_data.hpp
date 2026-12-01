@@ -232,9 +232,8 @@ public:
     {
         PHARE_LOG_SCOPE(3, "TensorFieldData::packStream");
 
-        std::size_t const expectedSize = getDataStreamSize_(overlap) / sizeof(value_type);
-        core::ScratchWrite scratch;
-        auto& buffer = scratch.get().get_no_copy(expectedSize)();
+        core::Scratch<value_type> scratch{getDataStreamSize_(overlap) / sizeof(value_type)};
+        auto const buffer = scratch.span();
 
         packTo(buffer, overlap);
 
@@ -294,8 +293,8 @@ public:
         PHARE_LOG_SCOPE(3, "TensorFieldData::unpackStream");
 
         // For unpacking we need to know how much element we will need to extract
-        core::ScratchWrite scratch;
-        auto& buffer = scratch.get().get_no_copy(getDataStreamSize(overlap) / sizeof(value_type))();
+        core::Scratch<value_type> scratch{getDataStreamSize(overlap) / sizeof(value_type)};
+        auto const buffer = scratch.span();
 
         // We flush a portion of the stream on the buffer.
         stream.unpack(buffer.data(), buffer.size());

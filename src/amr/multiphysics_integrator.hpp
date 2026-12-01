@@ -13,6 +13,7 @@
 #include "amr/tagging/tagger.hpp"
 
 #include "core/logger.hpp"
+#include "core/utilities/scratch.hpp"
 #include "core/utilities/algorithm.hpp"
 #include "core/utilities/timestamps.hpp"
 
@@ -406,6 +407,8 @@ namespace solver
             // schedules, whatever removed the level.
             for (auto ilvl = hierarchy->getFinestLevelNumber() + 1; ilvl < nbrOfLevels_; ++ilvl)
                 getMessengerWithCoarser_(ilvl).removeLevel(ilvl);
+
+            core::clean_scratch();
         }
 
 

@@ -68,7 +68,7 @@ public:
     {
         if (coutbuf != nullptr)
             std::cout.rdbuf(coutbuf);
-        core::release_field_scratch();
+        core::clean_scratch();
     }
 
 
