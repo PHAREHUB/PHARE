@@ -1,16 +1,16 @@
 
-#include "phare_core.hpp"
-#include "simulator/simulator_def.hpp"
-
+#include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/numerics/pressure_term/pressure_term.hpp"
-#include "core/data/grid/gridlayoutdefs.hpp"
+#include "core/utilities/meta/enum_meta.hpp"
+#include "phare_core.hpp"
+
+#include "simulator/simulator_def.hpp"
 
 #include "tests/core/data/vecfield/test_vecfield_fixtures.hpp"
 
-
-#include "gmock/gmock.h"
-#include "gtest/gtest.h"
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
 
 #include <cmath>
 #include <fstream>

@@ -1,8 +1,10 @@
-#include "gtest/gtest.h"
-
 #include "core/boundary/boundary_defs.hpp"
 #include "core/numerics/boundary_condition/field_boundary_condition_divergence_free_transverse_neumann.hpp"
+
+#include "tests/core/data/vecfield/test_vecfield_fixtures_mhd.hpp"
 #include "tests/core/numerics/boundary_condition/mhd_bc_test_fixtures.hpp"
+
+#include <gtest/gtest.h>
 
 using namespace PHARE::core;
 

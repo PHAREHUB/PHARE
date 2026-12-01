@@ -1,18 +1,21 @@
 #ifndef PHARE_TENSORFIELD_HPP
 #define PHARE_TENSORFIELD_HPP
 
-#include <cstddef>
-#include <string>
-#include <array>
-#include <span>
-#include <vector>
-#include <stdexcept>
-#include <unordered_map>
-
+#include "core/data/vecfield/vecfield_component.hpp"
 #include "core/def.hpp"
 #include "core/utilities/meta/for_N.hpp"
 #include "core/utilities/numeric.hpp"
-#include "core/data/vecfield/vecfield_component.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <iterator>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <unordered_map>
 
 namespace PHARE::core::detail
 {

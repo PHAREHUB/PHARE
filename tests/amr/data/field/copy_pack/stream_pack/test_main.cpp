@@ -1,12 +1,11 @@
 
-#include "phare_mpi.hpp"
-
+#include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include <SAMRAI/tbox/SAMRAIManager.hpp>
 #include <SAMRAI/tbox/SAMRAI_MPI.hpp>
 
-#include "gmock/gmock.h"
-#include "gtest/gtest.h"
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
 
 
 

@@ -2,9 +2,11 @@
 #define PHARE_CORE_MODELS_EXTERNAL_FIELD_UPDATER_DIPOLE_HPP
 
 #include "core/models/external_field_updater_builtin.hpp"
+#include "core/utilities/point/point.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <numbers>
 #include <numeric>
 #include <stdexcept>

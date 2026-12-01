@@ -3,14 +3,14 @@
 #include "core/models/external_field_updater_user_defined.hpp"
 #include "core/utilities/point/point.hpp"
 #include "core/utilities/span.hpp"
-
 #include "phare_core.hpp"
+
 #include "simulator/simulator_def.hpp"
 
 #include "tests/core/data/gridlayout/test_gridlayout.hpp"
 #include "tests/core/models/test_external_field_fixtures.hpp"
 
-#include "gtest/gtest.h"
+#include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>

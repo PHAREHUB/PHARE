@@ -1,13 +1,13 @@
 #include "core/models/external_field_updater_dipole.hpp"
 #include "core/utilities/point/point.hpp"
-
 #include "phare_core.hpp"
+
 #include "simulator/simulator_def.hpp"
 
 #include "tests/core/data/gridlayout/test_gridlayout.hpp"
 #include "tests/core/models/test_external_field_fixtures.hpp"
 
-#include "gtest/gtest.h"
+#include <gtest/gtest.h>
 
 #include <cmath>
 #include <limits>

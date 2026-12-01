@@ -1,21 +1,22 @@
-#include "phare_core.hpp"
-#include "simulator/simulator_def.hpp"
 #include "core/data/grid/grid.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
+#include "phare_core.hpp"
+
+#include "simulator/simulator_def.hpp"
 
 #include "tests/core/data/gridlayout/test_gridlayout.hpp"
 
-#include "gtest/gtest.h"
+#include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <algorithm>
 
 using namespace PHARE::core;
 

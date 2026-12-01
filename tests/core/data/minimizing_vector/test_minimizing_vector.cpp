@@ -1,8 +1,12 @@
-#include "gmock/gmock.h"
-#include "gtest/gtest.h"
-
-#include "core/data/vector.hpp"
 #include "core/data/field/field_scratch.hpp"
+#include "core/data/vector.hpp"
+
+#include <gtest/gtest.h>
+
+#include <cstddef>
+#include <span>
+#include <stdexcept>
+#include <string>
 
 using namespace PHARE::core;
 

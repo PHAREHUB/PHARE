@@ -2,7 +2,7 @@
 
 #include "tests/core/data/vecfield/test_vecfield_fixtures_mhd.hpp"
 
-#include "gtest/gtest.h"
+#include <gtest/gtest.h>
 
 #include <stdexcept>
 

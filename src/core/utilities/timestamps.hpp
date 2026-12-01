@@ -1,11 +1,10 @@
 #ifndef PHARE_CORE_UTILITIES_TIMESTAMPS_HPP
 #define PHARE_CORE_UTILITIES_TIMESTAMPS_HPP
 
-#include "core/def.hpp"
 #include "core/utilities/strings.hpp"
 
-#include <cassert>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>

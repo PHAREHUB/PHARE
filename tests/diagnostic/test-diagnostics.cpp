@@ -1,10 +1,17 @@
 
-#include "phare_mpi.hpp"
+#include "mpi/mpi_utils.hpp"
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
+#include "amr/samrai.hpp"
+
+#include "test_diagnostics.ipp" // IWYU pragma: keep
+#include "tests/simulator/per_test.hpp"
+
+#include <gtest/gtest.h>
 
 #include <cstdlib>
 #include <filesystem>
-
-#include "test_diagnostics.ipp"
+#include <string>
 
 // PHARE_TEST_DIM/PHARE_TEST_INTERP set per binary by CMake
 

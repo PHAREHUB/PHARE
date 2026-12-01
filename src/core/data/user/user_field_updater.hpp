@@ -1,12 +1,13 @@
 #ifndef PHARE_CORE_DATA_USER_USER_FIELD_UPDATER_HPP
 #define PHARE_CORE_DATA_USER_USER_FIELD_UPDATER_HPP
 
+#include "initializer/data_provider.hpp"
+
 #include "core/utilities/point/point.hpp"
 #include "core/utilities/span.hpp"
 
-#include "initializer/data_provider.hpp"
-
 #include <array>
+#include <cstddef>
 #include <memory>
 #include <stdexcept>
 #include <string>

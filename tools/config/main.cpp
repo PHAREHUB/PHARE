@@ -1,14 +1,15 @@
 #define OMPI_SKIP_MPICXX 1
 #define MPICH_SKIP_MPICXX 1
 
-#include "mpi.h"
+#include <mpi.h>
+
+#include <exception>
 #include <fstream>
 #include <iostream>
-#include <exception>
 #include <string_view>
 
-#if __has_include("hdf5.h")
-#include "hdf5.h"
+#if __has_include(<hdf5.h>)
+#include <hdf5.h>
 constexpr static std::string_view hdf5_version = H5_VERSION;
 #else
 constexpr static std::string_view hdf5_version     = "HDF5 was not found!";
