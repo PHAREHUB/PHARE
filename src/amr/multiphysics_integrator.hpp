@@ -373,10 +373,9 @@ namespace solver
             // likely need to go here somehow https://github.com/PHAREHUB/PHARE/issues/664
             if (!restartInitialized_ and SamraiLifeCycle::getRestartManager()->isFromRestart())
             {
-                auto& messenger = getMessengerWithCoarser_(coarsestLevel);
                 for (auto ilvl = coarsestLevel; ilvl <= finestLevel; ++ilvl)
                 {
-                    messenger.registerLevel(hierarchy, ilvl);
+                    getMessengerWithCoarser_(ilvl).registerLevel(hierarchy, ilvl);
 
                     auto& model = getModel_(ilvl);
                     auto level  = hierarchy->getPatchLevel(ilvl);
@@ -701,9 +700,12 @@ namespace solver
                 auto& coarseLevel  = *hierarchy->getPatchLevel(iCoarseLevel);
                 auto& coarseSolver = getSolver_(iCoarseLevel);
                 auto& coarseModel  = getModel_(iCoarseLevel);
+                // the coarse level's own messenger fills its ghosts: at a model boundary it is
+                // not the one between the two levels
+                auto& coarseMessenger = getMessengerWithCoarser_(iCoarseLevel);
 
                 toCoarser.reflux(iCoarseLevel, ilvl, syncTime);
-                coarseSolver.reflux(coarseModel, coarseLevel, toCoarser, syncTime);
+                coarseSolver.reflux(coarseModel, coarseLevel, coarseMessenger, syncTime);
 
                 // Now the fluxSum includes the contributions of the finer levels thanks to
                 // toCoarser.reflux(). We can now accumulate the fluxSum that will be used for the
@@ -716,7 +718,7 @@ namespace solver
                 }
 
                 // recopy (patch) ghosts
-                toCoarser.postSynchronize(coarseModel, coarseLevel, syncTime);
+                coarseMessenger.postSynchronize(coarseModel, coarseLevel, syncTime);
 
                 // advancing all but the finest includes synchronization of the finer
                 dump_(iCoarseLevel);
