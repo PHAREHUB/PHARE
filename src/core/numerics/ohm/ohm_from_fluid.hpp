@@ -32,7 +32,8 @@ namespace PHARE::core
  *   closure, see pressure_term.hpp);
  * - J (Hall only): the hybrid Ampere on the domain grown by one, projected onto the nodes as the
  *   hybrid electron flux does.
- * The fluid state must be valid on the MHD ghost box (one cell around the domain is read).
+ * The fluid state is read around the domain: rho and rhoV one cell out, B over the hybrid ghost
+ * box, so its ghosts must be filled.
  */
 template<typename HybridLayout, typename FluidLayout>
 class OhmFromFluid
@@ -72,7 +73,7 @@ public:
         nodeMoments_(rho, rhoV, J, ne, Ve);
         pressureTermFn(hybridLayout_, ne, pressureTerm);
         Ohm<HybridLayout>{OhmInfo{0., 0., HyperMode::constant}, hybridLayout_}(ne, Ve, pressureTerm,
-                                                                                Bh, J, E);
+                                                                               Bh, J, E);
     }
 
 private:
