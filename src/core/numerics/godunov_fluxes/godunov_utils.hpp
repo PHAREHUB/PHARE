@@ -155,6 +155,15 @@ struct FaceFlux
     Float& Etot;
 };
 
+// the fluxes through the faces normal to one direction, by reference
+template<typename Field, typename VecField>
+struct DirectionFluxes
+{
+    Field& rho;
+    VecField& rhoV;
+    Field& Etot;
+};
+
 // the Godunov face fluxes of the hydro variables; B has none, it evolves through the
 // constrained-transport electric field
 template<typename Field, typename VecField>
@@ -172,38 +181,44 @@ struct AllFluxes
     }
 
     template<auto direction>
+    auto along()
+    {
+        return along_<direction, Field, VecField>(*this);
+    }
+
+    template<auto direction>
+    auto along() const
+    {
+        return along_<direction, Field const, VecField const>(*this);
+    }
+
+    template<auto direction, typename F, typename V>
+    static DirectionFluxes<F, V> along_(auto& self)
+    {
+        if constexpr (direction == Direction::X)
+            return {self.rho_fx, self.rhoV_fx, self.Etot_fx};
+        else if constexpr (direction == Direction::Y)
+            return {self.rho_fy, self.rhoV_fy, self.Etot_fy};
+        else
+            return {self.rho_fz, self.rhoV_fz, self.Etot_fz};
+    }
+
+    template<auto direction>
     auto get_dir(MeshIndex<Field::dimension> index)
         requires((!ViewVector<Field>) && (!ViewVector<VecField>))
     {
-        using Float = Field::value_type;
-
-        if constexpr (direction == Direction::X)
-            return FaceFlux<Float>{rho_fx(index),
-                                   {rhoV_fx[Component::X](index), rhoV_fx[Component::Y](index),
-                                    rhoV_fx[Component::Z](index)},
-                                   Etot_fx(index)};
-        else if constexpr (direction == Direction::Y)
-            return FaceFlux<Float>{rho_fy(index),
-                                   {rhoV_fy[Component::X](index), rhoV_fy[Component::Y](index),
-                                    rhoV_fy[Component::Z](index)},
-                                   Etot_fy(index)};
-        else if constexpr (direction == Direction::Z)
-            return FaceFlux<Float>{rho_fz(index),
-                                   {rhoV_fz[Component::X](index), rhoV_fz[Component::Y](index),
-                                    rhoV_fz[Component::Z](index)},
-                                   Etot_fz(index)};
+        auto const f = along<direction>();
+        return FaceFlux<Float>{
+            f.rho(index),
+            {f.rhoV[Component::X](index), f.rhoV[Component::Y](index), f.rhoV[Component::Z](index)},
+            f.Etot(index)};
     }
 
     template<auto direction>
     auto& expose_centering() const
         requires((!ViewVector<Field>) && (!ViewVector<VecField>))
     {
-        if constexpr (direction == Direction::X)
-            return rho_fx;
-        else if constexpr (direction == Direction::Y)
-            return rho_fy;
-        else if constexpr (direction == Direction::Z)
-            return rho_fz;
+        return along<direction>().rho;
     }
 
     NO_DISCARD auto getCompileTimeResourcesViewList()

@@ -52,28 +52,22 @@ private:
     template<typename State>
     void update_(State const& state, State& statenew, auto&& fn) const
     {
-        auto const apply = [&](auto const& U, auto& Unew, auto const& select) {
+        // quantity picks U's flux among those along one direction
+        auto const apply = [&](auto const& U, auto& Unew, auto const& quantity) {
             [&]<std::size_t... d>(std::index_sequence<d...>) {
                 fn(U, Unew, [&](auto const& F) -> auto const& {
-                    return select(
-                        std::get<d>(std::forward_as_tuple(F.rho_fx, F.rho_fy, F.rho_fz)),
-                        std::get<d>(std::forward_as_tuple(F.rhoV_fx, F.rhoV_fy, F.rhoV_fz)),
-                        std::get<d>(std::forward_as_tuple(F.Etot_fx, F.Etot_fy, F.Etot_fz)));
+                    return quantity(F.template along<static_cast<Direction>(d)>());
                 }...);
             }(std::make_index_sequence<dimension>{});
         };
 
-        apply(state.rho, statenew.rho,
-              [](auto const& rho, auto const&, auto const&) -> auto const& { return rho; });
+        apply(state.rho, statenew.rho, [](auto const& F) -> auto const& { return F.rho; });
         for_N<3>([&](auto c) {
             constexpr auto component = static_cast<Component>(c());
             apply(state.rhoV[component], statenew.rhoV[component],
-                  [component](auto const&, auto const& rhoV, auto const&) -> auto const& {
-                      return rhoV[component];
-                  });
+                  [component](auto const& F) -> auto const& { return F.rhoV[component]; });
         });
-        apply(state.Etot, statenew.Etot,
-              [](auto const&, auto const&, auto const& Etot) -> auto const& { return Etot; });
+        apply(state.Etot, statenew.Etot, [](auto const& F) -> auto const& { return F.Etot; });
     }
 
     GridLayout layout_;
