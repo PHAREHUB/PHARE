@@ -38,7 +38,7 @@ public:
     // delegated to the solver.
     void operator()(MHDModel& model, Super::MHDStateT& state, Super::FluxT& fluxes,
                     Super::Messenger& bc, Super::level_t& level, double const currentTime,
-                    double const newTime) override
+                    double const newTime, bool const keepFluxes) override
     {
         auto& state1 = this->extra_states_[0];
         auto& state2 = this->extra_states_[1];
@@ -101,7 +101,8 @@ public:
 
         compute_fluxes_(model, state4, fluxes, bc, level, newTime);
 
-        this->finalUpdate_(model, state, state4.E, fluxes, w44_, bc, level, newTime, dt);
+        this->finalUpdate_(model, state, state4.E, fluxes, w44_, bc, level, newTime, dt,
+                           keepFluxes);
     }
 
     void registerResources(MHDModel& model) override
