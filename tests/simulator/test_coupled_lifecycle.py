@@ -60,9 +60,6 @@ class CoupledLifecycleTest(unittest.TestCase):
 
         self.assertEqual(self.simulator.data_wrangler().getNumberOfLevels(), 2)
 
-    @unittest.skip(
-        "the first hybrid level has no electric field from the MHD level yet"
-    )
     def test_initialize_and_advance(self):
         self.simulator = Simulator(config())
         self.simulator.initialize()

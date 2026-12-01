@@ -22,6 +22,7 @@ add_no_mpi_python3_test(multi_species_momentum test_multi_species_momentum.py ${
 add_no_mpi_python3_test(coupled_lifecycle test_coupled_lifecycle.py ${CMAKE_CURRENT_BINARY_DIR})
 add_no_mpi_python3_test(coupled_spawn test_coupled_spawn.py ${CMAKE_CURRENT_BINARY_DIR})
 add_no_mpi_python3_test(coupled_spawn_errors test_coupled_spawn_errors.py ${CMAKE_CURRENT_BINARY_DIR})
+add_no_mpi_python3_test(coupled_electric test_coupled_electric.py ${CMAKE_CURRENT_BINARY_DIR})
 
 if (useExceptionsInsteadOfMPIAbort)
   add_no_mpi_python3_test(exceptions test_exceptions.py ${CMAKE_CURRENT_BINARY_DIR})

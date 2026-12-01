@@ -81,6 +81,37 @@ public:
         return state;
     }
 
+    /**
+     * @brief The E of a run with both models that the last MHD level holds in the hybrid form
+     * (the mirror the first hybrid level's E is refined from), components with ghosts, per
+     * patch of level lvl, for tests: "start" at the start of its last step, "end" at its end.
+     */
+    auto getCouplingMirrorE(size_t lvl)
+    {
+        using Datas = std::vector<PatchData<std::vector<double>, dimension>>;
+        std::unordered_map<std::string, Datas> mirror;
+        if constexpr (has_mhd_v<opts> and has_hybrid_v<opts>)
+        {
+            using Strategy = amr::MHDHybridMessengerStrategy<
+                typename solver::PHARE_Types<opts>::MHD::Model_t, HybridModel>;
+            using Layout   = HybridModel::gridlayout_type;
+            using VecField = HybridModel::vecfield_type;
+            auto& model    = *simulator_.getHybridModel();
+            auto const qty = core::HybridQuantity::Vector::E;
+            VecField end{Strategy::mirrorEName(), qty}, start{Strategy::mirrorEoldName(), qty};
+            auto visit = [&](Layout& layout, std::string patchID, std::size_t /*iLevel*/) {
+                for (auto const& [key, vf] : {std::pair{"end", &end}, std::pair{"start", &start}})
+                    for (auto const& field : *vf)
+                        setPatchDataFromField(
+                            mirror[std::string{key} + "_" + field.name()].emplace_back(), field,
+                            layout, patchID);
+            };
+            amr::visitLevel<Layout>(*hierarchy_->getPatchLevel(lvl), *model.resourcesManager, visit,
+                                    end, start);
+        }
+        return mirror;
+    }
+
     auto sort_merge_1d(std::vector<PatchData<std::vector<double>, dimension>> const&& input,
                        bool shared_patch_border = false)
     {

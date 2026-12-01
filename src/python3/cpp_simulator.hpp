@@ -70,6 +70,7 @@ void inline declare_etc_hybrid(py::module& m)
         .def("sync_merge", &DW::sync_merge)
         .def("getPatchLevel", &DW::getPatchLevel)
         .def("getMHDState", &DW::getMHDState)
+        .def("getCouplingMirrorE", &DW::getCouplingMirrorE)
         .def("getNumberOfLevels", &DW::getNumberOfLevels);
 
     using PL = PatchLevel<opts>;
