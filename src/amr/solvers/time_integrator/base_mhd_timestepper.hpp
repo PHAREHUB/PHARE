@@ -104,16 +104,6 @@ public:
     auto exposeFluxes() const { return std::forward_as_tuple(butcherFluxes_, butcherE_); }
 
 protected:
-    void resetButcherFluxes_(MHDModel& model, auto& level)
-    {
-        auto& rm = *model.resourcesManager;
-        for (auto& _ : rm.enumerate(level, butcherFluxes_, butcherE_))
-        {
-            butcherFluxes_.zero();
-            butcherE_.zero();
-        }
-    }
-
     // first stage: assigning the weighted fluxes replaces zeroing then accumulating them
     void setButcherFluxes_(MHDModel& model, auto& E, auto& fluxes, auto& level,
                            double const coef = 1.0)
