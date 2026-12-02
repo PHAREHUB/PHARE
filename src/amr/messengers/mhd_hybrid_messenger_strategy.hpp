@@ -46,6 +46,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <map>
@@ -604,8 +605,10 @@ namespace amr
          * @brief The cells of the MHD level the hybrid level covers take its state, at the end of
          * the MHD step, after the MHD step is redone with the fluxes of the hybrid level (the
          * integrator calls reflux first). Then the ghosts of the MHD state are refilled, the
-         * mirror at the end of the step is computed again from the new state, and the old level
-         * ghost particles of the next step are made again from it.
+         * mirror at the end of the step is computed again from the new state, the old level
+         * ghost particles of the next step are made again from it, and with them the moments of
+         * the hybrid level are deposited again where these particles reach, and the level ghosts
+         * of its B and E filled again.
          */
         void synchronize(level_t& level) final
         {
@@ -621,9 +624,27 @@ namespace amr
             mhdMessenger_->fillStateGhosts(mhdState_, mhdLevel, time);
             computeMirror_(mhdLevel, rho_, rhoV_, B_, modelB_, modelE_, time);
 
+            // What the hybrid level holds at `time` from the MHD state before it was corrected,
+            // and the next step reads before any fill: the moments of the nodes its level ghost
+            // particles reach (read by the first Ohm's law of the next step), and the level
+            // ghosts of B (SolverPPC::average_ averages B, ghosts included, into the B that
+            // pushes the particles). Both, and E, again from the corrected state.
+            auto& ions = model.state.ions;
+            if (beforeMomentRefresh_)
+                beforeMomentRefresh_(model, level);
+            auto const before = saveMoments_(level, ions);
+            auto reach        = levelGhostReach_(level, ions, time);
+
             spawnLevelGhosts_(nullptr, level, model, SpawnSet::levelGhostOld, time,
                               /*transient=*/false);
-            copyLevelGhostOldToPushable_(level, model.state.ions);
+            copyLevelGhostOldToPushable_(level, ions);
+
+            addReach_(reach, levelGhostReach_(level, ions, time));
+            depositMoments_(model, level, time);
+            keepRefreshedMomentsOnly_(level, ions, before, reach);
+
+            fillMagneticGhosts(model.state.electromag.B, level, time);
+            fillElectricGhosts(model.state.electromag.E, level, time);
         }
 
 
@@ -684,6 +705,13 @@ namespace amr
 
         //! for tests, see FluxInjection; an empty function restores the fluxes of the moments
         void setFluxInjection(FluxInjection injection) { fluxInjection_ = std::move(injection); }
+
+        //! for tests: called in synchronize just before the moments of the hybrid level are
+        //! deposited again, with the hybrid model and level
+        void setBeforeMomentRefresh(std::function<void(HybridModel&, level_t&)> fn)
+        {
+            beforeMomentRefresh_ = std::move(fn);
+        }
 
         //! the adiabatic index the fluxes and the synchronization use, the MHD model's
         double gamma() const { return gamma_; }
@@ -1207,6 +1235,166 @@ namespace amr
             std::shared_ptr<SAMRAI::xfer::RefinePatchStrategy> strategy_;
         };
 
+
+        // the moments of the level from its domain particles and its old level ghost particles,
+        // as the level initialization deposits them (HybridLevelInitializer)
+        void depositMoments_(HybridModel& model, level_t& level, double const time)
+        {
+            auto& ions = model.state.ions;
+            for (auto& patch : hybRM_->enumerate(level, ions))
+            {
+                auto const layout = layoutFromPatch<GridLayoutT>(*patch);
+                core::resetMoments(ions);
+                core::depositParticles(ions, layout, interpolate_, core::DomainDeposit{});
+            }
+            depositLevelGhostParticlesOld(ions, level);
+            fillFluxBorders(ions, level, time);
+            fillDensityBorders(ions, level, time);
+            for (auto& patch : hybRM_->enumerate(level, ions))
+            {
+                ions.computeChargeDensity();
+                ions.computeBulkVelocity();
+                ions.computeChargeFlux();
+            }
+        }
+
+        // the nodes of a moment the synchronization of a finer hybrid level writes: none, the
+        // nodes of the patch (the coarsening, HybridHybridMessengerStrategy::synchronize), or
+        // those and the patch ghost nodes (postSynchronize refills the charge density's)
+        enum class FinerWrites { none, patchNodes, allNodes };
+
+        // fn(field, FinerWrites) for each moment the deposit computes, populations first
+        template<typename Fn>
+        static void forEachMoment_(IonsT& ions, Fn&& fn)
+        {
+            for (auto& pop : ions)
+            {
+                fn(pop.particleDensity(), FinerWrites::none);
+                fn(pop.chargeDensity(), FinerWrites::none);
+                for (std::size_t c = 0; c < pop.flux().size(); ++c)
+                    fn(pop.flux()[c], FinerWrites::none);
+            }
+            fn(ions.massDensity(), FinerWrites::none);
+            for (std::size_t c = 0; c < ions.velocity().size(); ++c)
+                fn(ions.velocity()[c], FinerWrites::none);
+            fn(ions.chargeDensity(), FinerWrites::allNodes);
+            for (std::size_t c = 0; c < ions.chargeFlux().size(); ++c)
+                fn(ions.chargeFlux()[c], FinerWrites::patchNodes);
+        }
+
+        // per patch, the values of each moment of forEachMoment_
+        auto saveMoments_(level_t& level, IonsT& ions)
+        {
+            std::vector<std::vector<std::vector<double>>> saved;
+            for (auto& patch : hybRM_->enumerate(level, ions))
+            {
+                auto& onPatch = saved.emplace_back();
+                forEachMoment_(ions, [&](auto const& field, FinerWrites) {
+                    onPatch.emplace_back(field.data(), field.data() + field.size());
+                });
+            }
+            return saved;
+        }
+
+        // per patch, the nodes the old level ghost particles deposit onto, through the border
+        // sums too; the moments are left holding that deposit only
+        auto levelGhostReach_(level_t& level, IonsT& ions, double const time)
+        {
+            for (auto& patch : hybRM_->enumerate(level, ions))
+                core::resetMoments(ions);
+            depositLevelGhostParticlesOld(ions, level);
+            fillDensityBorders(ions, level, time);
+
+            std::vector<std::vector<bool>> reach;
+            for (auto& patch : hybRM_->enumerate(level, ions))
+            {
+                auto& onPatch = reach.emplace_back(ions.chargeDensity().size(), false);
+                for (auto const& pop : ions)
+                {
+                    auto const& n = pop.particleDensity();
+                    if (n.size() != onPatch.size())
+                        throw std::runtime_error("moments of different sizes");
+                    for (std::size_t i = 0; i < n.size(); ++i)
+                        onPatch[i] = onPatch[i] or n.data()[i] != 0.;
+                }
+            }
+            return reach;
+        }
+
+        static void addReach_(auto& reach, auto const& more)
+        {
+            for (std::size_t p = 0; p < reach.size(); ++p)
+                for (std::size_t i = 0; i < reach[p].size(); ++i)
+                    reach[p][i] = reach[p][i] or more[p][i];
+        }
+
+        // the node boxes, in the index space of `level`, of the next finer level's boxes and
+        // their periodic images; none without a finer level
+        std::vector<core::Box<int, dimension>> finerNodeBoxes_(level_t const& level) const
+        {
+            auto const& hierarchy  = levelHierarchy_(level);
+            auto const finerNumber = level.getLevelNumber() + 1;
+            std::vector<core::Box<int, dimension>> boxes;
+            if (finerNumber >= hierarchy.getNumberOfLevels())
+                return boxes;
+
+            auto const& finer = *hierarchy.getPatchLevel(finerNumber);
+            auto const ratio  = finer.getRatioToCoarserLevel();
+            auto const floorDiv
+                = [](int const a, int const r) { return a >= 0 ? a / r : -((-a + r - 1) / r); };
+            for (auto const& [box, id] : periodicImagesOfLevelBoxes<dimension>(hierarchy, finer))
+            {
+                auto& nodes = boxes.emplace_back(box);
+                for (std::size_t d = 0; d < dimension; ++d)
+                {
+                    nodes.lower[d] = floorDiv(box.lower[d], ratio(d));
+                    nodes.upper[d] = floorDiv(box.upper[d], ratio(d)) + 1;
+                }
+            }
+            return boxes;
+        }
+
+        /*
+         * Of the moments deposited again, keeps those of the nodes the level ghost particles
+         * reach, except where the synchronization of the finer hybrid level wrote them: these
+         * keep, as between two hybrid levels, the moments coarsened from the finer level. Every
+         * other value is put back as it was.
+         */
+        void keepRefreshedMomentsOnly_(level_t& level, IonsT& ions, auto const& before,
+                                       auto const& reach)
+        {
+            auto const finerBoxes = finerNodeBoxes_(level);
+            std::size_t p         = 0;
+            for (auto& patch : hybRM_->enumerate(level, ions))
+            {
+                auto const layout = layoutFromPatch<GridLayoutT>(*patch);
+                auto const& rho   = ions.chargeDensity();
+
+                // per node: under the finer level as a ghost node (1) or a patch node (2)
+                std::vector<std::uint8_t> under(rho.size(), 0);
+                auto const patchNodes = layout.AMRBoxFor(rho);
+                layout.ghost_amr_lcl_idx(rho, [&](auto const& amr, auto const& lcl) {
+                    if (core::isIn(amr, finerBoxes))
+                        under[&rho(lcl) - rho.data()] = core::isIn(amr, patchNodes) ? 2 : 1;
+                });
+
+                auto const& reached = reach[p];
+                auto const& saved   = before[p];
+                ++p;
+                std::size_t k = 0;
+                forEachMoment_(ions, [&](auto& field, FinerWrites const writes) {
+                    auto const& old = saved[k++];
+                    for (std::size_t i = 0; i < field.size(); ++i)
+                    {
+                        bool const finerWrote
+                            = (writes == FinerWrites::allNodes and under[i] > 0)
+                              or (writes == FinerWrites::patchNodes and under[i] == 2);
+                        if (!reached[i] or finerWrote)
+                            field.data()[i] = old[i];
+                    }
+                });
+            }
+        }
 
         void copyLevelGhostOldToPushable_(level_t& level, IonsT& ions)
         {
@@ -1880,6 +2068,7 @@ namespace amr
         bool startOfCoarseStep_      = true; //!< the next flux evaluation is at the MHD step start
         double prevPointTime_        = 0;    //!< time of the last flux evaluation
         FluxInjection fluxInjection_;
+        std::function<void(HybridModel&, level_t&)> beforeMomentRefresh_;
 
         // the moments deposited from the particles, on the hybrid level (depositFluidMoments_)
         FieldT depRho_{stratName + "_depositRho", core::HybridQuantity::Scalar::rho};

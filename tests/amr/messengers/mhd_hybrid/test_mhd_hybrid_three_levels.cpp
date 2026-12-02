@@ -6,6 +6,8 @@
 #include "amr/messengers/mhd_hybrid_messenger_strategy.hpp"
 #include "amr/messengers/mhd_messenger.hpp"
 #include "amr/messengers/refinement_config.hpp"
+#include "core/numerics/interpolator/interpolator.hpp"
+#include "core/numerics/moments/moments.hpp"
 #include "amr/data/particles/particles_data.hpp"
 #include "amr/data/field/field_variable_fill_pattern.hpp"
 #include "amr/data/field/refine/field_refine_operator.hpp"
@@ -1052,22 +1054,27 @@ double level1BzVsLevel2BzMean(CoupledSimulator& sim)
     return diff;
 }
 
-// the B and E of level 1, ghosts included, after a refill by the messenger of level 1 at
-// `time`; B and E are left as they were
-std::pair<Saved, Saved> level1Refill(CoupledSimulator& sim, double const time)
+// the B and E of a hybrid level, ghosts included, after a refill by its messenger at `time`; B
+// and E are left as they were
+std::pair<Saved, Saved> levelRefill(CoupledSimulator& sim, int const ln, double const time)
 {
     auto& hyb     = *sim.getHybridModel();
     auto& rm      = *hyb.resourcesManager;
     auto& B       = hyb.state.electromag.B;
     auto& E       = hyb.state.electromag.E;
-    auto& l1      = *level(sim, 1);
-    auto const b0 = saveAll(rm, l1, B), e0 = saveAll(rm, l1, E);
-    messenger(sim, 1).fillMagneticGhosts(B, l1, time);
-    messenger(sim, 1).fillElectricGhosts(E, l1, time);
-    std::pair refill{saveAll(rm, l1, B), saveAll(rm, l1, E)};
-    restore(rm, l1, B, b0);
-    restore(rm, l1, E, e0);
+    auto& lvl     = *level(sim, ln);
+    auto const b0 = saveAll(rm, lvl, B), e0 = saveAll(rm, lvl, E);
+    messenger(sim, ln).fillMagneticGhosts(B, lvl, time);
+    messenger(sim, ln).fillElectricGhosts(E, lvl, time);
+    std::pair refill{saveAll(rm, lvl, B), saveAll(rm, lvl, E)};
+    restore(rm, lvl, B, b0);
+    restore(rm, lvl, E, e0);
     return refill;
+}
+
+std::pair<Saved, Saved> level1Refill(CoupledSimulator& sim, double const time)
+{
+    return levelRefill(sim, 1, time);
 }
 
 // max |value - refill| over all the values of B and E of level 1, ghosts included
@@ -1458,15 +1465,253 @@ TEST(MHDHybridThreeLevels, HandBackRefillsLevel0ForTheNextStepNoStaleRead)
 }
 
 
+// the moments of level 1 the deposit computes, on one patch: the charge density, the charge flux,
+// the mass density, the bulk velocity, then of each population the density, the charge density
+// and the flux
+std::vector<HybridModel::ions_type::field_type*> momentArrays(HybridModel::ions_type& ions)
+{
+    std::vector<HybridModel::ions_type::field_type*> arrays{&ions.chargeDensity()};
+    for (auto const c : components)
+        arrays.push_back(&ions.chargeFlux()(c));
+    arrays.push_back(&ions.massDensity());
+    for (auto const c : components)
+        arrays.push_back(&ions.velocity()(c));
+    for (auto& pop : ions)
+    {
+        arrays.push_back(&pop.particleDensity());
+        arrays.push_back(&pop.chargeDensity());
+        for (auto const c : components)
+            arrays.push_back(&pop.flux()(c));
+    }
+    return arrays;
+}
+
+// per patch of level 1, its momentArrays
+std::vector<Saved> level1Moments(CoupledSimulator& sim)
+{
+    auto& hyb  = *sim.getHybridModel();
+    auto& ions = hyb.state.ions;
+    std::vector<Saved> moments;
+    for (auto& patch : hyb.resourcesManager->enumerate(*level(sim, 1), ions))
+    {
+        auto& onPatch = moments.emplace_back();
+        for (auto* array : momentArrays(ions))
+            onPatch.emplace_back(array->data(), array->data() + array->size());
+    }
+    return moments;
+}
+
+// the moments of level 1 deposited again from its domain particles and its old level ghost
+// particles, as the level initialization deposits them (per patch, momentArrays); the moments
+// are left as they were
+std::vector<Saved> level1MomentsDepositedAgain(CoupledSimulator& sim, double const time)
+{
+    auto& hyb  = *sim.getHybridModel();
+    auto& rm   = *hyb.resourcesManager;
+    auto& ions = hyb.state.ions;
+    auto& l1   = *level(sim, 1);
+
+    auto const now = level1Moments(sim);
+    PHARE::core::Interpolator<2, HybridLayout::options.interp_order> interpolate;
+    for (auto& patch : rm.enumerate(l1, ions))
+    {
+        auto const layout = PHARE::amr::layoutFromPatch<HybridLayout>(*patch);
+        PHARE::core::resetMoments(ions);
+        PHARE::core::depositParticles(ions, layout, interpolate, PHARE::core::DomainDeposit{});
+    }
+    messenger(sim, 1).depositLevelGhostParticlesOld(ions, l1);
+    messenger(sim, 1).fillFluxBorders(ions, l1, time);
+    messenger(sim, 1).fillDensityBorders(ions, l1, time);
+    for (auto& patch : rm.enumerate(l1, ions))
+    {
+        ions.computeChargeDensity();
+        ions.computeBulkVelocity();
+        ions.computeChargeFlux();
+    }
+    auto const again = level1Moments(sim);
+
+    std::size_t p = 0;
+    for (auto& patch : rm.enumerate(l1, ions))
+    {
+        auto const arrays = momentArrays(ions);
+        for (std::size_t k = 0; k < arrays.size(); ++k)
+            std::copy(now[p][k].begin(), now[p][k].end(), arrays[k]->data());
+        ++p;
+    }
+    return again;
+}
+
+// the boxes of a level, in its index space
+std::vector<PHARE::core::Box<int, 2>> boxesOf(SAMRAI::hier::PatchLevel const& lvl)
+{
+    std::vector<PHARE::core::Box<int, 2>> boxes;
+    for (auto const& box : lvl.getBoxes())
+        boxes.push_back(PHARE::amr::phare_box_from<2>(box));
+    return boxes;
+}
+
+
 /*
- * After the coarse step, the level ghosts of the B and E of level 1 hold the values of the last
- * fill of level 1, at t1 when level 2 synchronized onto it (SolverPPC::reflux, the
- * postSynchronize of the MHD-hybrid messenger), from level 0 before the hand-back corrected it.
- * The next step reads the level ghosts of B as they are: SolverPPC::average_ averages the B of
- * the state, ghosts included, with the predicted B into the B that moves the particles, whose
- * ghosts are not refilled. Those of E are refilled first (fillElectricGhosts on the averaged E):
- * set to NaN between the steps, the next step leaves every field and moment finite. Those of B
- * are compared with the refill at t1 from the corrected level 0.
+ * The moments of level 1 at the end of the coarse step, after the hand-back made its level ghost
+ * particles again from the corrected level 0, are those a level between two hybrid levels has at
+ * the start of a step (SolverPPC::moveIons_ deposits them with the level ghost particles, then
+ * the finer level's synchronization coarsens the charge density and flux onto it,
+ * HybridHybridMessengerStrategy::synchronize, and postSynchronize refills the patch ghost nodes
+ * of the charge density):
+ * - on the nodes the level ghost particles reach (a particle in cell c reaches nodes c to c + 1
+ *   at interpolation order 1, c - 1 to c + 2 at 2 and 3), the deposit with the particles made
+ *   again, except where the finer level's synchronization wrote: the charge density on the
+ *   nodes of the finer level's cells, the charge flux on those that are nodes of a patch;
+ * - there, and on every other node, the moments as before the hand-back made the particles again,
+ *   bitwise.
+ * Where the synchronization wrote is checked against where the charge density and flux differ
+ * from the sums of the populations' before the hand-back. With level 2 one level 1 cell inside
+ * level 1's border, the nodes on level 2's border are both under it and reached at
+ * interpolation orders 2 and 3; without level 2 the level ghost particles alone decide.
+ */
+TEST(MHDHybridMomentRefresh,
+     Level1MomentsAreTheDepositWithTheNewLevelGhostParticlesOnlyWhereTheyReach)
+{
+    CoupledSimulator sim;
+    auto& hyb       = *sim.getHybridModel();
+    auto& rm        = *hyb.resourcesManager;
+    auto& ions      = hyb.state.ions;
+    double const t1 = sim.currentTime() + sim.timeStep();
+
+    std::vector<Saved> before;
+    std::vector<PHARE::core::Box<int, 2>> finerNodes; // node boxes of level 2's cells
+    std::size_t syncWritten = 0, syncWrittenOutside = 0, syncWrittenOnBoxBorder = 0;
+    coupledStrategy(sim).setBeforeMomentRefresh([&](HybridModel&, auto& lvl) {
+        before = level1Moments(sim);
+        if (sim.hierarchy->getNumberOfLevels() > 2)
+            for (auto box : boxesOf(*level(sim, 2)))
+            {
+                for (std::size_t d = 0; d < 2; ++d)
+                {
+                    box.lower[d] = box.lower[d] / 2; // positive indices
+                    box.upper[d] = box.upper[d] / 2 + 1;
+                }
+                finerNodes.push_back(box);
+            }
+        // where the charge density and flux are not the sums of the populations'
+        for (auto& patch : rm.enumerate(lvl, ions))
+        {
+            auto const layout = PHARE::amr::layoutFromPatch<HybridLayout>(*patch);
+            auto const& rho   = ions.chargeDensity();
+            layout.ghost_amr_lcl_idx(rho, [&](auto const& amr, auto const& lcl) {
+                double sum = 0;
+                std::array<double, 3> flux{0, 0, 0};
+                for (auto& pop : ions)
+                {
+                    sum += pop.chargeDensity()(lcl);
+                    for (std::size_t c = 0; c < 3; ++c)
+                        flux[c] += pop.charge() * pop.flux()(components[c])(lcl);
+                }
+                bool written = std::abs(rho(lcl) - sum) > 1e-12;
+                for (std::size_t c = 0; c < 3; ++c)
+                {
+                    double const total = ions.chargeFlux()(components[c])(lcl);
+                    written            = written or std::abs(total - flux[c]) > 1e-12;
+                }
+                if (!written)
+                    return;
+                ++syncWritten;
+                if (!PHARE::core::isIn(amr, finerNodes))
+                    ++syncWrittenOutside;
+                for (auto const& box : finerNodes)
+                    if (PHARE::core::isIn(amr, box)
+                        and (amr[0] == box.lower[0] or amr[0] == box.upper[0]
+                             or amr[1] == box.lower[1] or amr[1] == box.upper[1]))
+                        ++syncWrittenOnBoxBorder;
+            });
+        }
+    });
+    sim.advance();
+    coupledStrategy(sim).setBeforeMomentRefresh({});
+    ASSERT_FALSE(before.empty()) << "the hand-back did not refresh the moments of level 1";
+
+    auto const after = level1Moments(sim);
+    auto const again = level1MomentsDepositedAgain(sim, t1);
+
+    // the cells a node gathers deposits from: [node - hi, node - lo]
+    int constexpr interp = HybridLayout::options.interp_order;
+    int constexpr lo = interp == 1 ? 0 : -1, hi = interp == 1 ? 1 : 2;
+    auto const level1Cells = boxesOf(*level(sim, 1));
+    auto const reached     = [&](auto const& node) {
+        for (int i = node[0] - hi; i <= node[0] - lo; ++i)
+            for (int j = node[1] - hi; j <= node[1] - lo; ++j)
+                if (!PHARE::core::isIn(PHARE::core::Point<int, 2>{i, j}, level1Cells))
+                    return true;
+        return false;
+    };
+
+    std::size_t nReached = 0, nBoth = 0, changedElsewhere = 0, changedUnderFiner = 0;
+    double borderVsAgain = 0, borderChange = 0;
+    std::size_t p = 0;
+    for (auto& patch : rm.enumerate(*level(sim, 1), ions))
+    {
+        auto const layout = PHARE::amr::layoutFromPatch<HybridLayout>(*patch);
+        auto const& rho   = ions.chargeDensity();
+        auto const domain = layout.AMRBoxFor(rho);
+        layout.ghost_amr_lcl_idx(rho, [&](auto const& amr, auto const& lcl) {
+            auto const i       = static_cast<std::size_t>(&rho(lcl) - rho.data());
+            bool const reach   = reached(amr);
+            bool const under   = PHARE::core::isIn(amr, finerNodes);
+            bool const onPatch = PHARE::core::isIn(amr, domain);
+            nReached += reach;
+            nBoth += reach and under;
+            for (std::size_t k = 0; k < after[p].size(); ++k)
+            {
+                // the charge density (0) and flux (1 to 3) the finer level's synchronization wrote
+                bool const synced = (k == 0 and under) or (k >= 1 and k <= 3 and under and onPatch);
+                double const now = after[p][k][i], old = before[p][k][i];
+                if (reach and !synced)
+                {
+                    borderVsAgain = std::max(borderVsAgain, std::abs(now - again[p][k][i]));
+                    borderChange  = std::max(borderChange, std::abs(now - old));
+                }
+                else if (now != old)
+                    ++(synced ? changedUnderFiner : changedElsewhere);
+            }
+        });
+        ++p;
+    }
+
+    std::cout << "level 1 moments, nodes the level ghost particles reach: " << nReached
+              << " (also under level 2: " << nBoth << "); there, max |refreshed - deposit again| "
+              << borderVsAgain << ", max change by the refresh " << borderChange
+              << "; values changed under level 2: " << changedUnderFiner
+              << ", elsewhere: " << changedElsewhere
+              << "; nodes level 2's synchronization wrote: " << syncWritten
+              << " (outside level 2's node boxes: " << syncWrittenOutside
+              << ", on their border: " << syncWrittenOnBoxBorder << ")\n";
+    EXPECT_GT(nReached, 0u);
+    EXPECT_GT(borderChange, 0.) << "the refresh changed no moment";
+    EXPECT_LT(borderVsAgain, 1e-12);
+    EXPECT_EQ(changedUnderFiner, 0u);
+    EXPECT_EQ(changedElsewhere, 0u);
+    EXPECT_EQ(syncWrittenOutside, 0u);
+    if (!finerNodes.empty())
+    {
+        EXPECT_GT(syncWritten, 0u);
+        if (interp > 1)
+            EXPECT_GT(nBoth, 0u) << "no node both under level 2 and reached";
+    }
+}
+
+
+/*
+ * At the end of the coarse step, level 1 holds, from the state of level 0 before the hand-back
+ * corrected it, what the next step reads before any fill: the level ghosts of its B (its last
+ * fill, at t1 when level 2 synchronized onto it; SolverPPC::average_ averages the B of the state,
+ * ghosts included, into the B that moves the particles), and the moments of its border nodes
+ * (deposited with the level ghost particles made from that state; read by the first Ohm's law
+ * of the next step). After the step they are those from the corrected level 0: B and E equal to
+ * a refill at t1, the moments to the deposit with the level ghost particles the next step
+ * pushes (made again from the corrected state). The level ghosts of E are refilled before they
+ * are read: set to NaN between the steps, the next step leaves every field and moment finite.
+ * Level 2, whose fills reach level 0 where level 1 does not cover it, is regridded at t1 after
+ * the hand-back here, which fills it from the corrected levels: equal to a refill at t1 too.
  */
 TEST(MHDHybridThreeLevels, NextStepReadsTheLevelGhostsOfLevel1FromTheCorrectedLevel0)
 {
@@ -1478,15 +1723,19 @@ TEST(MHDHybridThreeLevels, NextStepReadsTheLevelGhostsOfLevel1FromTheCorrectedLe
     auto const before = nonFinite(sim);
     EXPECT_TRUE(before.empty()) << describe(before);
 
-    auto const corrected = level1Refill(sim, t1);
-    double const staleB
-        = maxDiff(saveAll(rm, *level(sim, 1), hyb.state.electromag.B), corrected.first);
-    double const staleE
-        = maxDiff(saveAll(rm, *level(sim, 1), hyb.state.electromag.E), corrected.second);
-    std::cout << "level 1 after the coarse step vs the refill from the corrected level 0: B "
-              << staleB << " E " << staleE << "\n";
-    EXPECT_LT(staleB, 1e-13) << "the next step reads the level ghosts of B of level 1 filled "
-                                "before the hand-back";
+    for (int const ln : {1, 2})
+    {
+        auto const corrected = levelRefill(sim, ln, t1);
+        double const staleB
+            = maxDiff(saveAll(rm, *level(sim, ln), hyb.state.electromag.B), corrected.first);
+        double const staleE
+            = maxDiff(saveAll(rm, *level(sim, ln), hyb.state.electromag.E), corrected.second);
+        std::cout << "level " << ln << " after the coarse step vs the refill from the corrected "
+                  << "level 0: B " << staleB << " E " << staleE << "\n";
+        EXPECT_LT(staleB, 1e-13) << "the next step reads the level ghosts of B of level " << ln
+                                 << " filled before the hand-back";
+        EXPECT_LT(staleE, 1e-13) << "level " << ln;
+    }
 
     setLevel1LevelGhostsNaN(sim, hyb.state.electromag.E);
     sim.advance();
@@ -1498,6 +1747,10 @@ TEST(MHDHybridThreeLevels, NextStepReadsTheLevelGhostsOfLevel1FromTheCorrectedLe
 int main(int argc, char** argv)
 {
     ::testing::InitGoogleTest(&argc, argv);
+#ifdef PHARE_TEST_TWO_LEVELS
+    // the job has no level 2: only the tests that do not need it
+    ::testing::GTEST_FLAG(filter) = "MHDHybridMomentRefresh.*";
+#endif
     PHARE::SamraiLifeCycle samsam(argc, argv);
     return RUN_ALL_TESTS();
 }
