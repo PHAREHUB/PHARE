@@ -39,8 +39,8 @@ Who triggers a regrid
   :term:`refinement ratio`: 2 if even (or 1), 3 if a multiple of 3.
 * ``tagCellsForRefinement`` calls PHARE's ``applyGradientDetector``: the level's
   tagger runs on every patch, then the denoise filter
-  (:src:`src/amr/multiphysics_integrator.hpp#L402-L418`,
-  :src:`src/amr/multiphysics_integrator.hpp#L905-L917`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L403-L419`,
+  :src:`src/amr/multiphysics_integrator.hpp#L906-L918`).
 * Fixed boxes instead: ``refinement/boxes`` selects ``REFINE_BOXES``,
   ``refinement/tagging`` selects ``GRADIENT_DETECTOR``
   (:src:`src/amr/wrappers/integrator.hpp#L250-L321`).
@@ -54,7 +54,7 @@ Regrid only when the tags need it
 
 .. plot::
    :include-source: false
-   :alt: Decision of one regrid offer: tag levels k to finest, then for each level j a regrid rooted at j if a tag is outside level j+1, if level j+1 is blocked by the edge of level j, if a level appears or vanishes, or if the excess cells cost more than a regrid; otherwise skip.
+   :alt: Decision of one regrid offer: tag levels k to finest, then for each level j a regrid rooted at j if a tag is outside level j+1, if a tag of level j+1 sits in its own nesting margin, if a level appears or vanishes, or if the excess cells cost more than a regrid; otherwise skip.
 
    from phare_draw import *
 
@@ -78,23 +78,211 @@ regrid becomes the root, so all finer levels are rebuilt with it.
 
 * ``regridAllFinerLevels`` first probes levels k to finest, then picks the root, then
   calls SAMRAI's ``GriddingAlgorithm`` from that root or returns
-  (:src:`src/amr/wrappers/regrid_cadence.hpp#L96-L169`).
+  (:src:`src/amr/wrappers/regrid_cadence.hpp#L96-L179`).
 * ``probe_`` tags level j into a scratch variable with PHARE's own
   ``applyGradientDetector`` (denoise included) and counts, over all ranks, the tags outside
   level j+1, the tags in level j's nesting zone, and the cells a fresh regrid would cover
-  (:src:`src/amr/wrappers/regrid_cadence.hpp#L230-L328`).
-* **Edge**: a tag of level j outside level j+1. **Ratchet**: a tag of level j+1 too
-  close to level j+1's own edge for level j+2 to cover it, so level j+1 must grow first. A level with no tag left loses
-  its finer level; tags on the finest level create a new one, if ``max_nbr_levels`` allows it
-  (:src:`src/amr/wrappers/regrid_cadence.hpp#L133-L144`).
-* **Cost**: the time spent since the last rebuild on the cells of level j+1 beyond what
-  a fresh regrid would give, against the measured time of a regrid rooted at j, × 1.25
-  for the work after the call
-  (:src:`src/amr/wrappers/regrid_cadence.hpp#L119-L131`,
-  :src:`src/amr/wrappers/regrid_cadence.hpp#L150-L160`).
-* The time per cell is measured per unit of simulated time, not per step, so the rule
-  holds with an adaptive time step; rank 0 broadcasts it so that all ranks decide alike
-  (:src:`src/amr/wrappers/regrid_cadence.hpp#L197-L228`).
+  (:src:`src/amr/wrappers/regrid_cadence.hpp#L250-L344`).
+
+The five rules below decide each pair (level j, level j+1). Rules 1 to 4 are counts of
+tags: they fire as soon as the tags ask for another hierarchy. Rule 5 is a balance of
+measured times: the hierarchy is still valid, but wasteful. In the drawings, a cell is a
+level-j cell unless said otherwise; orange tags are covered by the next finer level, red ones
+are not.
+
+.. plot::
+   :include-source: false
+   :context: reset
+   :alt: Rule 1, edge. Top: level j with level j+1 drawn over cells 6 to 13; three tags inside it, two tags at cells 16 and 17 outside it, in red. Bottom: after a regrid rooted at j, the new level j+1 covers all five tags.
+
+   from phare_draw import *
+   from matplotlib.patches import Rectangle
+
+   def cells(a, lo, hi, name):           # a row of cells of one level, named on the left
+       grid(a, (lo, 0, hi, 1))
+       text(a, lo - 0.4, 0.5, name, color=C["grey"], ha="right")
+
+   def extent(a, lo, hi, name, color=C["L1"], dashed=False):   # extent of the finer level
+       a.add_patch(Rectangle((lo, -0.2), hi - lo, 1.4, fill=False, lw=2.6, ec=color,
+                             ls="--" if dashed else "-", zorder=4))
+       text(a, (lo + hi) / 2, 1.6, name, color=color)
+
+   def tags(a, xs, covered=True):
+       for x in xs:
+           a.add_patch(Rectangle((x, 0), 1, 1, color=C["ghost_edge"] if covered else C["bad"],
+                                 alpha=0.9, zorder=3))
+
+   def hatch(a, lo, hi, color=C["grey"]):
+       a.add_patch(Rectangle((lo, 0), hi - lo, 1, fill=False, hatch="///", ec=color, lw=0, zorder=2))
+
+   def note(a, x, s, color=C["ink"]):
+       text(a, x, -0.75, s, color=color)
+
+   def view(axs, lo, hi, top=2.0):
+       for a in axs:
+           a.set_xlim(lo, hi)
+           a.set_ylim(-1.1, top)
+
+   fig, axs = strip(2, ["a tag of level j is outside level j+1",
+                        "regrid rooted at j: level j+1 rebuilt around every tag"],
+                    height=1.3, aspect=False)
+   for a in axs:
+       cells(a, 3, 23, "level j")
+   extent(axs[0], 6, 14, "level j+1")
+   tags(axs[0], [9, 10, 11])
+   tags(axs[0], [16, 17], covered=False)
+   note(axs[0], 17, "outside level j+1", C["bad"])
+   extent(axs[1], 8, 19, "new level j+1")
+   tags(axs[1], [9, 10, 11, 16, 17])
+   view(axs, -1, 24)
+   finish(fig, axs)
+
+**1. Edge: a tag outside level j+1.** These cells need refinement and have none: rebuild at
+once. Typical case: a structure moves or grows out of its refined region. ``probe_`` counts
+them as ``outside`` (:src:`src/amr/wrappers/regrid_cadence.hpp#L303-L308`,
+:src:`src/amr/wrappers/regrid_cadence.hpp#L327-L328`).
+
+.. plot::
+   :include-source: false
+   :context: close-figs
+   :alt: Rule 2, ratchet, in level j+1 cells. Top: level j+1 with a hatched margin of 2 cells inside each edge, level j+2 inside it, and a red tag of level j+1 in the right margin. Bottom: after a regrid rooted at j, level j+1 is wider, its margin has moved out, and level j+2 now covers the tag.
+
+   fig, axs = strip(2, ["a tag of level j+1 sits in its own margin (cells of level j+1)",
+                        "regrid rooted at j: level j+1 grows, level j+2 covers the tag"],
+                    height=1.3, aspect=False)
+   for a, (lo, hi) in zip(axs, [(4, 20), (4, 24)]):
+       grid(a, (2, 0, 26, 1))
+       a.add_patch(Rectangle((lo, -0.2), hi - lo, 1.4, fill=False, lw=2.6, ec=C["L1"], zorder=4))
+       text(a, lo + 1.5, 1.6, "level j+1", color=C["L1"])
+       hatch(a, lo, lo + 2)
+       hatch(a, hi - 2, hi)
+       note(a, lo + 1, "margin", C["grey"])
+   for a, (lo, hi) in zip(axs, [(8, 15), (8, 21)]):
+       a.add_patch(Rectangle((lo, 0.12), hi - lo, 0.76, fill=False, lw=2.2, ec=C["L2"], zorder=5))
+       text(a, (lo + hi) / 2, 1.6, "level j+2", color=C["L2"])
+   tags(axs[0], [10, 11, 12])
+   tags(axs[0], [18], covered=False)
+   note(axs[0], 18.5, "tag in the margin", C["bad"])
+   tags(axs[1], [10, 11, 12, 18])
+   view(axs, 1, 27)
+   finish(fig, axs)
+
+**2. Ratchet: a tag of level j+1 in its own margin.** A level must stay ``nesting_buffer``
+cells inside its parent, except at the domain boundary. Level j+2 can never enter this
+margin of level j+1, however it is rebuilt, so rebuilding from j+1 cannot help: the tag
+is counted apart (``unnest``) and does not count as an edge tag of level j+1. In a regrid
+rooted at j, SAMRAI keeps the tag, builds level j+2 over it, then tags level j under level j+2
+plus its nesting buffer, so level j+1 grows around it in the same rebuild
+(:src:`src/amr/wrappers/regrid_cadence.hpp#L309-L326`,
+:src:`src/amr/wrappers/regrid_cadence.hpp#L137-L138`). Only offers from level j or a
+coarser level see this rule: an offer from level j+1 cannot rebuild level j+1, so the tag
+waits for the next one from level j.
+
+.. plot::
+   :include-source: false
+   :context: close-figs
+   :alt: Rule 3, no tag left. Top: level j without any tag, level j+1 drawn over it. Bottom: level j+1 drawn dashed and grey, removed.
+
+   fig, axs = strip(2, ["level j has no tag left: level j+1 refines nothing",
+                        "regrid rooted at j: no level j+1 is built, finer levels go too"],
+                    height=1.3, aspect=False)
+   for a in axs:
+       cells(a, 3, 23, "level j")
+   extent(axs[0], 8, 16, "level j+1")
+   extent(axs[1], 8, 16, "removed", color=C["grey"], dashed=True)
+   view(axs, -1, 24)
+   finish(fig, axs)
+
+**3. No tag left on level j, while level j+1 exists.** With no tag, SAMRAI builds no level
+j+1, so it disappears with every finer level. Typical case: the structure has smoothed out
+(:src:`src/amr/wrappers/regrid_cadence.hpp#L140-L141`).
+
+.. plot::
+   :include-source: false
+   :context: close-figs
+   :alt: Rule 4, new level. Top: the finest level j with three red tags and no level j+1. Bottom: a new level j+1 drawn over the tags.
+
+   fig, axs = strip(2, ["the finest level j has tags",
+                        "regrid rooted at j: a level j+1 is created over them"],
+                    height=1.3, aspect=False)
+   for a in axs:
+       cells(a, 3, 23, "level j")
+   tags(axs[0], [11, 12, 13], covered=False)
+   note(axs[0], 12, "no level j+1 yet", C["bad"])
+   extent(axs[1], 10, 15, "new level j+1")
+   tags(axs[1], [11, 12, 13])
+   note(axs[1], 12, "if max_nbr_levels allows it")
+   view(axs, -1, 24)
+   finish(fig, axs)
+
+**4. Tags on the finest level.** Nothing finer covers them: rebuild, and SAMRAI creates level
+j+1 over them, unless the hierarchy already has ``max_nbr_levels`` levels
+(:src:`src/amr/wrappers/regrid_cadence.hpp#L134-L141`).
+
+.. plot::
+   :include-source: false
+   :context: close-figs
+   :alt: Rule 5, cost. Panel 1: right after a rebuild, 8 tags, 10 needed cells (tags plus tag buffer, light orange), level j+1 of 12 cells, ratio 1.2. Panel 2: later, 3 tags, 5 needed cells, the same level j+1; 6 cells hatched red as excess. Panel 3: the bill rises with simulated time until it reaches the dashed price line, then a regrid sets it back to 0.
+
+   fig, axs = strip(3, ["right after a rebuild: ratio = size / cells needed",
+                        "later: tags shrank, all still covered: excess cells",
+                        "the bill grows until it reaches the price of a regrid"],
+                    height=1.3, aspect=False)
+   for a in axs[:2]:
+       cells(a, 3, 23, "level j")
+       extent(a, 6, 18, "level j+1")
+   for a, (t, lo, hi) in zip(axs[:2], [(range(8, 16), 7, 17), (range(10, 13), 9, 14)]):
+       a.add_patch(Rectangle((lo, 0), hi - lo, 1, color=C["ghost_edge"], alpha=0.25, zorder=2))
+       tags(a, t)
+   note(axs[0], 12, "needed: 10 cells (tags + tag_buffer), size 12: ratio 1.2")
+   hatch(axs[1], 6, 9, C["bad"])
+   hatch(axs[1], 15, 18, C["bad"])
+   note(axs[1], 12, "needed 5, so 1.2 x 5 = 6 cells would do: 6 excess", C["bad"])
+   view(axs[:2], -1, 24)
+   a = axs[2]
+   t0, t1, price = 2.0, 16.0, 2.2
+   a.annotate("", xy=(23, -0.2), xytext=(1, -0.2),
+              arrowprops=dict(arrowstyle="-|>", color=C["grey"], lw=1.4))
+   text(a, 23, -0.75, "simulated time", color=C["grey"], ha="right")
+   a.plot([1, 23], [price, price], color=C["ink"], lw=1.6, ls="--")
+   text(a, 1.5, price + 0.4, "price: one regrid (measured, x 1.25)", ha="left")
+   a.plot([t0, t1], [-0.2, price], color=C["bad"], lw=2.6)
+   a.plot([t1, t1], [price, -0.2], color=C["bad"], lw=1.4, ls=":")
+   a.plot([t1, 22], [-0.2, 0.6], color=C["bad"], lw=2.6)
+   text(a, 1, -0.75, "bill: excess cells x time per cell x elapsed time", color=C["bad"], ha="left")
+   text(a, t1 + 0.3, price + 0.4, "regrid, bill back to 0", color=C["bad"], bold=True, ha="left")
+   view([a], -1, 24, top=3.2)
+   finish(fig, axs)
+
+Schematic, not a run: the sizes are chosen for the arithmetic.
+
+**5. Cost: level j+1 is right but too large.** Every tag is still covered, so rules 1 to 4
+stay silent, yet level j+1 still has the size its larger tagged region once needed.
+
+* **The ratio.** Right after a rebuild rooted at j, PHARE stores ``fine / need``: the size of
+  level j+1 (in level-j cells) over the cells within ``tag_buffer`` of a tag, the size a
+  fresh regrid gives for those tags. A finer level rebuilt with it gets its ratio at its
+  next offer, from new tags
+  (:src:`src/amr/wrappers/regrid_cadence.hpp#L111-L117`,
+  :src:`src/amr/wrappers/regrid_cadence.hpp#L167-L176`).
+* **The bill.** At each offer, excess = ``fine − ratio × need`` level-j cells, counted as
+  level j+1 cells (× r\ :sup:`dim`) and weighted by level j+1's sub-steps per level-0 step,
+  by the measured time per cell and per unit of simulated time, and by the simulated time
+  elapsed.
+  The sum is signed, so that probe noise cancels, and floored at 0, so that no credit piles
+  up (:src:`src/amr/wrappers/regrid_cadence.hpp#L119-L131`).
+* **The price.** The measured time of one regrid rooted at j, × 1.25 for the work after the
+  call (new schedules, first sub-steps), smoothed over past regrids (0.8 old, 0.2 new); it starts
+  from the time the level took to be created, which fades out over the regrids
+  (:src:`src/amr/wrappers/regrid_cadence.hpp#L90-L93`,
+  :src:`src/amr/wrappers/regrid_cadence.hpp#L150-L160`). Rebuild when the bill reaches the
+  price; the bill restarts at 0 (:src:`src/amr/wrappers/regrid_cadence.hpp#L161-L166`).
+* **Why not trim at once.** A regrid costs more than a few steps on a slightly too large level.
+* **Time, not steps.** The time per cell is measured per unit of simulated time, so the rule
+  holds with an adaptive time step; rank 0 broadcasts its timings so that all ranks decide
+  alike (:src:`src/amr/wrappers/regrid_cadence.hpp#L217-L248`). Both numbers are measured on
+  the machine running, so two identical runs may trim at different steps; rules 1 to 4
+  cannot differ that way.
 
 Removing isolated tags (denoise)
 --------------------------------
@@ -132,7 +320,7 @@ cell counts 4 and stays. The lone tag counts 1 and is removed (red).
 
 * ``applyGradientDetector`` runs the tagger on every patch, then ``TagFilter`` with
   the level tagger's ``denoise()`` when it is above 0
-  (:src:`src/amr/multiphysics_integrator.hpp#L416-L417`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L417-L418`).
 * ``TagFilter::operator()`` copies the tags into a scratch variable with one ghost cell,
   fills the ghosts from the other patches of the level with a cached same-level schedule,
   then clears every tag with fewer than K tagged cells in its :math:`3^{dim}` block
@@ -349,6 +537,23 @@ balance.
 **Fix.** The count reads a one-ghost copy of the tags filled by a same-level schedule
 (:src:`src/amr/tagging/tag_filter.hpp#L53-L69`). :pr:`1626`.
 
+A cached schedule keeps its level alive
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+**Problem.** A SAMRAI schedule holds its level and patches. The filter's cached schedule
+kept a rebuilt or removed level, fields and particles included, until the next filter call
+on that level number, or to the end of the run; a ``weak_ptr`` key would not free it.
+
+**Fix.** ``resetHierarchyConfiguration`` calls ``TagFilter::onHierarchyChanged``, which drops
+the schedules of rebuilt or removed levels
+(:src:`src/amr/tagging/tag_filter.hpp#L95-L103`,
+:src:`src/amr/multiphysics_integrator.hpp#L398`). :pr:`1626`.
+
+.. note:: Known issue
+
+   Other caches (diagnostics, messengers) keep a removed or rebuilt level alive for a while:
+   :issue:`1633`.
+
 A second simulation in the same process
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -367,7 +572,7 @@ Schedules built once per regrid
 
 **Fix.** ``initializeLevelData`` registers only its own level; cross-level schedules
 go through ``onHierarchyChanged``
-(:src:`src/amr/multiphysics_integrator.hpp#L369-L398`,
+(:src:`src/amr/multiphysics_integrator.hpp#L369-L399`,
 :ref:`dev-messengers-schedules`). :pr:`1419`.
 
 Go deeper
