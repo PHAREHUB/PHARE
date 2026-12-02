@@ -6,8 +6,8 @@
 // SAMRAI offers each level a regrid every 2 of its own steps; a skipped offer leaves the
 // hierarchy as after a normal step. Level j+1 is rebuilt (regrid rooted at j) when:
 //   - edge: a tag of level j lies outside level j+1,
-//   - ratchet: a tag of level j+1 is too close to level j's edge to be refined, so level j must
-//     grow first,
+//   - ratchet: a tag of level j+1 is too close to level j+1's own edge for level j+2 to cover
+//     it, so level j+1 must grow first,
 //   - level j has no tag left (level j+1 is removed), or the finest level has tags (a new level
 //     is created),
 //   - cost: the time spent on level j+1's cells beyond what a fresh regrid would give, summed
@@ -164,6 +164,16 @@ public:
                 lost_[j]      = 0;
                 lastProbe_[j] = level_time;
             }
+            // level root is kept, and its tags just probed are those the rebuild used: its ratio
+            // is known now; finer rebuilt levels get theirs at their next offer
+            if (root < hierarchy_->getFinestLevelNumber() and probes[root].need > 0)
+            {
+                auto const finer = hierarchy_->getPatchLevel(root + 1);
+                freshRatio_[root]
+                    = static_cast<double>(finer->getGlobalNumberOfCells() / rdim_(*finer))
+                      / probes[root].need;
+                fresh_[root] = 0;
+            }
         }
         spentSince_ += probe_s + regrid_s;
     }
@@ -181,6 +191,16 @@ public:
 
 private:
     static int rank_() { return SAMRAI::tbox::SAMRAI_MPI::getSAMRAIWorld().getRank(); }
+
+    // r^dim: cells of level per cell of its coarser level
+    static long rdim_(SAMRAI::hier::PatchLevel const& level)
+    {
+        auto const ratio = level.getRatioToCoarserLevel();
+        long r           = 1;
+        for (int d = 0; d < level.getDim().getValue(); ++d)
+            r *= ratio[d];
+        return r;
+    }
 
     // substeps of level k per level-0 step: a finer level's dt is its coarser level's / r^2
     double substeps_(int const k) const
@@ -240,17 +260,13 @@ private:
         LevelProbe p;
         if (hasFiner)
         {
-            auto finer       = hierarchy_->getPatchLevel(j + 1);
-            auto const ratio = finer->getRatioToCoarserLevel();
+            auto finer = hierarchy_->getPatchLevel(j + 1);
             for (auto const& b : finer->getBoxes())
                 fine.pushBack(b);
-            fine.coarsen(ratio);
+            fine.coarsen(finer->getRatioToCoarserLevel());
             addPeriodicImages_(fine, *level);
-            long r = 1;
-            for (int d = 0; d < dim.getValue(); ++d)
-                r *= ratio[d];
-            p.fine = static_cast<long>(finer->getGlobalNumberOfCells()) / r;
-            p.rdim = r;
+            p.rdim = rdim_(*finer);
+            p.fine = static_cast<long>(finer->getGlobalNumberOfCells()) / p.rdim;
         }
         hier::BoxContainer domain;
         for (auto const& b : level->getPhysicalDomain(hier::BlockId(0)))
@@ -298,7 +314,6 @@ private:
                 outsideJ.grow(nb);
                 mark(outsideJ, mask, 2);
             }
-            hier::BoxContainer tagGrown;
             for (auto it = box.begin(), end = box.end(); it != end; ++it)
             {
                 auto const o = box.offset(*it);
@@ -311,9 +326,10 @@ private:
                 }
                 ++counts[0];
                 counts[1] += mask[o] == 1;
-                tagGrown.pushBack(hier::Box::grow(hier::Box(*it, *it, box.getBlockId()), tb));
+                auto const g = hier::Box::grow(hier::Box(*it, *it, box.getBlockId()), tb) * box;
+                for (auto gi = g.begin(), ge = g.end(); gi != ge; ++gi)
+                    grown[box.offset(*gi)] = 1;
             }
-            mark(tagGrown, grown, 1);
             for (auto g : grown)
                 counts[2] += g;
         }
