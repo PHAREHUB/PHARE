@@ -15,6 +15,7 @@
 
 #include "mpi/mpi_utils.hpp"
 
+#include <cmath>
 #include <map>
 #include <memory>
 #include <optional>
@@ -143,7 +144,8 @@ private:
 
     // Advances id such as times[id] is past timeStamp + timeStep. If there is no such time, id =
     // times.size() on return; returned value true if any encountered id needs action.
-    // requested, if given, is set to the last time that needs action.
+    // requested, if given, keeps the time that needs action nearest to timeStamp: the one this
+    // step stands for, even if a caller's timeStep spans several requested times.
     NO_DISCARD bool needsActionAndAdvance_(std::vector<double> const& times, std::size_t& id,
                                            double const timeStamp, double const timeStep,
                                            std::optional<double>* requested = nullptr) const
@@ -152,7 +154,9 @@ private:
         while (id < times.size() and needsAction_(times[id], timeStamp, timeStep))
         {
             acted = true;
-            if (requested)
+            if (requested
+                and (!*requested
+                     or std::abs(times[id] - timeStamp) < std::abs(**requested - timeStamp)))
                 *requested = times[id];
             ++id;
         }
