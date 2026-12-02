@@ -16,6 +16,8 @@
 
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
+#include "core/def.hpp"
+
 #include "amr/tagging/tag_cells.hpp"
 #include "amr/utilities/scoped_cell_variable.hpp"
 
@@ -145,13 +147,13 @@ public:
         secondsInProbesAndRegrids_ += probe_s + regrid_s;
     }
 
-    std::shared_ptr<SAMRAI::mesh::TagAndInitializeStrategy>
+    NO_DISCARD std::shared_ptr<SAMRAI::mesh::TagAndInitializeStrategy>
     getTagAndInitializeStrategy() const override
     {
         return gridding_->getTagAndInitializeStrategy();
     }
 
-    std::shared_ptr<SAMRAI::hier::PatchHierarchy> getPatchHierarchy() const override
+    NO_DISCARD std::shared_ptr<SAMRAI::hier::PatchHierarchy> getPatchHierarchy() const override
     {
         return gridding_->getPatchHierarchy();
     }
@@ -159,10 +161,13 @@ public:
 private:
     static int rank_() { return SAMRAI::tbox::SAMRAI_MPI::getSAMRAIWorld().getRank(); }
 
-    bool hasFinerLevel_(int const ilvl) const { return ilvl < hierarchy_->getFinestLevelNumber(); }
+    NO_DISCARD bool hasFinerLevel_(int const ilvl) const
+    {
+        return ilvl < hierarchy_->getFinestLevelNumber();
+    }
 
     // the levels probed at an offer: those that have, or may get, a finer level
-    int lastProbed_() const
+    NO_DISCARD int lastProbed_() const
     {
         return std::min(hierarchy_->getFinestLevelNumber(), hierarchy_->getMaxNumberOfLevels() - 2);
     }
@@ -216,8 +221,8 @@ private:
     }
 
     // the coarsest level ilvl whose finer level must be rebuilt: the regrid is rooted there
-    std::optional<int> firstLevelToRebuild_(std::vector<LevelProbe> const& probes,
-                                            int const level_number) const
+    NO_DISCARD std::optional<int> firstLevelToRebuild_(std::vector<LevelProbe> const& probes,
+                                                       int const level_number) const
     {
         for (int ilvl = level_number; ilvl <= lastProbed_(); ++ilvl)
             if (needsRebuild_(ilvl, probes))
@@ -225,7 +230,7 @@ private:
         return std::nullopt;
     }
 
-    bool needsRebuild_(int const ilvl, std::vector<LevelProbe> const& probes) const
+    NO_DISCARD bool needsRebuild_(int const ilvl, std::vector<LevelProbe> const& probes) const
     {
         auto const& probe = probes[ilvl];
         if (ilvl == hierarchy_->getFinestLevelNumber())
@@ -238,18 +243,19 @@ private:
 
     // tags of level ilvl+1 too close to its own edge for level ilvl+2 to cover them: level ilvl+1
     // must grow first
-    bool finerTagsNearTheirEdge_(int const ilvl, std::vector<LevelProbe> const& probes) const
+    NO_DISCARD bool finerTagsNearTheirEdge_(int const ilvl,
+                                            std::vector<LevelProbe> const& probes) const
     {
         return ilvl + 1 <= lastProbed_() and probes[ilvl + 1].taggedNearLevelEdge > 0;
     }
 
-    bool lostMoreThanARegrid_(int const ilvl) const
+    NO_DISCARD bool lostMoreThanARegrid_(int const ilvl) const
     {
         return regridCostKnown_(ilvl) and secondsLostToExcessCells_[ilvl] >= regridCost_[ilvl];
     }
 
     // 0 until the level is first built: the cost is broadcast as a plain double
-    bool regridCostKnown_(int const ilvl) const { return regridCost_[ilvl] > 0; }
+    NO_DISCARD bool regridCostKnown_(int const ilvl) const { return regridCost_[ilvl] > 0; }
 
     // rank 0's value is broadcast at the next offer
     void rememberRegridCost_(int const root, double const regrid_s)
@@ -291,7 +297,7 @@ private:
     }
 
     // substeps of level ilvl per level-0 step: a finer level's dt is its coarser level's / r^2
-    double substeps_(int const ilvl) const
+    NO_DISCARD double substeps_(int const ilvl) const
     {
         double s = 1;
         for (int i = 1; i <= ilvl; ++i)
@@ -314,7 +320,7 @@ private:
     }
 
     // cells of all levels, a level-ilvl cell weighing substeps_(ilvl)
-    double weightedCells_() const
+    NO_DISCARD double weightedCells_() const
     {
         double cells = 0;
         for (int ilvl = 0; ilvl <= hierarchy_->getFinestLevelNumber(); ++ilvl)
@@ -340,8 +346,8 @@ private:
     }
 
     // probes and regrids excluded
-    double secondsPerCellTimeSince_(double const cells, double const time,
-                                    Clock::time_point const now) const
+    NO_DISCARD double secondsPerCellTimeSince_(double const cells, double const time,
+                                               Clock::time_point const now) const
     {
         double const wall = secondsBetween_(lastL0Wall_, now) - secondsInProbesAndRegrids_;
         return wall / (cells * simulatedTimeSinceL0Offer_(time));
@@ -355,7 +361,7 @@ private:
     }
 
     // 0 at the first level-0 offer
-    double simulatedTimeSinceL0Offer_(double const time) const
+    NO_DISCARD double simulatedTimeSinceL0Offer_(double const time) const
     {
         return lastL0Time_ ? time - *lastL0Time_ : 0;
     }
@@ -389,7 +395,7 @@ private:
         return probe;
     }
 
-    LevelRegions regionsSeenFrom_(int const ilvl) const
+    NO_DISCARD LevelRegions regionsSeenFrom_(int const ilvl) const
     {
         using namespace SAMRAI;
         auto const level      = hierarchy_->getPatchLevel(ilvl);
@@ -422,7 +428,7 @@ private:
     }
 
     // on every rank: the global cell count is collective
-    FinerLevelSize finerLevelSize_(int const ilvl) const
+    NO_DISCARD FinerLevelSize finerLevelSize_(int const ilvl) const
     {
         FinerLevelSize size;
         if (hasFinerLevel_(ilvl))
@@ -468,8 +474,8 @@ private:
         probe.cellsInTagBuffer += std::count(inTagBuffer.begin(), inTagBuffer.end(), 1);
     }
 
-    std::vector<Where> whereIsEachCell_(SAMRAI::hier::Box const& box,
-                                        LevelRegions const& regions) const
+    NO_DISCARD std::vector<Where> whereIsEachCell_(SAMRAI::hier::Box const& box,
+                                                   LevelRegions const& regions) const
     {
         std::vector<Where> where(box.size(), Where::insideFiner);
         if (regions.hasFiner)
@@ -545,7 +551,7 @@ private:
     }
 
     // every combination of -1, 0 or +1 period along each periodic direction, except no shift
-    std::vector<SAMRAI::hier::IntVector>
+    NO_DISCARD std::vector<SAMRAI::hier::IntVector>
     periodicShifts_(SAMRAI::hier::PatchLevel const& level) const
     {
         using namespace SAMRAI;
