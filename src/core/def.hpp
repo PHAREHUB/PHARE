@@ -20,7 +20,9 @@
 // more arrays than the compiler checks for overlap at run time: lets it vectorise without those
 // checks. clang's only way to state the independence also requires vectorisation, so there a loop
 // it cannot vectorise is a -Wpass-failed warning.
-#if defined(__clang__)
+#if defined(__INTEL_LLVM_COMPILER)
+#define PHARE_VECTORIZE_IVDEP _Pragma("ivdep") _Pragma("clang loop vectorize(assume_safety)")
+#elif defined(__clang__)
 #define PHARE_VECTORIZE_IVDEP _Pragma("clang loop vectorize(assume_safety)")
 #elif defined(__GNUC__)
 #define PHARE_VECTORIZE_IVDEP _Pragma("GCC ivdep")
