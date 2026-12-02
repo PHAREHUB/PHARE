@@ -9,6 +9,8 @@
 
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
+#include "core/def.hpp"
+
 #include "amr/tagging/tag_cells.hpp"
 #include "amr/utilities/scoped_cell_variable.hpp"
 
@@ -79,7 +81,7 @@ private:
     }
 
     // same-level copies only: no refine operator, as no coarser level is read
-    std::shared_ptr<SAMRAI::xfer::RefineSchedule>
+    NO_DISCARD std::shared_ptr<SAMRAI::xfer::RefineSchedule>
     makeGhostFillSchedule_(std::shared_ptr<SAMRAI::hier::PatchLevel> const& level) const
     {
         SAMRAI::xfer::RefineAlgorithm algorithm;

@@ -59,11 +59,13 @@ TaggerFactory<Model>::make(PHARE::initializer::PHAREDict const& dict)
 
     if constexpr (solver::is_hybrid_model_v<Model>)
     {
-        return makeTagger(dict["hybrid_method"], cppdict::get_value(dict, "hybrid_denoise", 0));
+        return makeTagger(dict["hybrid_method"].template to<std::string>(),
+                          cppdict::get_value(dict, "hybrid_denoise", 0));
     }
     else if constexpr (solver::is_mhd_model_v<Model>)
     {
-        return makeTagger(dict["mhd_method"], cppdict::get_value(dict, "mhd_denoise", 0));
+        return makeTagger(dict["mhd_method"].template to<std::string>(),
+                          cppdict::get_value(dict, "mhd_denoise", 0));
     }
     else
         static_assert(core::dependent_false_v<Model>);
