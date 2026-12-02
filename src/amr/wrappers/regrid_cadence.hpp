@@ -39,6 +39,15 @@
 
 namespace PHARE::amr
 {
+// SAMRAI's TimeRefinementIntegrator never builds levels itself: it calls a
+// mesh::GriddingAlgorithmStrategy, and SAMRAI's own GriddingAlgorithm takes every regrid offer.
+// This class implements that interface around a GriddingAlgorithm (a decorator):
+//   - makeCoarsestLevel, getTagAndInitializeStrategy, getPatchHierarchy: forwarded,
+//   - makeFinerLevel: forwarded, and its duration is the first guess of a regrid's cost,
+//   - regridAllFinerLevels: probes the tags, applies the rules above, then forwards from the
+//     first level that needs a rebuild, or returns and leaves the hierarchy as it is.
+// Used with tagging and regrid="auto" (wrappers/integrator.hpp). Developer guide:
+// dev/tagging_regridding, "Why PHARE wraps SAMRAI's gridding algorithm".
 class RegridCadenceGridding : public SAMRAI::mesh::GriddingAlgorithmStrategy
 {
     using Clock = std::chrono::steady_clock;
