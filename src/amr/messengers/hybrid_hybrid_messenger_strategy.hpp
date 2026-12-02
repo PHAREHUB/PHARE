@@ -726,6 +726,12 @@ namespace amr
             auto const& coarseLevel      = hierarchy->getPatchLevel(levelNumber - 1);
             refluxSchedules[levelNumber] = RefluxAlgo.createSchedule(coarseLevel, level);
 
+            // a first level above another model: the coarser hybrid level has another messenger,
+            // the patch ghosts of the E refluxed onto it are refilled here, as for its own levels
+            if (levelNumber == firstLevel_ and firstLevel_ != rootLevelNumber)
+                patchGhostRefluxedSchedules[levelNumber - 1]
+                    = PatchGhostRefluxedAlgo.createSchedule(coarseLevel);
+
             if (sourced_(levelNumber))
                 sourcedGhostPartNewSchedules_[levelNumber]
                     = makeSourcedGhostPartSchedule_(sourcedGhostPartNewAlgo_, hierarchy, level);
