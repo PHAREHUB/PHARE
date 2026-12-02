@@ -399,6 +399,13 @@ namespace solver
             // recursive coarse interpolation. Each messenger works out what is stale.
             for (auto ilvl = 0; ilvl <= hierarchy->getFinestLevelNumber(); ++ilvl)
                 getMessengerWithCoarser_(ilvl).onHierarchyChanged(hierarchy, ilvl);
+
+            // levels above the finest were removed: their schedules would keep them alive. SAMRAI
+            // also calls processLevelBeforeRemoval (StandardTagAndInitStrategy) just before it
+            // removes a level, which could do this too; here it sits with the other stale
+            // schedules, whatever removed the level.
+            for (auto ilvl = hierarchy->getFinestLevelNumber() + 1; ilvl < nbrOfLevels_; ++ilvl)
+                getMessengerWithCoarser_(ilvl).removeLevel(ilvl);
         }
 
 

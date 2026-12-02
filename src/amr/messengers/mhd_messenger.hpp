@@ -268,6 +268,16 @@ namespace amr
         }
 
 
+        void removeLevel(int const levelNumber) override
+        {
+            sameLevelBuiltOn_.erase(levelNumber);
+            interLevelBuiltOn_.erase(levelNumber);
+            removeInterLevelSchedules_(levelNumber);
+            patchGhostRefluxedSchedules_.erase(levelNumber);
+            pendingGhostRefills_.erase(levelNumber);
+        }
+
+
         void regrid(hierarchy_ptr const& hierarchy, int const levelNumber,
                     level_ptr const& oldLevel, IPhysicalModel& model,
                     double const initDataTime) override

@@ -64,6 +64,8 @@ namespace amr
         {
         }
 
+        void removeLevel(int const /*levelNumber*/) override {}
+
         std::unique_ptr<IMessengerInfo> emptyInfoFromCoarser() override
         {
             return std::make_unique<MHDMessengerInfo>();

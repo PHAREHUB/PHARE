@@ -125,6 +125,11 @@ namespace amr
             strat_->onHierarchyChanged(hierarchy, levelNumber);
         }
 
+        /**
+         * @brief see IMessenger::removeLevel
+         */
+        void removeLevel(int const levelNumber) override { strat_->removeLevel(levelNumber); }
+
 
 
         /**
