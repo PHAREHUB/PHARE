@@ -66,9 +66,23 @@ namespace amr
     {
         bool mhdHall = false; //!< the MHD levels solve Hall MHD
 
+        //! the resistivities of the Ohm's law of the hybrid levels (simulation/algo/ohm)
+        double hybridEta             = 0.;
+        double hybridNu              = 0.;
+        core::HyperMode hybridNuMode = core::HyperMode::constant;
+
+        core::OhmInfo hybridOhm() const { return {hybridEta, hybridNu, hybridNuMode}; }
+
         static MHDHybridConfig FROM(PHARE::initializer::PHAREDict const& dict)
         {
-            return {.mhdHall = cppdict::get_value(dict, "simulation/algo/fv_method/hall", false)};
+            auto const& simulation = dict["simulation"];
+            bool const hasOhm = simulation.contains("algo") and simulation["algo"].contains("ohm");
+            auto const ohm    = hasOhm ? core::OhmInfo::FROM(simulation["algo"]["ohm"])
+                                       : core::OhmInfo{0., 0., core::HyperMode::constant};
+            return {.mhdHall   = cppdict::get_value(dict, "simulation/algo/fv_method/hall", false),
+                    .hybridEta = ohm.eta,
+                    .hybridNu  = ohm.nu,
+                    .hybridNuMode = ohm.hyper_mode};
         }
     };
 
@@ -88,10 +102,12 @@ namespace amr
      *   creation, the cells new to the level at regrid, and the level ghost cells for the old
      *   and new level ghost particles of each coarse step;
      * - the hybrid E is refined, as between two hybrid levels, from an E the last MHD level holds
-     *   in the hybrid form (the "mirror"): the hybrid Ohm's law evaluated on its state
-     *   (OhmFromFluid), at the start and at the end of its step. The level ghosts of E are
-     *   interpolated linearly in time between the two, and the whole E of a new level, or where
-     *   the level is new at regrid, is refined from the one at the time of the fill.
+     *   in the hybrid form (the "mirror"): the hybrid Ohm's law, with the resistive and
+     *   hyper-resistive terms of the hybrid levels, evaluated on its state (OhmFromFluid), at the
+     *   start and at the end of its step. The Hall term is in it only if the MHD levels solve
+     *   Hall MHD. The level ghosts of E are interpolated linearly in time between the two, and
+     *   the whole E of a new level, or where the level is new at regrid, is refined from the one
+     *   at the time of the fill.
      * Same-level communications are those of two hybrid levels.
      *
      * The fills of the finer hybrid levels, between two hybrid levels, read below the first
@@ -180,6 +196,7 @@ namespace amr
             , hybBoundaryManager_{hybridModel.boundaryManager}
             , firstLevel_{firstLevel}
             , mhdHall_{config.mhdHall}
+            , hybridOhm_{config.hybridOhm()}
             , electrons_{hybridModel.state.electrons}
             , rho_{mhdModel.state.rho.name(), core::MHDQuantity::Scalar::rho}
             , rhoV_{mhdModel.state.rhoV.name(), core::MHDQuantity::Vector::rhoV}
@@ -1107,9 +1124,9 @@ namespace amr
                     auto const onPatch   = mhdRM_->setOnPatch(*patch, rho, rhoV, B);
                     auto const hybLayout = layoutFromPatch<GridLayoutT>(*patch);
                     auto const mhdLayout = layoutFromPatch<MHDLayout>(*patch);
-                    MHDLevelOhm{hybLayout, mhdLayout, spawn_->chargePerMass(),
-                                mhdHall_}(rho, rhoV, B, Bh, mirrorJ_, mirrorNe_, mirrorVe_,
-                                          mirrorPressureTerm_, pressureTerm, E);
+                    MHDLevelOhm{hybLayout, mhdLayout, spawn_->chargePerMass(), mhdHall_,
+                                hybridOhm_}(rho, rhoV, B, Bh, mirrorJ_, mirrorNe_, mirrorVe_,
+                                            mirrorPressureTerm_, pressureTerm, E);
                     hybRM_->setTime(Bh, *patch, time);
                     hybRM_->setTime(E, *patch, time);
                 }
@@ -1768,6 +1785,7 @@ namespace amr
         std::shared_ptr<HybBoundaryMan> hybBoundaryManager_;
         int const firstLevel_;
         bool const mhdHall_;
+        core::OhmInfo const hybridOhm_;
         ElectronsT const& electrons_; //!< the hybrid electron closure
 
         // the shadow: views of the MHD model's conserved state, allocated on this level

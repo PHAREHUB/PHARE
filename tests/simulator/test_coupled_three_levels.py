@@ -215,11 +215,13 @@ class CoupledThreeLevelsTest(unittest.TestCase):
     def check_mirror(self, dw):
         """the end-of-step mirror of level 0 is the formula on the state level 0 holds"""
         pops = cu.populations(20)
+        sim = self.simulator.simulation
         states, mirrors = cu.mhd_state(dw, 0), mirror_E(dw, "end")
         self.assertEqual(len(states), len(mirrors))
         maxdiff = 0.0
         for state, mirror in zip(states, mirrors):
-            for c, values in formula(state, pops, *cu.dl).items():
+            ohm = (sim.resistivity, sim.hyper_resistivity)
+            for c, values in formula(state, pops, *cu.dl, *ohm).items():
                 for (i, j), value in values.items():
                     maxdiff = max(maxdiff, abs(mirror[c].at(i, j) - value))
         self.assertLess(maxdiff, 1e-12)

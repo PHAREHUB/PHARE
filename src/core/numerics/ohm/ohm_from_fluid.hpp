@@ -18,22 +18,29 @@ namespace PHARE::core
  * @brief The electric field of the hybrid model's Ohm's law, evaluated from a fluid (MHD) state.
  *
  * A hybrid level above an MHD level takes its level ghost E from the MHD level. That E is the
- * one the hybrid Ohm would give for the MHD state:
+ * one the hybrid Ohm (ohm.hpp), with the resistivities of the hybrid levels, would give for the
+ * MHD state:
  *
- *     E = -Ve x B - grad(Pe) / ne,    Ve = V - J / ne (Hall MHD),    Ve = V (ideal MHD),
+ *     E = -Ve x B - grad(Pe) / ne + eta J - nu laplacian(J),
+ *     Ve = V - J / ne (Hall MHD),    Ve = V (ideal MHD),
  *
  * with V = rhoV / rho, ne the electron density, equal to the ion charge density: ne = c rho, c
- * the charge per unit mass of the ion mix, and J = curl B. It is written on the hybrid layout of
- * the patch, on the domain edges of E, by the hybrid Ohm (no resistive term), from:
+ * the charge per unit mass of the ion mix, and J = curl B. With an ideal MHD fluid the Hall term
+ * is left out, the resistive and hyper-resistive terms are kept. With the spatial hyper-resistive
+ * mode, nu is scaled as the hybrid Ohm does it, by (|B| / (ne + 0.1) + 1) / 4^l, l the number of
+ * the level the law is evaluated on (the MHD level).
+ *
+ * It is written on the hybrid layout of the patch, on the domain edges of E, by the hybrid Ohm,
+ * from:
  * - B: the MHD B, same Yee staggering, copied on the hybrid ghost box;
  * - ne and Ve on the hybrid moment nodes: rho and rhoV are cell centred, a node takes the mean
  *   of the 2^dim cells around it, then V = mean(rhoV) / mean(rho);
  * - the pressure term, given by the caller on the E edges from ne (the hybrid electron
  *   closure, see pressure_term.hpp);
- * - J (Hall only): the hybrid Ampere on the domain grown by one, projected onto the nodes as the
- *   hybrid electron flux does.
+ * - J: the hybrid Ampere on the domain grown by one, the cells the laplacian of J on the domain
+ *   edges reads; for the Hall term, projected onto the nodes as the hybrid electron flux does.
  * The fluid state is read around the domain: rho and rhoV one cell out, B over the hybrid ghost
- * box, so its ghosts must be filled.
+ * box (J on the domain grown by one reads B two cells out), so its ghosts must be filled.
  */
 template<typename HybridLayout, typename FluidLayout>
 class OhmFromFluid
@@ -46,12 +53,17 @@ class OhmFromFluid
                   "the fluid B must cover the hybrid ghost box");
 
 public:
+    /**
+     * @param hall whether the fluid model is Hall MHD: Ve = V - J / ne, else Ve = V
+     * @param ohmInfo the resistivities of the hybrid Ohm's law
+     */
     OhmFromFluid(HybridLayout const& hybridLayout, FluidLayout const& fluidLayout,
-                 double const chargePerMass, bool const hall)
+                 double const chargePerMass, bool const hall, OhmInfo const& ohmInfo)
         : hybridLayout_{hybridLayout}
         , fluidLayout_{fluidLayout}
         , chargePerMass_{chargePerMass}
         , hall_{hall}
+        , ohmInfo_{ohmInfo}
     {
     }
 
@@ -68,12 +80,10 @@ public:
                     PressureTermFn&& pressureTermFn, VecField& E) const
     {
         copyB_(B, Bh);
-        if (hall_)
-            Ampere<HybridLayout, AmpereBox{AmpereMode::GrownPhysical, 1}>{hybridLayout_}(Bh, J);
+        Ampere<HybridLayout, AmpereBox{AmpereMode::GrownPhysical, 1}>{hybridLayout_}(Bh, J);
         nodeMoments_(rho, rhoV, J, ne, Ve);
         pressureTermFn(hybridLayout_, ne, pressureTerm);
-        Ohm<HybridLayout>{OhmInfo{0., 0., HyperMode::constant}, hybridLayout_}(ne, Ve, pressureTerm,
-                                                                               Bh, J, E);
+        Ohm<HybridLayout>{ohmInfo_, hybridLayout_}(ne, Ve, pressureTerm, Bh, J, E);
     }
 
 private:
@@ -156,6 +166,7 @@ private:
     FluidLayout fluidLayout_;
     double chargePerMass_;
     bool hall_;
+    OhmInfo ohmInfo_;
 };
 
 } // namespace PHARE::core

@@ -29,6 +29,9 @@ ph.Simulation(
     riemann="Rusanov",
     mhd_timestepper="TVDRK3",
     hall=True,
+    # the Ohm's law of the hybrid level, which the E of the MHD level takes too
+    resistivity=0.05,
+    hyper_resistivity=0.01,
 )
 
 
