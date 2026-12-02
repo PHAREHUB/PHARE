@@ -73,7 +73,7 @@ One step, four stages
   (:src:`src/amr/solvers/solver_ppc.hpp#L588-L662`).
 * Predictor 2 uses the predicted moments; corrector uses those of push 2
   (``predictor2_``, ``corrector_``, :src:`src/amr/solvers/solver_ppc.hpp#L447-L530`).
-* After each push: border sums, level ghost Old/New, totals (:doc:`/dev/moments`);
+* After each push: level ghost Old/New, border sums, totals (:doc:`/dev/moments`);
   after push 2 only: neighbours grab the leavers (:doc:`/dev/grabbing_particles`).
 
 The tricks

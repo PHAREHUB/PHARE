@@ -84,8 +84,8 @@ regrid becomes the root, so all finer levels are rebuilt with it.
   level j+1, the tags in level j's nesting zone, and the cells a fresh regrid would cover
   (:src:`src/amr/wrappers/regrid_cadence.hpp#L230-L328`).
 * **Edge**: a tag of level j outside level j+1. **Ratchet**: a tag of level j+1 too
-  close to level j's edge, so level j must grow first. A level with no tag left loses
-  its finer level; tags on the finest level create a new one
+  close to level j+1's own edge for level j+2 to cover it, so level j+1 must grow first. A level with no tag left loses
+  its finer level; tags on the finest level create a new one, if ``max_nbr_levels`` allows it
   (:src:`src/amr/wrappers/regrid_cadence.hpp#L133-L144`).
 * **Cost**: the time spent since the last rebuild on the cells of level j+1 beyond what
   a fresh regrid would give, against the measured time of a regrid rooted at j, × 1.25

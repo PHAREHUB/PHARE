@@ -130,8 +130,9 @@ Hybrid level; predictor 1, predictor 2, corrector are the solver stages
      - summed across patch borders, plus level ghost particles
      - after each push (:doc:`/dev/moments`)
    * - total charge density, flux
-     - **never filled**: computed on every node from the summed population moments
-     - after each push
+     - computed on every node from the summed population moments; charge density patch
+       ghosts filled again after synchronization (``postSynchronize``)
+     - after each push; after synchronization
 
 Functions: :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L357-L459`.
 MHD levels fill their state this way (``fillStateGhosts``,
