@@ -78,11 +78,11 @@ regrid becomes the root, so all finer levels are rebuilt with it.
 
 * ``regridAllFinerLevels`` first probes levels k to finest, then picks the root, then
   calls SAMRAI's ``GriddingAlgorithm`` from that root or returns
-  (:src:`src/amr/wrappers/regrid_cadence.hpp#L121-L146`).
+  (:src:`src/amr/wrappers/regrid_cadence.hpp#L123-L148`).
 * ``probe_`` tags level j into a scratch variable with PHARE's own
   ``applyGradientDetector`` (denoise included) and counts, over all ranks, the tags outside
   level j+1, the tags in level j's nesting zone, and the cells a fresh regrid would cover
-  (:src:`src/amr/wrappers/regrid_cadence.hpp#L373-L390`, :src:`src/amr/wrappers/regrid_cadence.hpp#L446-L469`).
+  (:src:`src/amr/wrappers/regrid_cadence.hpp#L383-L400`, :src:`src/amr/wrappers/regrid_cadence.hpp#L456-L479`).
 
 The five rules below decide each pair (level j, level j+1). Rules 1 to 4 are counts of
 tags: they fire as soon as the tags ask for another hierarchy. Rule 5 is a balance of
@@ -139,8 +139,8 @@ are not.
 
 **1. Edge: a tag outside level j+1.** These cells need refinement and have none: rebuild at
 once. Typical case: a structure moves or grows out of its refined region. ``probe_`` counts
-them as ``taggedOutsideFiner`` (:src:`src/amr/wrappers/regrid_cadence.hpp#L483-L489`,
-:src:`src/amr/wrappers/regrid_cadence.hpp#L464-L465`).
+them as ``taggedOutsideFiner`` (:src:`src/amr/wrappers/regrid_cadence.hpp#L493-L499`,
+:src:`src/amr/wrappers/regrid_cadence.hpp#L474-L475`).
 
 .. plot::
    :include-source: false
@@ -173,8 +173,8 @@ margin of level j+1, however it is rebuilt, so rebuilding from j+1 cannot help: 
 is counted apart (``taggedNearLevelEdge``) and does not count as an edge tag of level j+1. In a regrid
 rooted at j, SAMRAI keeps the tag, builds level j+2 over it, then tags level j under level j+2
 plus its nesting buffer, so level j+1 grows around it in the same rebuild
-(:src:`src/amr/wrappers/regrid_cadence.hpp#L491-L502`,
-:src:`src/amr/wrappers/regrid_cadence.hpp#L239-L244`). Only offers from level j or a
+(:src:`src/amr/wrappers/regrid_cadence.hpp#L501-L512`,
+:src:`src/amr/wrappers/regrid_cadence.hpp#L244-L250`). Only offers from level j or a
 coarser level see this rule: an offer from level j+1 cannot rebuild level j+1, so the tag
 waits for the next one from level j.
 
@@ -195,7 +195,7 @@ waits for the next one from level j.
 
 **3. No tag left on level j, while level j+1 exists.** With no tag, SAMRAI builds no level
 j+1, so it disappears with every finer level. Typical case: the structure has smoothed out
-(:src:`src/amr/wrappers/regrid_cadence.hpp#L235`).
+(:src:`src/amr/wrappers/regrid_cadence.hpp#L240`).
 
 .. plot::
    :include-source: false
@@ -217,7 +217,7 @@ j+1, so it disappears with every finer level. Typical case: the structure has sm
 
 **4. Tags on the finest level.** Nothing finer covers them: rebuild, and SAMRAI creates level
 j+1 over them, unless the hierarchy already has ``max_nbr_levels`` levels
-(:src:`src/amr/wrappers/regrid_cadence.hpp#L231-L232`, :src:`src/amr/wrappers/regrid_cadence.hpp#L164-L168`).
+(:src:`src/amr/wrappers/regrid_cadence.hpp#L236-L237`, :src:`src/amr/wrappers/regrid_cadence.hpp#L169-L173`).
 
 .. plot::
    :include-source: false
@@ -263,24 +263,24 @@ stay silent, yet level j+1 still has the size its larger tagged region once need
   level j+1 (in level-j cells) over the cells within ``tag_buffer`` of a tag, the size a
   fresh regrid gives for those tags. A finer level rebuilt with it gets its ratio at its
   next offer, from new tags
-  (:src:`src/amr/wrappers/regrid_cadence.hpp#L178-L194`,
-  :src:`src/amr/wrappers/regrid_cadence.hpp#L274-L281`).
+  (:src:`src/amr/wrappers/regrid_cadence.hpp#L183-L199`,
+  :src:`src/amr/wrappers/regrid_cadence.hpp#L280-L287`).
 * **The bill.** At each offer, excess = ``finerSize − ratio × cellsInTagBuffer`` level-j cells, counted as
   level j+1 cells (× r\ :sup:`dim`) and weighted by level j+1's sub-steps per level-0 step,
   by the measured time per cell and per unit of simulated time, and by the simulated time
   elapsed.
   The sum is signed, so that probe noise cancels, and floored at 0, so that no credit piles
-  up (:src:`src/amr/wrappers/regrid_cadence.hpp#L196-L216`).
+  up (:src:`src/amr/wrappers/regrid_cadence.hpp#L201-L221`).
 * **The price.** The measured time of one regrid rooted at j, × 1.25 for the work after the
   call (new schedules, first sub-steps), smoothed over past regrids (0.8 old, 0.2 new); it starts
   from the time the level took to be created, which fades out over the regrids
-  (:src:`src/amr/wrappers/regrid_cadence.hpp#L111-L118`,
-  :src:`src/amr/wrappers/regrid_cadence.hpp#L79-L84`, :src:`src/amr/wrappers/regrid_cadence.hpp#L254-L260`). Rebuild when the bill reaches the
-  price (:src:`src/amr/wrappers/regrid_cadence.hpp#L246-L249`); the bill restarts at 0 (:src:`src/amr/wrappers/regrid_cadence.hpp#L262-L272`).
+  (:src:`src/amr/wrappers/regrid_cadence.hpp#L113-L120`,
+  :src:`src/amr/wrappers/regrid_cadence.hpp#L81-L86`, :src:`src/amr/wrappers/regrid_cadence.hpp#L260-L266`). Rebuild when the bill reaches the
+  price (:src:`src/amr/wrappers/regrid_cadence.hpp#L252-L255`); the bill restarts at 0 (:src:`src/amr/wrappers/regrid_cadence.hpp#L268-L278`).
 * **Why not trim at once.** A regrid costs more than a few steps on a slightly too large level.
 * **Time, not steps.** The time per cell is measured per unit of simulated time, so the rule
   holds with an adaptive time step; rank 0 broadcasts its timings so that all ranks decide
-  alike (:src:`src/amr/wrappers/regrid_cadence.hpp#L325-L371`). Both numbers are measured on
+  alike (:src:`src/amr/wrappers/regrid_cadence.hpp#L335-L381`). Both numbers are measured on
   the machine running, so two identical runs may trim at different steps; rules 1 to 4
   cannot differ that way.
 
@@ -324,11 +324,11 @@ cell counts 4 and stays. The lone tag counts 1 and is removed (red).
 * ``TagFilter::operator()`` copies the tags into a scratch variable with one ghost cell,
   fills the ghosts from the other patches of the level with a cached same-level schedule,
   then clears every tag with fewer than ``minTaggedAround`` tagged cells in its
-  :math:`3^{dim}` block (:src:`src/amr/tagging/tag_filter.hpp#L35-L45`,
-  :src:`src/amr/tagging/tag_filter.hpp#L58-L123`).
+  :math:`3^{dim}` block (:src:`src/amr/tagging/tag_filter.hpp#L37-L47`,
+  :src:`src/amr/tagging/tag_filter.hpp#L60-L125`).
 * ``Tagger`` carries it as ``minTaggedAround``, read by the factory from ``hybrid_denoise`` /
   ``mhd_denoise``, written by pyphare with per-model defaults
-  (:src:`src/amr/tagging/tagger_factory.hpp#L43-L67`,
+  (:src:`src/amr/tagging/tagger_factory.hpp#L43-L68`,
   :src:`pyphare/pyphare/pharein/tagging.py#L66-L69`).
 
 Buffer and cluster
@@ -376,12 +376,12 @@ Schematic, not the output of a run: the real boxes depend on the clustering algo
 The taggers
 -----------
 
-* ``Tagger`` is the interface (:src:`src/amr/tagging/tagger.hpp#L11-L32`);
+* ``Tagger`` is the interface (:src:`src/amr/tagging/tagger.hpp#L12-L33`);
   ``ConcreteTagger::tag`` hands the patch to a ``TaggerStrategy``
   (:src:`src/amr/tagging/concrete_tagger.hpp#L56-L67`).
 * ``TaggerFactory`` picks the strategy from ``method``: ``"default"``,
   ``"lohner-per-direction"``, ``"lohner-cross-derivatives"`` or ``"gradient-scale"``
-  (:src:`src/amr/tagging/tagger_factory.hpp#L33-L72`). To add a criterion, write a new
+  (:src:`src/amr/tagging/tagger_factory.hpp#L33-L74`). To add a criterion, write a new
   strategy and select it there.
 * All four derive from ``PerQuantityTaggerStrategy``: each tagged quantity has its own
   threshold, and a cell is tagged if the indicator of at least one quantity exceeds it
@@ -536,7 +536,7 @@ border whose neighbours sit in the next patch: the result would change with the 
 balance.
 
 **Fix.** The count reads a one-ghost copy of the tags filled by a same-level schedule
-(:src:`src/amr/tagging/tag_filter.hpp#L58-L89`). :pr:`1626`.
+(:src:`src/amr/tagging/tag_filter.hpp#L60-L91`). :pr:`1626`.
 
 A cached schedule keeps its level alive
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -547,7 +547,7 @@ on that level number, or to the end of the run; a ``weak_ptr`` key would not fre
 
 **Fix.** ``resetHierarchyConfiguration`` calls ``TagFilter::onHierarchyChanged``, which drops
 the schedules of rebuilt or removed levels
-(:src:`src/amr/tagging/tag_filter.hpp#L47-L55`,
+(:src:`src/amr/tagging/tag_filter.hpp#L49-L57`,
 :src:`src/amr/multiphysics_integrator.hpp#L398`). :pr:`1626`.
 
 .. note:: Known issue
