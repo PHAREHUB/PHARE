@@ -243,17 +243,24 @@ read from ``pyphare/pharein/simulation.py``.
        over two cells, relative to 1 + the jump over one cell. Values are in
        code units, so the threshold is relative to a field of order 1. Lower
        value, more cells tagged, larger fine regions.
-     - 0.1. No check in Python.
+     - 0.1. Must be a number, otherwise ``TypeError``.
    * - ``tagging``
      - ``"tagging"`` only. Dictionary choosing the criterion and the tagged
-       quantities, each with its own threshold. See :doc:`amr_tagging`.
+       quantities, each with its own threshold, and ``"denoise"``, which
+       removes isolated tags. See :doc:`amr_tagging`.
      - None: the default criterion on the magnetic field, with
-       ``tagging_threshold``. Giving it with ``"boxes"`` is an error.
+       ``tagging_threshold``; ``"denoise"`` 2 / 4 / 7 in 1D / 2D / 3D on
+       hybrid levels, 0 on MHD levels. Giving it with ``"boxes"`` is an error.
    * - ``tag_buffer``
      - ``"tagging"`` only. Number of cells added around each tagged cell
        before the fine patches are built. Larger value, wider fine regions
        around the tagged cells.
      - 1. No check in Python.
+   * - ``regrid``
+     - ``"tagging"`` only. ``"always"``: the finer levels are rebuilt every
+       2 steps of their parent level. ``"auto"``: they are rebuilt only when
+       the tags need it. See :doc:`amr_tagging`.
+     - ``"auto"``. Anything else raises ``ValueError``.
    * - ``clustering``
      - How the tagged cells are grouped into patches: ``"tile"`` (SAMRAI's
        tile clustering) or ``"berger"`` (the Berger-Rigoutsos algorithm).

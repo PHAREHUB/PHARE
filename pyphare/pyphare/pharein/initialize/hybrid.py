@@ -8,6 +8,10 @@ def populateDict(sim):
         dp.add_string(
             "simulation/AMR/refinement/tagging/hybrid_method", sim.tagging.method
         )
+        dp.add_int(
+            "simulation/AMR/refinement/tagging/hybrid_denoise",
+            sim.tagging.denoise_for("hybrid", sim.ndim),
+        )
 
     dp.add_string("simulation/algo/ion_updater/pusher/name", sim.particle_pusher)
 
