@@ -1076,7 +1076,8 @@ namespace solver
             auto& fineModel   = getModel_(fineLevelNumber);
             auto& solver      = getSolver_(iLevel);
 
-            MessengerRegistration::registerQuantities(messenger, coarseModel, fineModel, solver);
+            MessengerRegistration::registerQuantities(messenger, coarseModel, fineModel, solver,
+                                                      &getSolver_(coarseLevelNumber));
         }
 
 

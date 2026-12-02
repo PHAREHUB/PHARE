@@ -375,7 +375,24 @@ namespace amr
                     double const syncTime) override
         {
             refluxSchedules_.at(fineLevelNumber)->coarsenData();
-            patchGhostRefluxedSchedules_.at(coarserLevelNumber)->fillData(syncTime);
+            refillRefluxedPatchGhosts(coarserLevelNumber, syncTime);
+        }
+
+        /**
+         * @brief A schedule coarsening, from `fineLevel` onto the fluxes and E of the MHD
+         * `coarseLevel` its time step is redone with, the flux sums and E sum `fineLevel` holds
+         * under the names of the MHD solver's flux sums, as the reflux between two MHD levels.
+         * For a finer level of another model that hands its fluxes back in this form.
+         */
+        auto makeRefluxSchedule(level_ptr const& coarseLevel, level_ptr const& fineLevel)
+        {
+            return refluxAlgo_.createSchedule(coarseLevel, fineLevel);
+        }
+
+        //! the patch ghosts of the fluxes and E of `levelNumber` after a reflux onto it
+        void refillRefluxedPatchGhosts(int const levelNumber, double const time)
+        {
+            patchGhostRefluxedSchedules_.at(levelNumber)->fillData(time);
         }
 
         void postSynchronize(IPhysicalModel& model, level_t& level, double const time) override
