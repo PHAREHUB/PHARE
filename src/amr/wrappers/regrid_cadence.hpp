@@ -296,7 +296,11 @@ private:
         return cells;
     }
 
-    // substeps of level ilvl per level-0 step: a finer level's dt is its coarser level's / r^2
+    // substeps of level ilvl per level-0 step, with the ratio the integrator's getMaxFinerLevelDt
+    // uses: dt_finer = dt_coarser / r^2 (whistler waves, dt ~ dx^2) for every model, MHD without
+    // Hall included (#1274). Exact in constant time stepping; in adaptive time stepping SAMRAI
+    // applies that ratio only when it creates a level, then each level takes its own stable dt,
+    // so this is an estimate (an ideal MHD level may take fewer substeps)
     NO_DISCARD double substeps_(int const ilvl) const
     {
         double s = 1;
