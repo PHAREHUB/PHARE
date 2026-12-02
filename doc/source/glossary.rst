@@ -180,6 +180,16 @@ Mesh and adaptive mesh refinement
       Rebuilding the finer levels from the tagged cells, so that refined
       regions follow the solution.
 
+   regrid offer
+      A point of the run where SAMRAI's time integrator proposes to rebuild the
+      levels finer than a given level: every second step of that level, for an
+      even refinement ratio. See :doc:`/dev/tagging_regridding`.
+
+   gridding algorithm
+      The SAMRAI object that builds and rebuilds the levels of the patch
+      hierarchy from the tagged cells. SAMRAI's time integrator calls it only
+      through an interface, so PHARE can wrap it. See :ref:`dev-regrid-wrapper`.
+
    fill pattern
       A rule that decides which values a data copy between patches may write.
       See :doc:`/dev/fill_patterns`.
