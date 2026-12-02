@@ -411,6 +411,7 @@ namespace solver
             for (auto ilvl = hierarchy->getFinestLevelNumber() + 1; ilvl < nbrOfLevels_; ++ilvl)
                 getMessengerWithCoarser_(ilvl).removeLevel(ilvl);
 
+            tagFilter_.onHierarchyChanged(*hierarchy);
             core::clean_scratch<double>();
         }
 
