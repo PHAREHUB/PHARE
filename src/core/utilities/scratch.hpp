@@ -85,17 +85,6 @@ void clean_scratch() noexcept
     (clean.template operator()<Ts>(), ...);
 }
 
-
-// values of T allocated in this thread's pool
-template<typename T>
-std::size_t scratch_capacity() noexcept
-{
-    std::size_t capacity = 0;
-    for (auto const& buffer : detail::scratch_pool<T>)
-        capacity += buffer.capacity;
-    return capacity;
-}
-
 } // namespace PHARE::core
 
 #endif /* PHARE_CORE_UTILITIES_SCRATCH_HPP */

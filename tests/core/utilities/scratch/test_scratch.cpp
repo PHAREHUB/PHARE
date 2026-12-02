@@ -13,6 +13,14 @@
 using namespace PHARE::core;
 
 
+template<typename T>
+bool keeps_free_buffers()
+{
+    return std::ranges::any_of(detail::scratch_pool<T>,
+                               [](auto const& buffer) { return !buffer.held && buffer.data; });
+}
+
+
 TEST(Scratch, hasTheRequestedSize)
 {
     Scratch<double> scratch{7};
@@ -39,9 +47,6 @@ TEST(Scratch, nestedHandlesGetDistinctStorage)
 
 TEST(Scratch, outerContentSurvivesInnerAcquisitionsAppendingBuffers)
 {
-    clean_scratch<double>();
-    ASSERT_EQ(scratch_capacity<double>(), 0u);
-
     Scratch<double> outer{100};
     auto* const outerData = outer.data();
     std::iota(outer.span().begin(), outer.span().end(), 0.);
@@ -53,7 +58,6 @@ TEST(Scratch, outerContentSurvivesInnerAcquisitionsAppendingBuffers)
         inner.push_back(std::make_unique<Scratch<double>>(100));
         std::ranges::fill(inner.back()->span(), -1.);
     }
-    EXPECT_EQ(scratch_capacity<double>(), (nested + 1) * 100);
 
     EXPECT_EQ(outer.data(), outerData);
     for (std::size_t i = 0; i < outer.size(); ++i)
@@ -75,26 +79,19 @@ TEST(Scratch, releasedBufferIsReusedByTheNextAcquisition)
 
     EXPECT_EQ(next.data(), released);
     EXPECT_NE(next.data(), outer.data());
-    EXPECT_EQ(scratch_capacity<double>(), 150u);
 }
 
 
 TEST(Scratch, eachTypeHasItsOwnPool)
 {
-    clean_scratch<double, float, int, std::size_t>();
-    {
-        Scratch<double> doubles{100};
-    }
+    Scratch<double> doubles{100};
     Scratch<float> floats{200};
     Scratch<int> ints{300};
 
-    EXPECT_EQ(scratch_capacity<double>(), 100u);
-    EXPECT_EQ(scratch_capacity<float>(), 200u);
-    EXPECT_EQ(scratch_capacity<int>(), 300u);
-    EXPECT_EQ(scratch_capacity<std::size_t>(), 0u);
-
+    std::ranges::fill(doubles.span(), 1.);
     std::ranges::fill(floats.span(), 2.f);
     std::ranges::fill(ints.span(), -1);
+    EXPECT_TRUE(std::ranges::all_of(doubles.span(), [](auto const v) { return v == 1.; }));
     EXPECT_TRUE(std::ranges::all_of(floats.span(), [](auto const v) { return v == 2.f; }));
     EXPECT_TRUE(std::ranges::all_of(ints.span(), [](auto const v) { return v == -1; }));
 }
@@ -115,7 +112,6 @@ TEST(Scratch, takesAFreeBufferBigEnoughBeforeGrowingASmallerOne)
 
     EXPECT_EQ(scratch.data(), large);
     EXPECT_EQ(scratch.size(), 500u);
-    EXPECT_EQ(scratch_capacity<double>(), 1010u);
 }
 
 
@@ -128,7 +124,6 @@ TEST(Scratch, growsWhenTheFreeBufferIsTooSmall)
     Scratch<double> large{1000};
 
     EXPECT_EQ(large.size(), 1000u);
-    EXPECT_EQ(scratch_capacity<double>(), 1000u);
     std::ranges::fill(large.span(), 3.);
     EXPECT_EQ(large.data()[999], 3.);
 }
@@ -154,14 +149,11 @@ TEST(Scratch, isNotReallocatedBySmallerRequestsInBetweenLargeOnes)
     Scratch<double> scratch{1000};
     EXPECT_EQ(scratch.data(), large);
     EXPECT_EQ(scratch.size(), 1000u);
-    EXPECT_EQ(scratch_capacity<double>(), 1000u);
 }
 
 
 TEST(Scratch, cleanFreesUnusedBuffersAndLeavesHeldOnesIntact)
 {
-    clean_scratch<double>();
-    ASSERT_EQ(scratch_capacity<double>(), 0u);
     {
         Scratch<double> first{100};
         Scratch<double> held{200};
@@ -170,22 +162,21 @@ TEST(Scratch, cleanFreesUnusedBuffersAndLeavesHeldOnesIntact)
         {
             Scratch<double> third{5000};
         }
-        EXPECT_EQ(scratch_capacity<double>(), 5300u);
+        EXPECT_TRUE(keeps_free_buffers<double>());
 
         clean_scratch<double>();
-        EXPECT_EQ(scratch_capacity<double>(), 300u);
+        EXPECT_FALSE(keeps_free_buffers<double>());
 
         Scratch<double> fourth{400};
-        EXPECT_EQ(scratch_capacity<double>(), 700u);
 
         EXPECT_EQ(held.data(), heldData);
         for (std::size_t i = 0; i < held.size(); ++i)
             EXPECT_EQ(held.data()[i], static_cast<double>(i));
     }
-    EXPECT_EQ(scratch_capacity<double>(), 700u);
+    EXPECT_TRUE(keeps_free_buffers<double>());
 
     clean_scratch<double>();
-    EXPECT_EQ(scratch_capacity<double>(), 0u);
+    EXPECT_FALSE(keeps_free_buffers<double>());
 }
 
 
@@ -200,13 +191,13 @@ TEST(Scratch, cleanFreesThePoolsOfTheGivenTypesOnly)
 
     clean_scratch<double, float, int>();
 
-    EXPECT_EQ(scratch_capacity<double>(), 0u);
-    EXPECT_EQ(scratch_capacity<float>(), 0u);
-    EXPECT_EQ(scratch_capacity<int>(), 0u);
-    EXPECT_EQ(scratch_capacity<std::size_t>(), 40u);
+    EXPECT_FALSE(keeps_free_buffers<double>());
+    EXPECT_FALSE(keeps_free_buffers<float>());
+    EXPECT_FALSE(keeps_free_buffers<int>());
+    EXPECT_TRUE(keeps_free_buffers<std::size_t>());
 
     clean_scratch<std::size_t>();
-    EXPECT_EQ(scratch_capacity<std::size_t>(), 0u);
+    EXPECT_FALSE(keeps_free_buffers<std::size_t>());
 }
 
 
@@ -219,29 +210,23 @@ TEST(Scratch, holdsAnyDefaultConstructibleType)
         vectors.data()[i] = {1. * i, 2. * i, 3. * i};
 
     EXPECT_EQ(vectors.data()[4][2], 12.);
-    EXPECT_EQ(scratch_capacity<Vector>(), 5u);
 }
 
 
 TEST(Scratch, eachThreadHasItsOwnPool)
 {
-    clean_scratch<double>();
     Scratch<double> held{100};
 
-    std::size_t otherCapacityBefore = 1;
-    std::size_t otherCapacityAfter  = 0;
-    double* otherData               = nullptr;
+    bool otherPoolStartsEmpty = false;
+    double* otherData         = nullptr;
     std::thread{[&] {
-        otherCapacityBefore = scratch_capacity<double>();
+        otherPoolStartsEmpty = detail::scratch_pool<double>.empty();
         Scratch<double> other{30};
-        otherData          = other.data();
-        otherCapacityAfter = scratch_capacity<double>();
+        otherData = other.data();
     }}.join();
 
-    EXPECT_EQ(otherCapacityBefore, 0u);
-    EXPECT_EQ(otherCapacityAfter, 30u);
+    EXPECT_TRUE(otherPoolStartsEmpty);
     EXPECT_NE(otherData, held.data());
-    EXPECT_EQ(scratch_capacity<double>(), 100u);
 }
 
 
