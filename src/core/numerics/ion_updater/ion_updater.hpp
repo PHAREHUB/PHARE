@@ -14,7 +14,9 @@
 #include "initializer/data_provider.hpp"
 
 
+#include <concepts>
 #include <memory>
+#include <utility>
 
 
 namespace PHARE::core
@@ -57,6 +59,16 @@ public:
 
     template<typename Boxing_t>
     void updatePopulations(Ions& ions, Electromag const& em, Boxing_t const& boxing, double dt,
+                           UpdaterMode mode = UpdaterMode::all)
+    {
+        updatePopulations(
+            ions, [&](auto const&) -> Electromag const& { return em; }, boxing, dt, mode);
+    }
+
+    // emFor(pop) gives the fields pushing pop; it is called before the moments of pop are reset
+    template<typename EmFor, typename Boxing_t>
+        requires std::invocable<EmFor&, typename Ions::value_type const&>
+    void updatePopulations(Ions& ions, EmFor&& emFor, Boxing_t const& boxing, double dt,
                            UpdaterMode = UpdaterMode::all);
 
 
@@ -71,11 +83,21 @@ public:
 
 
 private:
-    template<typename Boxing_t>
-    void updateAndDepositDomain_(Ions& ions, Electromag const& em, Boxing_t const& boxing);
+    template<typename EmFor, typename Boxing_t>
+    void updateAndDepositDomain_(Ions& ions, EmFor& emFor, Boxing_t const& boxing);
 
-    template<typename Boxing_t>
-    void updateAndDepositAll_(Ions& ions, Electromag const& em, Boxing_t const& boxing);
+    template<typename EmFor, typename Boxing_t>
+    void updateAndDepositAll_(Ions& ions, EmFor& emFor, Boxing_t const& boxing);
+
+    // the fields pushing pop, then the moments of pop are reset
+    template<typename Pop, typename EmFor>
+    static Electromag const& fieldsAndReset_(Pop& pop, EmFor& emFor)
+    {
+        Electromag const& em = emFor(std::as_const(pop));
+        pop.particleDensity().zero();
+        pop.flux().zero();
+        return em;
+    }
 
 
     // dealloced on regridding/load balancing coarsest
@@ -86,23 +108,24 @@ private:
 
 
 template<typename Ions, typename Electromag, typename GridLayout>
-template<typename Boxing_t>
-void IonUpdater<Ions, Electromag, GridLayout>::updatePopulations(Ions& ions, Electromag const& em,
+template<typename EmFor, typename Boxing_t>
+    requires std::invocable<EmFor&, typename Ions::value_type const&>
+void IonUpdater<Ions, Electromag, GridLayout>::updatePopulations(Ions& ions, EmFor&& emFor,
                                                                  Boxing_t const& boxing, double dt,
                                                                  UpdaterMode mode)
 {
     PHARE_LOG_SCOPE(3, "IonUpdater::updatePopulations");
 
-    resetMoments(ions);
+    // the moments of each population are reset just before it is pushed (fieldsAndReset_)
     pusher_->setMeshAndTimeStep(boxing.layout.meshSize(), dt);
 
     if (mode == UpdaterMode::domain_only)
     {
-        updateAndDepositDomain_(ions, em, boxing);
+        updateAndDepositDomain_(ions, emFor, boxing);
     }
     else
     {
-        updateAndDepositAll_(ions, em, boxing);
+        updateAndDepositAll_(ions, emFor, boxing);
     }
 }
 
@@ -182,9 +205,8 @@ struct UpdaterSelectionBoxing
    evolves moments from time n to n+1 without updating particles, which stay at time n
  */
 template<typename Ions, typename Electromag, typename GridLayout>
-template<typename Boxing_t>
-void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositDomain_(Ions& ions,
-                                                                       Electromag const& em,
+template<typename EmFor, typename Boxing_t>
+void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositDomain_(Ions& ions, EmFor& emFor,
                                                                        Boxing_t const& boxing)
 {
     PHARE_LOG_SCOPE(3, "IonUpdater::updateAndDepositDomain_");
@@ -193,6 +215,8 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositDomain_(Ions& ion
 
     for (auto& pop : ions)
     {
+        auto const& em = fieldsAndReset_(pop, emFor);
+
         auto& domain = (tmp_particles_ = pop.domainParticles()); // make local copy
 
         // first push all domain particles twice
@@ -242,9 +266,8 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositDomain_(Ions& ion
    evolves moments and particles from time n to n+1
  */
 template<typename Ions, typename Electromag, typename GridLayout>
-template<typename Boxing_t>
-void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositAll_(Ions& ions,
-                                                                    Electromag const& em,
+template<typename EmFor, typename Boxing_t>
+void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositAll_(Ions& ions, EmFor& emFor,
                                                                     Boxing_t const& boxing)
 {
     PHARE_LOG_SCOPE(3, "IonUpdater::updateAndDepositAll_");
@@ -257,6 +280,8 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositAll_(Ions& ions,
     // finally all particles in non level ghost box are to be interpolated on mesh.
     for (auto& pop : ions)
     {
+        auto const& em = fieldsAndReset_(pop, emFor);
+
         auto& domainParticles = pop.domainParticles();
         auto domainPartRange  = makeIndexRange(domainParticles);
 

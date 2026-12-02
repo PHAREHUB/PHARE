@@ -4,6 +4,8 @@
 #include "phare_mpi.hpp" // IWYU pragma: keep
 #include "core/models/quantities/hybrid_quantities.hpp"
 #include "core/numerics/ohm/ohm.hpp"
+#include "core/numerics/ampere/ampere.hpp"
+#include "core/numerics/ion_friction/ion_friction.hpp"
 #include "core/utilities/algorithm.hpp"
 #include "mpi/mpi_utils.hpp"
 #include "core/data/vecfield/vecfield.hpp"
@@ -42,6 +44,7 @@ private:
     using Ions             = HybridModel::ions_type;
     using ParticleArray    = Ions::particle_array_type;
     using VecFieldT        = HybridModel::vecfield_type;
+    using FieldT           = HybridModel::field_type;
     using GridLayout       = HybridModel::gridlayout_type;
     using Scalar           = GridLayout::Scalar;
     using ResourcesManager = HybridModel::resources_manager_type;
@@ -60,6 +63,13 @@ private:
 
     VecFieldT Bold_{this->name() + "_Bold", core::HybridQuantity::Vector::B};
     VecFieldT fluxSumE_{this->name() + "_fluxSumE", core::HybridQuantity::Vector::E};
+
+    // ion push with the reaction of the electron friction (core/numerics/ion_friction), used
+    // and allocated only when Ohm's law is resistive
+    Electromag electromagIons_{"EMIons"};
+    VecFieldT Javg_{this->name() + "_Javg", core::HybridQuantity::Vector::J};
+    FieldT frictionKappa_{this->name() + "_frictionKappa", core::HybridQuantity::Scalar::rho};
+    VecFieldT frictionPopTerm_{this->name() + "_frictionPopTerm", core::HybridQuantity::Vector::V};
     std::unordered_map<std::size_t, double> oldTime_;
 
     core::OhmInfo ohm_info;
@@ -151,6 +161,9 @@ private:
                   double const currentTime, double const newTime);
 
 
+    void moveIonsWithFriction_(level_t& level, HybridModel& model, auto const& levelBoxing,
+                               double const dt, core::UpdaterMode mode);
+
     void moveIons_(level_t& level, HybridModel& model, Messenger& fromCoarser,
                    double const currentTime, double const newTime, core::UpdaterMode mode);
 
@@ -216,6 +229,11 @@ void SolverPPC<HybridModel, AMR_Types>::registerResources(IPhysicalModel_t& mode
 
     hmodel.resourcesManager->registerResources(Bold_);
     hmodel.resourcesManager->registerResources(fluxSumE_);
+
+    hmodel.resourcesManager->registerResources(electromagIons_);
+    hmodel.resourcesManager->registerResources(Javg_);
+    hmodel.resourcesManager->registerResources(frictionKappa_);
+    hmodel.resourcesManager->registerResources(frictionPopTerm_);
 }
 
 
@@ -231,6 +249,14 @@ void SolverPPC<HybridModel, AMR_Types>::allocate(IPhysicalModel_t& model, patch_
 
     hmodel.resourcesManager->allocate(Bold_, patch, allocateTime);
     hmodel.resourcesManager->allocate(fluxSumE_, patch, allocateTime);
+
+    if (ohm_info.isResistive())
+    {
+        hmodel.resourcesManager->allocate(electromagIons_, patch, allocateTime);
+        hmodel.resourcesManager->allocate(Javg_, patch, allocateTime);
+        hmodel.resourcesManager->allocate(frictionKappa_, patch, allocateTime);
+        hmodel.resourcesManager->allocate(frictionPopTerm_, patch, allocateTime);
+    }
 }
 
 
@@ -603,10 +629,17 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
     {
         PHARE_LOG_SCOPE(1, "SolverPPC::moveIons");
         auto dt = newTime - currentTime;
-        for (auto& patch : rm.enumerate(level, ions, electromagAvg_))
-            ionUpdater_.updatePopulations(ions, electromagAvg_,
-                                          levelBoxing.at(amr::to_string(patch->getGlobalId())), dt,
-                                          mode);
+        if (ohm_info.isResistive())
+        {
+            moveIonsWithFriction_(level, model, levelBoxing, dt, mode);
+        }
+        else
+        {
+            for (auto& patch : rm.enumerate(level, ions, electromagAvg_))
+                ionUpdater_.updatePopulations(ions, electromagAvg_,
+                                              levelBoxing.at(amr::to_string(patch->getGlobalId())),
+                                              dt, mode);
+        }
     }
     catch (core::DictionaryException const& ex)
     {
@@ -665,6 +698,49 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
         fromCoarser.fillIonMomentGhosts(ions, level, newTime);
     }
     // no need to update time, since it has been done before
+}
+
+
+
+/* With a resistive Ohm's law, E holds eta J, the friction of the ions on the electrons. Each
+ * population is pushed with E plus the reaction of that friction on it (IonFriction): E - eta J
+ * for a single population. The moments used are those of the ions when this is called, J is
+ * curl of B average, as the eta J held by E average.
+ */
+template<typename HybridModel, typename AMR_Types>
+void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, HybridModel& model,
+                                                              auto const& levelBoxing,
+                                                              double const dt,
+                                                              core::UpdaterMode mode)
+{
+    PHARE_LOG_SCOPE(1, "SolverPPC::moveIonsWithFriction_");
+
+    auto& rm   = *model.resourcesManager;
+    auto& ions = model.state.ions;
+
+    for (auto& patch : rm.enumerate(level, ions, electromagAvg_, electromagIons_, Javg_,
+                                    frictionKappa_, frictionPopTerm_))
+    {
+        auto const& boxing = levelBoxing.at(amr::to_string(patch->getGlobalId()));
+        auto const& layout = boxing.layout;
+
+        // J on the ghost box shrunk by one: B average ghosts are filled
+        core::Ampere<GridLayout, core::AmpereBox{core::AmpereMode::ShrinkedGhost, 1}>{layout}(
+            electromagAvg_.B, Javg_);
+
+        core::IonFriction<GridLayout> const friction{layout, ohm_info.eta};
+        friction.kappa(ions, frictionKappa_);
+        electromagIons_.B.copyData(electromagAvg_.B);
+
+        ionUpdater_.updatePopulations(
+            ions,
+            [&](auto const& pop) -> Electromag const& {
+                friction(pop, ions, frictionKappa_, Javg_, frictionPopTerm_, electromagAvg_.E,
+                         electromagIons_.E);
+                return electromagIons_;
+            },
+            boxing, dt, mode);
+    }
 }
 
 

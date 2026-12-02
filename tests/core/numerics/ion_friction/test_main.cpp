@@ -1,0 +1,359 @@
+#include "phare_core.hpp"
+#include "simulator/simulator_def.hpp"
+
+#include "core/numerics/ion_friction/ion_friction.hpp"
+
+#include "tests/core/data/vecfield/test_vecfield_fixtures.hpp"
+
+#include "gtest/gtest.h"
+
+#include <cmath>
+#include <limits>
+#include <deque>
+#include <memory>
+#include <vector>
+
+using namespace PHARE::core;
+
+
+// the electric field seen by the ions of each population (IonFriction), against the friction
+// force of the derivation: F_s = eta q_s^2 n_e^2 / S (Ve - V_s), S = sum_k q_k^2 n_k,
+// Ve = (sum_k q_k F_k - J) / n_e, n_e = sum_k q_k n_k
+template<typename TypeInfo>
+struct IonFrictionTest : public ::testing::Test
+{
+    static constexpr auto dim    = typename TypeInfo::first_type{}();
+    static constexpr auto interp = typename TypeInfo::second_type{}();
+
+    using GridLayout_t
+        = PHARE::core::PHARE_Types<PHARE::SimOpts{dim, interp}>::Hybrid::GridLayout_t;
+    using Grid_t     = Grid<NdArrayVector<dim>, HybridQuantity::Scalar>;
+    using VecField_t = UsableVecField<dim>;
+
+    static constexpr double eta = 0.7;
+
+    // the test vector fields point to their own grids: built in place, never moved
+    struct Pop
+    {
+        Pop(double const q_, GridLayout_t const& layout)
+            : q{q_}
+            , n{"n", HybridQuantity::Scalar::rho, layout.allocSize(HybridQuantity::Scalar::rho)}
+            , F{"F", layout, HybridQuantity::Vector::V}
+        {
+        }
+
+        double q;
+        Grid_t n;
+        VecField_t F;
+
+        double charge() const { return q; }
+        auto& particleDensity() const { return n; }
+        auto& flux() const { return F; }
+    };
+
+    struct Ions
+    {
+        explicit Ions(GridLayout_t const& layout)
+            : ne{"ne", HybridQuantity::Scalar::rho, layout.allocSize(HybridQuantity::Scalar::rho)}
+            , Fq{"Fq", layout, HybridQuantity::Vector::V}
+        {
+        }
+
+        std::deque<Pop> pops;
+        Grid_t ne;
+        VecField_t Fq;
+
+        auto begin() const { return pops.begin(); }
+        auto end() const { return pops.end(); }
+        auto& chargeDensity() const { return ne; }
+        auto& chargeFlux() const { return Fq; }
+    };
+
+    GridLayout_t const layout{ConstArray<double, dim>(0.25), ConstArray<std::uint32_t, dim>(12),
+                              ConstArray<double, dim>(0.)};
+
+    Grid_t scalar(std::string const& name) const
+    {
+        return Grid_t{name, HybridQuantity::Scalar::rho,
+                      layout.allocSize(HybridQuantity::Scalar::rho)};
+    }
+
+    VecField_t vector(std::string const& name, HybridQuantity::Vector qty) const
+    {
+        return VecField_t{name, layout, qty};
+    }
+
+    // noise-like values in [lo, lo + width), different on every node and for every seed
+    template<typename Field>
+    void fill(Field& field, double const lo, double const width, int const seed) const
+    {
+        auto k = 0;
+        layout.evalOnGhostBox(field, [&](auto const&... ijk) {
+            auto const hash = std::sin(12.9898 * ++k + 78.233 * seed) * 43758.5453;
+            field(ijk...)   = lo + width * (hash - std::floor(hash));
+        });
+    }
+
+    template<typename Field>
+    void fill(Field& field, double const value) const
+    {
+        layout.evalOnGhostBox(field, [&](auto const&... ijk) { field(ijk...) = value; });
+    }
+
+    // the charge moments of the ions, from those of the populations
+    void sumMoments(Ions& ions) const
+    {
+        fill(ions.ne, 0.);
+        for (auto const c : {Component::X, Component::Y, Component::Z})
+            fill(ions.Fq(c), 0.);
+        for (auto const& pop : ions.pops)
+        {
+            layout.evalOnGhostBox(ions.ne, [&](auto const&... ijk) {
+                ions.ne(ijk...) += pop.q * pop.n(ijk...);
+                for (auto const c : {Component::X, Component::Y, Component::Z})
+                    ions.Fq(c)(ijk...) += pop.q * pop.F(c)(ijk...);
+            });
+        }
+    }
+
+    // noisy populations of charges q, seeds 1, 2, ...; moments summed
+    std::unique_ptr<Ions> ions(std::vector<double> const& charges) const
+    {
+        auto ions = std::make_unique<Ions>(layout);
+        for (std::size_t s = 0; s < charges.size(); ++s)
+        {
+            auto& pop       = ions->pops.emplace_back(charges[s], layout);
+            auto const seed = static_cast<int>(s) + 1;
+            fill(pop.n, 0.5, 1., seed);
+            for (auto const c : {Component::X, Component::Y, Component::Z})
+                fill(pop.F(c), -0.4, 0.8, seed + 10 + static_cast<int>(c));
+        }
+        sumMoments(*ions);
+        return ions;
+    }
+
+    // E and J noisy everywhere (only the shrunk ghost box of J is read)
+    VecField_t E       = vector("E", HybridQuantity::Vector::E);
+    VecField_t J       = vector("J", HybridQuantity::Vector::J);
+    VecField_t Es      = vector("Es", HybridQuantity::Vector::E);
+    VecField_t popTerm = vector("popTerm", HybridQuantity::Vector::V);
+    Grid_t kappa       = scalar("kappa");
+
+    IonFrictionTest()
+    {
+        for (auto const c : {Component::X, Component::Y, Component::Z})
+        {
+            fill(E(c), -1., 2., 40 + static_cast<int>(c));
+            fill(J(c), -1., 2., 50 + static_cast<int>(c));
+        }
+    }
+
+    // largest |value(ijk)| over the ghost box of `where` shrunk by one, NaN if one is not finite
+    template<typename Where, typename Value>
+    double maxAbsInner(Where const& where, Value&& value) const
+    {
+        auto max = 0.;
+        layout.evalOnShrinkedGhostBox(where, ConstArray<std::uint32_t, dim>(1),
+                                      [&](auto const&... ijk) {
+                                          auto const v = std::abs(value(ijk...));
+                                          max          = std::isfinite(v) and std::isfinite(max)
+                                                             ? std::max(max, v)
+                                                             : std::numeric_limits<double>::quiet_NaN();
+                                      });
+        return max;
+    }
+};
+
+using TypeInfos
+    = testing::Types<std::pair<DimConst<1>, InterpConst<1>>, std::pair<DimConst<2>, InterpConst<1>>,
+                     std::pair<DimConst<3>, InterpConst<1>>,
+                     std::pair<DimConst<1>, InterpConst<2>>>;
+
+TYPED_TEST_SUITE(IonFrictionTest, TypeInfos);
+
+
+
+// one population: the ions feel E - eta J, whatever their charge and moments
+TYPED_TEST(IonFrictionTest, OnePopulationFeelsEMinusEtaJ)
+{
+    for (auto const q : {1., 2.})
+    {
+        auto const ionsPtr = this->ions({q});
+        auto const& ions   = *ionsPtr;
+        IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout,
+                                                                       TestFixture::eta};
+        friction.kappa(ions, this->kappa);
+        friction(ions.pops[0], ions, this->kappa, this->J, this->popTerm, this->E, this->Es);
+
+        for (auto const c : {Component::X, Component::Y, Component::Z})
+            EXPECT_LT(this->maxAbsInner(this->Es(c),
+                                        [&](auto... ijk) {
+                                            return this->Es(c)(ijk...)
+                                                   - (this->E(c)(ijk...)
+                                                      - TestFixture::eta * this->J(c)(ijk...));
+                                        }),
+                      1e-13);
+    }
+}
+
+
+
+// eta varying in space (damping layer): one population feels E - eta(x) J at each E point
+TYPED_TEST(IonFrictionTest, OnePopulationFeelsLocalEta)
+{
+    auto const ionsPtr = this->ions({1.});
+    auto const& ions   = *ionsPtr;
+    auto const etaAt   = [](auto const& /*Ec*/, auto const& i, auto const&... /*jk*/) {
+        return 0.1 + 0.05 * static_cast<double>(i);
+    };
+    IonFriction<typename TestFixture::GridLayout_t, decltype(etaAt)> const friction{this->layout,
+                                                                                    etaAt};
+    friction.kappa(ions, this->kappa);
+    friction(ions.pops[0], ions, this->kappa, this->J, this->popTerm, this->E, this->Es);
+
+    for (auto const c : {Component::X, Component::Y, Component::Z})
+        EXPECT_LT(this->maxAbsInner(this->Es(c),
+                                    [&](auto i, auto... jk) {
+                                        return this->Es(c)(i, jk...)
+                                               - (this->E(c)(i, jk...)
+                                                  - etaAt(this->E(c), i, jk...)
+                                                        * this->J(c)(i, jk...));
+                                    }),
+                  1e-12);
+}
+
+
+
+// uniform moments, two or three populations: the force on one ion is the friction of the
+// derivation, and with equal charges the total friction is - n_e eta J (no D term in Ohm's law)
+TYPED_TEST(IonFrictionTest, UniformPopulationsFeelTheirOwnDrag)
+{
+    struct Case
+    {
+        std::vector<double> q, n;
+        std::vector<std::array<double, 3>> V;
+        bool sameCharge;
+    };
+    auto const cases = std::vector<Case>{
+        {{1., 1.}, {1., 0.3}, {{0.1, -0.2, 0.05}, {1.5, 0.4, -0.3}}, true},
+        {{1., 1., 1.}, {0.8, 0.1, 0.4}, {{0., 0., 0.}, {2., 0., 0.}, {-0.5, 0.7, 0.2}}, true},
+        {{1., 2.}, {1., 0.2}, {{0.1, 0., 0.}, {-0.3, 0.5, 0.}}, false},
+    };
+    auto const Jv = std::array{0.3, -0.25, 0.6};
+
+    for (auto const& cs : cases)
+    {
+        auto const ionsPtr = this->ions(cs.q);
+        auto& ions         = *ionsPtr;
+        for (std::size_t s = 0; s < cs.q.size(); ++s)
+        {
+            auto& pop = ions.pops[s];
+            this->fill(pop.n, cs.n[s]);
+            for (std::size_t c = 0; c < 3; ++c)
+                this->fill(pop.F(static_cast<Component>(c)), cs.n[s] * cs.V[s][c]);
+        }
+        this->sumMoments(ions);
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            this->fill(this->E(static_cast<Component>(c)), 0.);
+            this->fill(this->J(static_cast<Component>(c)), Jv[c]);
+        }
+
+        auto ne = 0., S = 0.;
+        auto Fq = std::array{0., 0., 0.};
+        for (std::size_t s = 0; s < cs.q.size(); ++s)
+        {
+            ne += cs.q[s] * cs.n[s];
+            S += cs.q[s] * cs.q[s] * cs.n[s];
+            for (std::size_t c = 0; c < 3; ++c)
+                Fq[c] += cs.q[s] * cs.n[s] * cs.V[s][c];
+        }
+
+        IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout,
+                                                                       TestFixture::eta};
+        friction.kappa(ions, this->kappa);
+
+        auto total = std::array{0., 0., 0.};
+        for (std::size_t s = 0; s < cs.q.size(); ++s)
+        {
+            friction(ions.pops[s], ions, this->kappa, this->J, this->popTerm, this->E, this->Es);
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                auto const comp     = static_cast<Component>(c);
+                auto const Ve       = (Fq[c] - Jv[c]) / ne;
+                auto const expected = TestFixture::eta * cs.q[s] * cs.q[s] * ne * ne / S
+                                      * (Ve - cs.V[s][c]); // force on one ion
+                // E = 0 here: the force on one ion is q_s Es, on the whole ghost box
+                auto maxError = 0.;
+                this->layout.evalOnGhostBox(this->Es(comp), [&](auto const&... ijk) {
+                    maxError
+                        = std::max(maxError, std::abs(cs.q[s] * this->Es(comp)(ijk...) - expected));
+                });
+                EXPECT_LT(maxError, 1e-13);
+                total[c] += cs.n[s] * expected;
+            }
+        }
+        if (cs.sameCharge)
+        {
+            for (std::size_t c = 0; c < 3; ++c)
+                EXPECT_NEAR(total[c], -ne * TestFixture::eta * Jv[c], 1e-13);
+        }
+    }
+}
+
+
+
+// a population absent from some nodes and a vacuum node: finite fields, no friction in vacuum
+TYPED_TEST(IonFrictionTest, EmptyNodesGiveFiniteFields)
+{
+    auto const ionsPtr = this->ions({1., 1.});
+    auto& ions         = *ionsPtr;
+    auto& pop1         = ions.pops[0];
+    auto& pop2         = ions.pops[1];
+    auto k             = 0;
+    this->layout.evalOnGhostBox(pop2.n, [&](auto const&... ijk) {
+        if (++k % 3 == 0)
+        {
+            pop2.n(ijk...) = 0.;
+            for (auto const c : {Component::X, Component::Y, Component::Z})
+                pop2.F(c)(ijk...) = 0.;
+        }
+    });
+    this->fill(pop1.n, 0.);
+    for (auto const c : {Component::X, Component::Y, Component::Z})
+        this->fill(pop1.F(c), 0.);
+    this->sumMoments(ions);
+
+    IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout, TestFixture::eta};
+    friction.kappa(ions, this->kappa);
+    for (auto const& pop : ions.pops)
+    {
+        friction(pop, ions, this->kappa, this->J, this->popTerm, this->E, this->Es);
+        for (auto const c : {Component::X, Component::Y, Component::Z})
+            this->layout.evalOnGhostBox(this->Es(c), [&](auto const&... ijk) {
+                EXPECT_TRUE(std::isfinite(this->Es(c)(ijk...)));
+            });
+    }
+
+    // all populations empty: E is left as it is
+    auto const vacuumPtr = this->ions({1.});
+    auto& vacuum         = *vacuumPtr;
+    this->fill(vacuum.pops[0].n, 0.);
+    for (auto const c : {Component::X, Component::Y, Component::Z})
+        this->fill(vacuum.pops[0].F(c), 0.);
+    this->sumMoments(vacuum);
+    friction.kappa(vacuum, this->kappa);
+    friction(vacuum.pops[0], vacuum, this->kappa, this->J, this->popTerm, this->E, this->Es);
+    for (auto const c : {Component::X, Component::Y, Component::Z})
+        this->layout.evalOnGhostBox(this->Es(c), [&](auto const&... ijk) {
+            EXPECT_EQ(this->Es(c)(ijk...), this->E(c)(ijk...));
+        });
+}
+
+
+
+int main(int argc, char** argv)
+{
+    ::testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
+}
