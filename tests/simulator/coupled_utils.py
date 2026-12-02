@@ -78,20 +78,27 @@ def config(
     rho=density,
     p=pressure,
     time_step_nbr=1,
+    level1_boxes=None,
+    interp_order=1,
     **kwargs,
 ):
+    """level 1 inside the level 0 boxes `boxes`, level 2 inside the level 1 boxes
+    `level1_boxes` if given; MHD on level 0 and hybrid above, or MHD everywhere"""
     global_vars.sim = None
     boxes = boxes if boxes is not None else {"B0": Box2D(8, 23)}
-    # MHD on level 0 only, or on both levels
-    kwargs["max_mhd_level"] = 1 if coupled else 2
+    refinement_boxes = {"L0": boxes}
+    if level1_boxes is not None:
+        refinement_boxes["L1"] = level1_boxes
+    nbr_levels = len(refinement_boxes) + 1
+    kwargs["max_mhd_level"] = 1 if coupled else nbr_levels
     sim = ph.Simulation(
         time_step=0.001,
         time_step_nbr=time_step_nbr,
         cells=cells,
         dl=dl,
-        refinement_boxes={"L0": boxes},
+        refinement_boxes=refinement_boxes,
         model_options=["MHDModel", "HybridModel"] if coupled else ["MHDModel"],
-        interp_order=1,
+        interp_order=interp_order,
         smallest_patch_size=6,
         reconstruction="WENOZ",
         limiter="None",
