@@ -81,6 +81,24 @@ class MHDOnlyAPITest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mhd_simulation(refined_particle_nbr=nbr)
 
+    def test_Te_defaults_to_cold(self):
+        self.assertEqual(mhd_simulation().Te, 0.0)
+
+    def test_negative_Te_is_invalid(self):
+        for bad in (-0.1, float("nan"), float("inf")):
+            with self.assertRaises(ValueError) as ctx:
+                mhd_simulation(Te=bad)
+            self.assertIn("'Te'", str(ctx.exception))
+
+    def test_Te_requires_hall(self):
+        with self.assertRaises(ValueError) as ctx:
+            mhd_simulation(Te=0.1)
+        self.assertIn("hall", str(ctx.exception).lower())
+
+    def test_Te_with_hall_is_valid(self):
+        sim = mhd_simulation(Te=0.1, hall=True)
+        self.assertEqual(sim.Te, 0.1)
+
     def test_single_patch_for_LO(self):
         """regression: this used to build a GridLayout with no ghosts_nbr, which an
         MHD-only run cannot derive from its (absent) interp_order"""

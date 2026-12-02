@@ -99,7 +99,7 @@ public:
         , gamma_{dict["to_primitive"]["heat_capacity_ratio"].template to<double>()}
         , eta_{dict["constrained_transport"]["resistivity"].template to<double>()}
         , isHall_{cppdict::get_value(dict, "fv_method/hall", false)}
-        , te_{0.0}
+        , te_{dict["to_primitive"]["electron_temperature"].template to<double>()}
     {
     }
 

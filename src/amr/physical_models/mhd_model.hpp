@@ -90,7 +90,7 @@ public:
         , externalFieldManager{model_name, dict}
         , resourcesManager{_resourcesManager}
         , gamma_{dict["mhd_state"]["to_conservative_init"]["heat_capacity_ratio"]}
-        , te_{0.0}
+        , te_{dict["mhd_state"]["to_conservative_init"]["electron_temperature"]}
     {
         resourcesManager->registerResources(V_diag_);
         resourcesManager->registerResources(P_diag_);

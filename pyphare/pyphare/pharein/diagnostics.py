@@ -309,6 +309,7 @@ class MHDDiagnostics(Diagnostics):
             self.quantity = "/mhd/" + kwargs["quantity"]
 
         self.attributes["heat_capacity_ratio"] = global_vars.sim.gamma
+        self.attributes["electron_temperature"] = global_vars.sim.Te
 
     def to_dict(self):
         return {

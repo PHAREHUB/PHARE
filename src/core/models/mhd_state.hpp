@@ -90,7 +90,7 @@ namespace core
             , Pinit_{dict["pressure"]["initializer"]
                          .template to<initializer::InitFunction<dimension>>()}
             , gamma_{dict["to_conservative_init"]["heat_capacity_ratio"].template to<double>()}
-            , te_{0.0}
+            , te_{dict["to_conservative_init"]["electron_temperature"].template to<double>()}
         {
         }
 

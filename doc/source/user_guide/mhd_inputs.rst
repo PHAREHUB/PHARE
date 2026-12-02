@@ -112,6 +112,8 @@ consequences: :doc:`/numerics/mhd_finite_volume`):
   (:doc:`/numerics/mhd_time_integration`);
 * ``hall``: ``True`` or ``False`` (default ``False``);
 * ``gamma``: adiabatic index, greater than 1 (default 5/3);
+* ``Te``: isothermal electron temperature, finite and >= 0 (default 0, cold electrons);
+  ``Te > 0`` needs ``hall=True``;
 * ``eta``, ``nu``: resistivity and hyper-resistivity (default 0; ``nu`` needs ``hall=True``),
   with ``hyper_mode``: ``"constant"`` (default) or ``"spatial"``.
 
@@ -174,7 +176,10 @@ in the proton inertial length, times in the inverse proton gyro-frequency,
 the magnetic field in a reference field :math:`B_0`, the mass density in
 :math:`m_p n_0`, and the pressure in :math:`B_0^2/\mu_0`. ``p`` is the thermal
 pressure of the fluid only (the magnetic pressure is not included in it), and
-``gamma`` links it to the internal energy: :math:`e = p/(\gamma - 1)`.
+``gamma`` links it to the internal energy: :math:`e = p/(\gamma - 1)`. With
+``Te > 0`` the stored ``p`` is the ion pressure and the isothermal electrons
+contribute the pressure :math:`p_e = Te\, n`; they stiffen the sound speed to
+:math:`c_0^2 = (\gamma p + Te\, n)/n`.
 
 
 Describing the initial fluid
@@ -326,6 +331,13 @@ Common mistakes
   .. code-block:: text
 
      ValueError: 'gamma' must be a scalar greater than 1, got 1.0
+
+* ``Te`` **negative, non-finite, or without the Hall term**:
+
+  .. code-block:: text
+
+     ValueError: 'Te' (isothermal electron temperature) must be a finite scalar >= 0, got -0.1
+     ValueError: 'Te' > 0 (isothermal electron pressure) is a Hall-order term: it requires hall=True
 
 * ``max_mhd_level`` **too large**:
 

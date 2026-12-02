@@ -58,7 +58,8 @@ struct GodunovInfo
 
     GodunovInfo static FROM(initializer::PHAREDict const& dict)
     {
-        return {dict["heat_capacity_ratio"].template to<double>(), 0.0};
+        return {dict["heat_capacity_ratio"].template to<double>(),
+                dict["electron_temperature"].template to<double>()};
     }
 };
 

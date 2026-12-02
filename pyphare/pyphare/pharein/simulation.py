@@ -656,15 +656,27 @@ def check_mhd_constants(**kwargs):
     gamma = kwargs.get("gamma", 5.0 / 3.0)
     eta = kwargs.get("eta", 0.0)
     nu = kwargs.get("nu", 0.0)
+    Te = kwargs.get("Te", 0.0)
 
     if not isinstance(gamma, (int, float)) or gamma <= 1:
         raise ValueError(f"'gamma' must be a scalar greater than 1, got {gamma!r}")
+    if not isinstance(Te, (int, float)) or not np.isfinite(Te) or Te < 0:
+        raise ValueError(
+            f"'Te' (isothermal electron temperature) must be a finite scalar >= 0, got {Te!r}"
+        )
 
-    return float(gamma), eta, nu
+    return float(gamma), eta, nu, float(Te)
 
 
 def check_mhd_terms(**kwargs):
     hall = kwargs.get("hall", False)
+    Te = kwargs.get("Te", 0.0)
+
+    if Te > 0 and not hall:
+        raise ValueError(
+            "'Te' > 0 (isothermal electron pressure) is a Hall-order term: "
+            "it requires hall=True"
+        )
 
     return hall
 
@@ -733,6 +745,7 @@ def checker(func):
             "eta",
             "nu",
             "hall",
+            "Te",
             "reconstruction",
             "limiter",
             "riemann",
@@ -824,10 +837,11 @@ def checker(func):
 
         kwargs["max_mhd_level"] = check_max_mhd_level(**kwargs)
 
-        gamma, eta, nu = check_mhd_constants(**kwargs)
+        gamma, eta, nu, Te = check_mhd_constants(**kwargs)
         kwargs["gamma"] = gamma
         kwargs["eta"] = eta
         kwargs["nu"] = nu
+        kwargs["Te"] = Te
 
         hall = check_mhd_terms(**kwargs)
         kwargs["hall"] = hall
@@ -1163,6 +1177,7 @@ class Simulation:
         * **eta** (``float``), default=0.0, MHD resistivity.
         * **nu** (``float``), default=0.0, MHD hyper-resistivity.
         * **hall** (``bool``), default=False, whether the Hall term is included in the MHD Ohm's law.
+        * **Te** (``float``), default=0.0, isothermal electron temperature (electron pressure Pe = Te * n; 0 = cold electrons). A value > 0 requires hall=True.
         * **reconstruction** (``str``), spatial reconstruction scheme used by the MHD finite-volume solver (e.g. "WENOZ").
         * **limiter** (``str``), slope limiter used with the reconstruction scheme (e.g. "None").
         * **riemann** (``str``), Riemann solver used at cell interfaces (e.g. "Rusanov").

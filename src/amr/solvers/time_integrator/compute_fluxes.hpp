@@ -46,9 +46,9 @@ public:
         , nonIdealInfo_{NonIdealInfo_t::FROM(dict["fv_method"])}
         , constrainedTransportInfo_{ConstrainedTransportInfo_t::FROM(dict["constrained_transport"])}
         , to_primitive_gamma_{dict["to_primitive"]["heat_capacity_ratio"]}
-        , to_primitive_te_{0.0}
+        , to_primitive_te_{dict["to_primitive"]["electron_temperature"]}
         , to_conservative_gamma_{dict["to_conservative"]["heat_capacity_ratio"]}
-        , to_conservative_te_{0.0}
+        , to_conservative_te_{dict["to_conservative"]["electron_temperature"]}
     {
         // eta/nu are duplicated into both info structs
         assert(nonIdealInfo_.eta == constrainedTransportInfo_.eta
