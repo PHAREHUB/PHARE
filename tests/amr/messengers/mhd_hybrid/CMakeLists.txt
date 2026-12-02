@@ -26,3 +26,23 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 add_no_mpi_phare_test(${PROJECT_NAME} ${CMAKE_CURRENT_BINARY_DIR})
 
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/job.py ${CMAKE_CURRENT_BINARY_DIR}/job.py @ONLY)
+
+
+# MHD on level 0, hybrid on levels 1 and 2, one test per interpolation order
+foreach(interp 1 2 3)
+  set(name test-mhd-hybrid-three-levels-interp${interp})
+  add_executable(${name} test_mhd_hybrid_three_levels.cpp)
+  add_dependencies(${name} cpp_etc)
+  target_compile_definitions(${name} PRIVATE PHARE_TEST_INTERP=${interp}
+                                             PHARE_TEST_JOB="job_three_levels_interp${interp}")
+  target_include_directories(${name} PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
+    ${GTEST_INCLUDE_DIRS}
+    )
+  target_link_libraries(${name} PRIVATE phare_simulator pybind11::embed ${GTEST_LIBS})
+  add_no_mpi_phare_test(${name} ${CMAKE_CURRENT_BINARY_DIR})
+  set(INTERP ${interp})
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/job_three_levels.py.in
+                 ${CMAKE_CURRENT_BINARY_DIR}/job_three_levels_interp${interp}.py @ONLY)
+endforeach()

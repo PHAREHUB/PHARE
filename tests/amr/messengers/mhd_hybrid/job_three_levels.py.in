@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+#
+# MHD on level 0, hybrid on levels 1 and 2, interpolation order @INTERP@. Level 2 is made of two
+# abutting boxes one level 1 cell inside level 1's border (the smallest nesting buffer), so that
+# its fills reach level 0 through SAMRAI's recursive coarse interpolation. Smooth state, B
+# divergence free.
+
+import numpy as np
+
+import pyphare.pharein as ph
+from pyphare.core.box import Box, Box2D
+
+cells = (32, 32)
+dl = (0.5, 0.5)
+L = (cells[0] * dl[0], cells[1] * dl[1])
+kx, ky = 2 * np.pi / L[0], 2 * np.pi / L[1]
+
+ph.Simulation(
+    time_step=0.001,
+    time_step_nbr=2,
+    cells=cells,
+    dl=dl,
+    refinement_boxes={
+        "L0": {"B0": Box2D(8, 23)},
+        "L1": {"B0": Box((17, 17), (30, 30)), "B1": Box((31, 17), (46, 30))},
+    },
+    max_mhd_level=1,
+    model_options=["MHDModel", "HybridModel"],
+    interp_order=@INTERP@,
+    smallest_patch_size=6,
+    reconstruction="WENOZ",
+    limiter="None",
+    riemann="Rusanov",
+    mhd_timestepper="TVDRK3",
+    hall=True,
+)
+
+ph.MHDModel(
+    density=lambda x, y: 1.0 + 0.3 * np.sin(kx * x) * np.cos(ky * y),
+    vx=lambda x, y: 0.2 * np.cos(ky * y),
+    vy=lambda x, y: 0.15 * np.sin(kx * x),
+    vz=lambda x, y: 0.1 * np.sin(kx * x + ky * y),
+    bx=lambda x, y: 1.0 + 0.2 * np.cos(ky * y),
+    by=lambda x, y: 0.3 * np.sin(kx * x),
+    bz=lambda x, y: 0.25 * np.cos(kx * x),
+    p=lambda x, y: 1.0 + 0.25 * np.cos(kx * x) * np.sin(ky * y),
+    protons={
+        "mass": 1.0,
+        "fraction": 0.8,
+        "nbr_part_per_cell": 20,
+        "init": {"seed": 2026},
+    },
+    heavy={
+        "mass": 4.0,
+        "fraction": 0.2,
+        "nbr_part_per_cell": 20,
+        "init": {"seed": 2027},
+    },
+)
+ph.ElectronModel(closure="isothermal", Te=0.1)
