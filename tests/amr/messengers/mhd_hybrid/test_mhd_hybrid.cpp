@@ -535,7 +535,7 @@ GhostValues refinedFromMirror(CoupledSimulator& sim, double const alpha, double 
     auto& level0  = *sim.hierarchy->getPatchLevel(0);
     auto& level1  = *sim.hierarchy->getPatchLevel(1);
     auto const qE = PHARE::core::HybridQuantity::Vector::E;
-    HybVecField mirror{Strategy::mirrorEName(), qE}, mirrorOld{Strategy::mirrorEoldName(), qE};
+    HybVecField mirror{E.name(), qE}, mirrorOld{PHARE::amr::HybridSubstepStartNames::E, qE};
 
     std::vector<std::vector<double>> saved;
     for (auto& patch : rm.enumerate(level0, mirror, mirrorOld))

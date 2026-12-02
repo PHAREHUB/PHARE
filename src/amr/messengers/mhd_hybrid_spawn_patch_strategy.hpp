@@ -13,6 +13,7 @@
 #include "core/numerics/primite_conservative_converter/to_primitive_converter.hpp"
 
 #include "amr/resources_manager/amr_utils.hpp"
+#include "amr/data/particles/particles_data.hpp"
 
 #include "mpi/mpi_utils.hpp"
 
@@ -34,8 +35,10 @@
 
 namespace PHARE::amr
 {
-//! which particles of the first hybrid level a fill from the MHD level makes
-enum class SpawnSet { none, domain, levelGhostOld, levelGhostNew };
+//! which particles of the first hybrid level a fill from the MHD level makes. recursionFrame:
+//! those of the cells the first hybrid level does not cover, in a temporary level at its
+//! resolution that a fill of the next finer level makes (see setRecursionFrameTarget)
+enum class SpawnSet { none, domain, levelGhostOld, levelGhostNew, recursionFrame };
 
 
 /**
@@ -116,6 +119,7 @@ class MHDHybridSpawnPatchStrategy : public SAMRAI::xfer::RefinePatchStrategy
     using MHDResMan   = MHDModel::resources_manager_type;
     using HybResMan   = HybridModel::resources_manager_type;
     using IonsT       = HybridModel::ions_type;
+    using ParticlesDataT = ParticlesData<typename IonsT::particle_array_type>;
     using Scalar      = core::MHDQuantity::Scalar;
 
     static constexpr std::size_t dimension = MHDLayout::dimension;
@@ -173,13 +177,31 @@ public:
     void setTarget(SpawnSet const set, std::uint64_t const stateIndex, double const time,
                    IonsT* ions, std::map<SAMRAI::hier::GlobalId, LevelGhosts_t> levelGhostCells = {})
     {
-        if (set != SpawnSet::none and !ions)
+        if (set != SpawnSet::none and set != SpawnSet::recursionFrame and !ions)
             throw std::runtime_error("MHD-hybrid particle spawn: no ions to spawn into");
         set_             = set;
         stateIndex_      = stateIndex;
         time_            = time;
         ions_            = ions;
         levelGhostCells_ = std::move(levelGhostCells);
+    }
+
+    /**
+     * @brief What the next fills of level destinationLevel make: in the temporary levels of
+     * number frameLevel (the first hybrid level), the particles of the cells of the fill boxes
+     * inside domainClip, into the domain particles the next split reads. They are keyed as the
+     * level ghost particles of the first hybrid level from the MHD state of index stateIndex,
+     * so a cell gets the particles that level's own level ghost cell gets from that state.
+     * Every other frame of these fills is left as it is.
+     */
+    void setRecursionFrameTarget(std::uint64_t const stateIndex, double const time,
+                                 int const frameLevel, int const destinationLevel,
+                                 Box_t const& domainClip)
+    {
+        setTarget(SpawnSet::recursionFrame, stateIndex, time, nullptr);
+        frameLevel_       = frameLevel;
+        destinationLevel_ = destinationLevel;
+        domainClip_       = domainClip;
     }
 
     void clearTarget() { setTarget(SpawnSet::none, 0, 0, nullptr); }
@@ -228,6 +250,13 @@ public:
     {
         if (set_ == SpawnSet::none)
             return;
+        if (set_ == SpawnSet::recursionFrame)
+        {
+            // the frames of temporary levels at the first hybrid level's resolution only
+            if (fine.getPatchLevelNumber() == frameLevel_ and frameLevel_ < destinationLevel_)
+                spawnInFrame_(fine, fine_box);
+            return;
+        }
 
         auto const fillBox  = phare_box_from<dimension>(fine_box);
         auto const isDomain = set_ == SpawnSet::domain;
@@ -247,61 +276,94 @@ public:
         auto const mhdOnPatch = mhdRM_->setOnPatch(fine, rho_, rhoV_, Etot_, B_);
         auto const hybOnPatch = hybRM_->setOnPatch(fine, *ions_);
         auto const layout     = layoutFromPatch<MHDLayout>(fine);
-        int const level       = fine.getPatchLevelNumber();
 
         core::for_each_point(fillBox, [&](auto const& point) {
             auto const cell = core::Point<int, dimension>{point};
             if (isDomain ? !core::isIn(cell, patchBox) : !levelGhosts->contains(cell))
                 return;
-
-            auto const index = meshIndex_(layout.AMRToLocal(cell));
-            auto const rho   = rho_(index);
-            std::array<double, 3> const rhoV{rhoV_(core::Component::X)(index),
-                                             rhoV_(core::Component::Y)(index),
-                                             rhoV_(core::Component::Z)(index)};
-            std::array<double, 3> const B{
-                MHDLayout::template project<Scalar::Bx, Scalar::rho>(B_(core::Component::X), index),
-                MHDLayout::template project<Scalar::By, Scalar::rho>(B_(core::Component::Y), index),
-                MHDLayout::template project<Scalar::Bz, Scalar::rho>(B_(core::Component::Z),
-                                                                     index)};
-
-            auto const state = cellState(rho, rhoV, B, Etot_(index));
-            if (!(rho > 0) or !(state.Pi > 0))
-                stopCoupledRun(invalidCell_(level, cell, rho, state));
-
-            auto const iCell
-                = core::for_N_make_array<dimension>([&](auto i) { return int{cell[i]}; });
-
-            std::size_t ipop = 0;
-            for (auto& pop : *ions_)
-            {
-                auto const& spawnPop = populations_[ipop];
-                auto& particles      = bucket_(pop);
-                double const weight  = spawnPop.fraction * state.n / spawnPop.nbrPartPerCell;
-                double const vth     = std::sqrt(state.T / spawnPop.mass);
-
-                auto const key = core::hash_combine(
-                    core::hash_combine(
-                        core::cell_key(spawnPop.seed, populationKeys_[ipop], level, iCell),
-                        stateIndex_),
-                    static_cast<std::uint64_t>(isDomain ? 0 : 1));
-                core::SplitMix64 randGen{key};
-                core::ParticleDeltaDistribution<double> deltaDistrib;
-                std::array<double, 3> velocity;
-
-                for (std::uint32_t ipart = 0; ipart < spawnPop.nbrPartPerCell; ++ipart)
-                {
-                    core::maxwellianVelocity(state.V, {vth, vth, vth}, randGen, velocity);
-                    auto const delta = core::for_N_make_array<dimension>(
-                        [&](auto) { return deltaDistrib(randGen); });
-                    particles.emplace_back(ParticleT{weight, iCell, delta, velocity});
-                }
-                ++ipop;
-            }
+            auto pop = std::begin(*ions_);
+            spawnCell_(layout, fine.getPatchLevelNumber(), cell, isDomain,
+                       [&](std::size_t) -> auto& { return bucket_(*pop++); });
         });
     }
 
 private:
+    // the particles of `cell`, appended for population ipop to bucketOf(ipop), called in the
+    // order of the populations; the MHD state is set on the patch
+    void spawnCell_(MHDLayout const& layout, int const level, auto const& cell, bool const isDomain,
+                    auto&& bucketOf) const
+    {
+        auto const index = meshIndex_(layout.AMRToLocal(cell));
+        auto const rho   = rho_(index);
+        std::array<double, 3> const rhoV{rhoV_(core::Component::X)(index),
+                                         rhoV_(core::Component::Y)(index),
+                                         rhoV_(core::Component::Z)(index)};
+        std::array<double, 3> const B{
+            MHDLayout::template project<Scalar::Bx, Scalar::rho>(B_(core::Component::X), index),
+            MHDLayout::template project<Scalar::By, Scalar::rho>(B_(core::Component::Y), index),
+            MHDLayout::template project<Scalar::Bz, Scalar::rho>(B_(core::Component::Z), index)};
+
+        auto const state = cellState(rho, rhoV, B, Etot_(index));
+        if (!(rho > 0) or !(state.Pi > 0))
+            stopCoupledRun(invalidCell_(level, cell, rho, state));
+
+        auto const iCell = core::for_N_make_array<dimension>([&](auto i) { return int{cell[i]}; });
+
+        for (std::size_t ipop = 0; ipop < populations_.size(); ++ipop)
+        {
+            auto const& spawnPop = populations_[ipop];
+            auto& particles      = bucketOf(ipop);
+            double const weight  = spawnPop.fraction * state.n / spawnPop.nbrPartPerCell;
+            double const vth     = std::sqrt(state.T / spawnPop.mass);
+
+            auto const key = core::hash_combine(
+                core::hash_combine(
+                    core::cell_key(spawnPop.seed, populationKeys_[ipop], level, iCell),
+                    stateIndex_),
+                static_cast<std::uint64_t>(isDomain ? 0 : 1));
+            core::SplitMix64 randGen{key};
+            core::ParticleDeltaDistribution<double> deltaDistrib;
+            std::array<double, 3> velocity;
+
+            for (std::uint32_t ipart = 0; ipart < spawnPop.nbrPartPerCell; ++ipart)
+            {
+                core::maxwellianVelocity(state.V, {vth, vth, vth}, randGen, velocity);
+                auto const delta = core::for_N_make_array<dimension>(
+                    [&](auto) { return deltaDistrib(randGen); });
+                particles.emplace_back(ParticleT{weight, iCell, delta, velocity});
+            }
+        }
+    }
+
+    // see setRecursionFrameTarget
+    void spawnInFrame_(SAMRAI::hier::Patch& fine, SAMRAI::hier::Box const& fine_box)
+    {
+        auto const mhdOnPatch = mhdRM_->setOnPatch(fine, rho_, rhoV_, Etot_, B_);
+        auto const layout     = layoutFromPatch<MHDLayout>(fine);
+        auto const cells      = phare_box_from<dimension>(fine_box) * domainClip_;
+        if (!cells)
+            return;
+
+        std::vector<ParticlesDataT*> particles;
+        for (auto const& pop : populations_)
+        {
+            auto const id = hybRM_->getID(pop.name);
+            auto data
+                = id ? std::dynamic_pointer_cast<ParticlesDataT>(fine.getPatchData(*id)) : nullptr;
+            if (!data)
+                throw std::runtime_error("MHD-hybrid particle spawn: no particles of population "
+                                         + pop.name + " in a recursion frame");
+            particles.push_back(data.get());
+        }
+
+        core::for_each_point(*cells, [&](auto const& point) {
+            auto const cell = core::Point<int, dimension>{point};
+            spawnCell_(
+                layout, frameLevel_, cell, /*isDomain=*/false,
+                [&](std::size_t const ipop) -> auto& { return particles[ipop]->domainParticles; });
+        });
+    }
+
     auto& bucket_(auto& pop) const
     {
         if (set_ == SpawnSet::domain)
@@ -354,6 +416,9 @@ private:
     double chargePerNumber_; //!< sum_s f_s q_s
 
     SpawnSet set_{SpawnSet::none};
+    int frameLevel_       = -1;
+    int destinationLevel_ = -1;
+    Box_t domainClip_;
     std::uint64_t stateIndex_ = 0;
     double time_              = 0;
     std::map<SAMRAI::hier::GlobalId, LevelGhosts_t> levelGhostCells_;

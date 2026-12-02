@@ -83,6 +83,16 @@ namespace amr
      *   interpolated linearly in time between the two, and the whole E of a new level, or where
      *   the level is new at regrid, is refined from the one at the time of the fill.
      * Same-level communications are those of two hybrid levels.
+     *
+     * The fills of the finer hybrid levels, between two hybrid levels, read below the first
+     * hybrid level where it does not cover them (SAMRAI's recursive coarse interpolation). The
+     * last MHD level therefore holds, under the names a hybrid level holds them, what those fills
+     * read: the mirror B (the MHD B, same staggering) and E, at the end of its step as the
+     * hybrid model's B and E, at its start as the substep start copies (HybridSubstepStartNames),
+     * and empty particle arrays of each population. The level ghost particles of the second
+     * hybrid level are made, in the cells the first hybrid level does not cover, by the same
+     * spawn from the MHD state refined there (the level ghost particle source,
+     * levelGhostParticleSource()).
      */
     template<typename MHDModel, typename HybridModel>
     class MHDHybridMessengerStrategy : public HybridMessengerStrategy<HybridModel>
@@ -139,7 +149,12 @@ namespace amr
             , rhoV_{mhdModel.state.rhoV.name(), core::MHDQuantity::Vector::rhoV}
             , Etot_{mhdModel.state.Etot.name(), core::MHDQuantity::Scalar::Etot}
             , B_{mhdModel.state.B.name(), core::MHDQuantity::Vector::B}
+            , modelB_{hybridModel.state.electromag.B.name(), core::HybridQuantity::Vector::B}
+            , modelE_{hybridModel.state.electromag.E.name(), core::HybridQuantity::Vector::E}
         {
+            for (auto const& pop : hybridModel.state.ions)
+                populationNames_.push_back(pop.name());
+
             // the shadow ghosts give the hybrid ghosts, so they must reach as far (mhd_options.hpp)
             static_assert(MHDLayout::options.field_ghost_width
                           >= GridLayoutT::options.field_ghost_width);
@@ -155,12 +170,10 @@ namespace amr
                                                     B_.name()},
                 mhdModel.gamma_, [&electrons](double const ne) { return electrons.pressureAt(ne); },
                 spawnPopulations_(hybridModel.state.ions));
+            particleSource_ = std::make_shared<RecursionFrameSpawn>(*this);
 
             hybRM_->registerResources(substepStartB_);
             hybRM_->registerResources(substepStartE_);
-            hybRM_->registerResources(mirrorE_);
-            hybRM_->registerResources(mirrorEold_);
-            hybRM_->registerResources(mirrorB_);
             hybRM_->registerResources(mirrorJ_);
             hybRM_->registerResources(mirrorNe_);
             hybRM_->registerResources(mirrorVe_);
@@ -171,7 +184,7 @@ namespace amr
 
 
         // the shadow is allocated on the first hybrid level only, the one this messenger is for.
-        // The mirror is allocated on the last MHD level when first computed (computeMirrorE_).
+        // The mirror is allocated on the last MHD level when first computed (computeMirror_).
         void allocate(patch_t& patch, double const allocateTime) const override
         {
             hybRM_->allocate(substepStartB_, patch, allocateTime);
@@ -267,7 +280,7 @@ namespace amr
             }
             copyShadowB_(level, hybridModel.state.electromag.B, /*onlyNaN=*/false);
 
-            computeMirrorE_(*mhdLevel_(*hierarchy), rho_, rhoV_, B_, mirrorE_, initDataTime);
+            computeMirrorNow_(*mhdLevel_(*hierarchy), initDataTime);
             electricInitRefiners_.fillTransient(hierarchy, levelPh, initDataTime);
 
             spawnLevelGhosts_(hierarchy, level, hybridModel, SpawnSet::levelGhostOld, initDataTime,
@@ -306,7 +319,7 @@ namespace amr
             }
             copyShadowB_(*level, B, /*onlyNaN=*/false);
 
-            computeMirrorE_(*mhdLevel_(*hierarchy), rho_, rhoV_, B_, mirrorE_, initDataTime);
+            computeMirrorNow_(*mhdLevel_(*hierarchy), initDataTime);
             electricInitRefiners_.regrid(hierarchy, levelNumber, oldLevel, initDataTime);
 
             spawnLevelGhosts_(hierarchy, *level, hybridModel, SpawnSet::levelGhostOld, initDataTime,
@@ -419,7 +432,7 @@ namespace amr
 
         /**
          * @brief The MHD level has reached the end of its step: the new level ghost particles
-         * are made from its state at newCoarserTime, the mirror E from its state at the start and
+         * are made from its state at newCoarserTime, the mirror from its state at the start and
          * at the end of the step.
          */
         void firstStep(IPhysicalModel& model, level_t& level, double const /*currentTime*/,
@@ -438,8 +451,9 @@ namespace amr
                               SpawnSet::levelGhostNew, newCoarserTime, /*transient=*/false);
 
             auto& mhdLevel = *mhdLevel_(levelHierarchy_(level));
-            computeMirrorE_(mhdLevel, rhoOld_, rhoVOld_, BOld_, mirrorEold_, prevCoarserTime);
-            computeMirrorE_(mhdLevel, rho_, rhoV_, B_, mirrorE_, newCoarserTime);
+            computeMirror_(mhdLevel, rhoOld_, rhoVOld_, BOld_, substepStartB_, substepStartE_,
+                           prevCoarserTime);
+            computeMirror_(mhdLevel, rho_, rhoV_, B_, modelB_, modelE_, newCoarserTime);
 
             beforePushCoarseTime_ = prevCoarserTime;
             afterPushCoarseTime_  = newCoarserTime;
@@ -500,9 +514,11 @@ namespace amr
         }
 
 
-        //! names of the mirror E on the last MHD level, at the end and at the start of its step
-        static std::string mirrorEName() { return stratName + "_mirrorE"; }
-        static std::string mirrorEoldName() { return stratName + "_mirrorEold"; }
+        //! the particle source of the level ghost particle fills of the second hybrid level
+        std::shared_ptr<LevelGhostParticleSource> levelGhostParticleSource() const
+        {
+            return particleSource_;
+        }
 
         //! the base of the particle generators of the populations without a seed of their own,
         //! drawn once per simulation, the same on all ranks
@@ -532,8 +548,7 @@ namespace amr
         };
 
 
-        // COUPLING-M2b: finer hybrid levels, whose fills recurse to the MHD level (hybrid mirror
-        // of B on it, particles made in the recursion frame)
+        // the finer hybrid levels have the messenger between two hybrid levels
         void assertFirstLevel_(int const levelNumber) const
         {
             if (levelNumber != firstLevel_)
@@ -599,12 +614,12 @@ namespace amr
         }
 
 
-        // the shadow is filled as an MHD level from the MHD level below
-        // (see MHDMessenger::registerInitComms_ and registerGhostComms_)
-        void registerShadowComms_()
+        // the patch strategies of the MHD state, as between two MHD levels, then the spawn,
+        // which reads B after the divergence-preserving touch-up
+        std::shared_ptr<CompositeRefinePatchStrategy> makeShadowStrategy_() const
         {
-            auto const ids = mhdRM_->getIDsList(rho_.name(), rhoV_.name(), Etot_.name(), B_.name());
-            auto const& [rhoId, rhoVId, EtotId, BId] = ids;
+            auto const [rhoId, rhoVId, EtotId, BId]
+                = mhdRM_->getIDsList(rho_.name(), rhoV_.name(), Etot_.name(), B_.name());
 
             auto magStrat = std::make_shared<MHDMagneticStrategy>(*mhdBoundaryManager_);
             magStrat->registerIDs(BId);
@@ -615,10 +630,17 @@ namespace amr
             auto EtotStrat = std::make_shared<MHDFieldStrategy>(*mhdBoundaryManager_);
             EtotStrat->registerIDs(EtotId);
 
-            // the spawn comes last: it reads B after the divergence-preserving touch-up
-            auto const strategy = std::make_shared<CompositeRefinePatchStrategy>(
+            return std::make_shared<CompositeRefinePatchStrategy>(
                 std::vector<CompositeRefinePatchStrategy::strategy_ptr>{
                     magStrat, rhoStrat, rhoVStrat, EtotStrat, spawn_});
+        }
+
+
+        // the shadow is filled as an MHD level from the MHD level below
+        // (see MHDMessenger::registerInitComms_ and registerGhostComms_)
+        void registerShadowComms_()
+        {
+            auto const strategy = makeShadowStrategy_();
 
             shadowInitRefiners_.addRefiner(
                 B_.name(),
@@ -680,12 +702,11 @@ namespace amr
             // (HybridHybridMessengerStrategy::registerGhostComms_ and registerInitComms): the
             // ghosts between its start and end of step, a new level from it at the fill time
             // (told = tnew: SAMRAI copies told when the fill time is its time)
-            elecGhostsRefiners_.addTimeRefiners(info.ghostElectric, mirrorE_.name(),
-                                                mirrorEold_.name(), EfieldRefineOp_,
-                                                hybVecFieldTimeOp_,
-                                                nonOverwriteInteriorTFfillPattern_);
+            elecGhostsRefiners_.addTimeRefiners(
+                info.ghostElectric, info.modelElectric, substepStartE_.name(), EfieldRefineOp_,
+                hybVecFieldTimeOp_, nonOverwriteInteriorTFfillPattern_);
             for (auto const& name : info.initElectric)
-                electricInitRefiners_.addTimeRefiner(name, mirrorE_.name(), mirrorE_.name(),
+                electricInitRefiners_.addTimeRefiner(name, info.modelElectric, info.modelElectric,
                                                      EfieldRefineOp_, hybVecFieldTimeOp_, name);
 
             domainGhostPartRefiners_.addStaticRefiners(
@@ -879,22 +900,26 @@ namespace amr
 
 
         /**
-         * @brief E := the hybrid Ohm's law on the MHD state (rho, rhoV, B) of the MHD level, on
-         * each of its patches, stamped at `time`. The mirror and its scratch are allocated on the
+         * @brief The mirror of the MHD state (rho, rhoV, B) of the MHD level, stamped at `time`,
+         * on each of its patches: Bh := B on the hybrid ghost box, E := the hybrid Ohm's law on
+         * the state. The mirror, its scratch and the empty particle arrays are allocated on the
          * level's patches the first time (and on the new patches of a regridded level).
          * An error stops every rank (stopCoupledRun): the ranks fill schedules right after.
          */
-        void computeMirrorE_(level_t& mhdLevel, MHDField& rho, MHDVecField& rhoV, MHDVecField& B,
-                             VecFieldT& E, double const time)
+        void computeMirror_(level_t& mhdLevel, MHDField& rho, MHDVecField& rhoV, MHDVecField& B,
+                            VecFieldT& Bh, VecFieldT& E, double const time)
         {
-            PHARE_LOG_SCOPE(3, "MHDHybridMessengerStrategy::computeMirrorE_");
+            PHARE_LOG_SCOPE(3, "MHDHybridMessengerStrategy::computeMirror_");
 
             for (auto& patch : mhdLevel)
             {
-                for (auto* vecfield : {&mirrorE_, &mirrorEold_, &mirrorB_, &mirrorJ_, &mirrorVe_,
-                                       &mirrorPressureTerm_})
+                for (auto* vecfield : {&modelB_, &modelE_, &substepStartB_, &substepStartE_,
+                                       &mirrorJ_, &mirrorVe_, &mirrorPressureTerm_})
                     hybRM_->allocate(*vecfield, *patch, time);
                 hybRM_->allocate(mirrorNe_, *patch, time);
+                for (auto const& name : populationNames_)
+                    if (auto const id = *hybRM_->getID(name); !patch->checkAllocated(id))
+                        patch->allocatePatchData(id, time);
             }
 
             auto const pressureTerm = [this](auto const& layout, auto const& ne, auto& term) {
@@ -902,15 +927,16 @@ namespace amr
             };
             try
             {
-                for (auto& patch : hybRM_->enumerate(mhdLevel, E, mirrorB_, mirrorJ_, mirrorNe_,
+                for (auto& patch : hybRM_->enumerate(mhdLevel, E, Bh, mirrorJ_, mirrorNe_,
                                                      mirrorVe_, mirrorPressureTerm_))
                 {
                     auto const onPatch   = mhdRM_->setOnPatch(*patch, rho, rhoV, B);
                     auto const hybLayout = layoutFromPatch<GridLayoutT>(*patch);
                     auto const mhdLayout = layoutFromPatch<MHDLayout>(*patch);
-                    MHDLevelOhm{hybLayout, mhdLayout, spawn_->chargePerMass(), mhdHall_}(
-                        rho, rhoV, B, mirrorB_, mirrorJ_, mirrorNe_, mirrorVe_, mirrorPressureTerm_,
-                        pressureTerm, E);
+                    MHDLevelOhm{hybLayout, mhdLayout, spawn_->chargePerMass(),
+                                mhdHall_}(rho, rhoV, B, Bh, mirrorJ_, mirrorNe_, mirrorVe_,
+                                          mirrorPressureTerm_, pressureTerm, E);
+                    hybRM_->setTime(Bh, *patch, time);
                     hybRM_->setTime(E, *patch, time);
                 }
             }
@@ -919,6 +945,76 @@ namespace amr
                 stopCoupledRun(std::string{e.what()} + ", time " + std::to_string(time));
             }
         }
+
+        // the mirror at the start and at the end of the step both of the MHD state at `time`: a
+        // new or regridded first hybrid level, whose fills until the next step are not
+        // interpolated in time
+        void computeMirrorNow_(level_t& mhdLevel, double const time)
+        {
+            computeMirror_(mhdLevel, rho_, rhoV_, B_, substepStartB_, substepStartE_, time);
+            computeMirror_(mhdLevel, rho_, rhoV_, B_, modelB_, modelE_, time);
+        }
+
+
+        /**
+         * @brief The level ghost particle source (LevelGhostParticleSource) of the second hybrid
+         * level. Its fills register the MHD state as sources, refined as for the shadow, and
+         * the spawn strategy, after the strategies of the MHD state, makes in the temporary
+         * levels at the first hybrid level's resolution the particles of the cells that level
+         * does not cover, from the MHD state of index mhdStateIndex_ (SpawnSet::recursionFrame).
+         * The MHD state needs to be allocated on the levels the fills read, the MHD levels and
+         * the first hybrid level (the shadow); SAMRAI allocates it on the temporary levels and,
+         * for the time of the fill, on the second hybrid level.
+         */
+        class RecursionFrameSpawn : public LevelGhostParticleSource
+        {
+        public:
+            explicit RecursionFrameSpawn(MHDHybridMessengerStrategy& messenger)
+                : messenger_{messenger}
+            {
+            }
+
+            int levelNumber() const override { return messenger_.firstLevel_ + 1; }
+
+            void registerSources(SAMRAI::xfer::RefineAlgorithm& algorithm) const override
+            {
+                auto& m                                 = messenger_;
+                auto const [rhoId, rhoVId, EtotId, BId] = m.mhdRM_->getIDsList(
+                    m.rho_.name(), m.rhoV_.name(), m.Etot_.name(), m.B_.name());
+                algorithm.registerRefine(BId, BId, BId, m.mhdBRefineOp_,
+                                         m.nonOverwriteInteriorMHDTFfillPattern_);
+                algorithm.registerRefine(rhoId, rhoId, rhoId, m.mhdFieldRefineOp_,
+                                         m.nonOverwriteMHDFieldFillPattern_);
+                algorithm.registerRefine(rhoVId, rhoVId, rhoVId, m.mhdVecFieldRefineOp_,
+                                         m.nonOverwriteInteriorMHDTFfillPattern_);
+                algorithm.registerRefine(EtotId, EtotId, EtotId, m.mhdFieldRefineOp_,
+                                         m.nonOverwriteMHDFieldFillPattern_);
+            }
+
+            SAMRAI::xfer::RefinePatchStrategy* strategy() override
+            {
+                if (!strategy_)
+                    strategy_ = messenger_.makeShadowStrategy_();
+                return strategy_.get();
+            }
+
+            void beginFill(int const destinationLevel, double const time) override
+            {
+                auto& m = messenger_;
+                if (!m.hierarchy_)
+                    throw std::runtime_error("MHD-hybrid messenger: no hierarchy registered");
+                auto const clip = physicalDomainClipFor<dimension>(
+                    *m.hierarchy_, *m.hierarchy_->getPatchLevel(m.firstLevel_));
+                m.spawn_->setRecursionFrameTarget(m.mhdStateIndex_, time, m.firstLevel_,
+                                                  destinationLevel, clip);
+            }
+
+            void endFill() override { messenger_.spawn_->clearTarget(); }
+
+        private:
+            MHDHybridMessengerStrategy& messenger_;
+            std::shared_ptr<SAMRAI::xfer::RefinePatchStrategy> strategy_;
+        };
 
 
         void copyLevelGhostOldToPushable_(level_t& level, IonsT& ions)
@@ -989,11 +1085,11 @@ namespace amr
         VecFieldT substepStartB_{HybridSubstepStartNames::B, core::HybridQuantity::Vector::B};
         VecFieldT substepStartE_{HybridSubstepStartNames::E, core::HybridQuantity::Vector::E};
 
-        // on the last MHD level: the mirror E at the end and at the start of its step, and the
-        // hybrid fields its evaluation works with (OhmFromFluid)
-        VecFieldT mirrorE_{mirrorEName(), core::HybridQuantity::Vector::E};
-        VecFieldT mirrorEold_{mirrorEoldName(), core::HybridQuantity::Vector::E};
-        VecFieldT mirrorB_{stratName + "_mirrorB", core::HybridQuantity::Vector::B};
+        // on the last MHD level, the mirror: the hybrid model's B and E (the end of its step) and
+        // the substep start copies above (its start), and the hybrid fields the evaluation of E
+        // works with (OhmFromFluid)
+        VecFieldT modelB_;
+        VecFieldT modelE_;
         VecFieldT mirrorJ_{stratName + "_mirrorJ", core::HybridQuantity::Vector::J};
         FieldT mirrorNe_{stratName + "_mirrorNe", core::HybridQuantity::Scalar::rho};
         VecFieldT mirrorVe_{stratName + "_mirrorVe", core::HybridQuantity::Vector::V};
@@ -1003,6 +1099,8 @@ namespace amr
         std::uint64_t seedBase_      = 0;
         std::uint64_t mhdStateIndex_ = 0;
         std::shared_ptr<SpawnStrategy> spawn_;
+        std::vector<std::string> populationNames_;
+        std::shared_ptr<LevelGhostParticleSource> particleSource_;
 
         double beforePushCoarseTime_ = 0;
         double afterPushCoarseTime_  = 0;

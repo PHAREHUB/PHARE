@@ -92,13 +92,13 @@ public:
         std::unordered_map<std::string, Datas> mirror;
         if constexpr (has_mhd_v<opts> and has_hybrid_v<opts>)
         {
-            using Strategy = amr::MHDHybridMessengerStrategy<
-                typename solver::PHARE_Types<opts>::MHD::Model_t, HybridModel>;
             using Layout   = HybridModel::gridlayout_type;
             using VecField = HybridModel::vecfield_type;
             auto& model    = *simulator_.getHybridModel();
             auto const qty = core::HybridQuantity::Vector::E;
-            VecField end{Strategy::mirrorEName(), qty}, start{Strategy::mirrorEoldName(), qty};
+            // see MHDHybridMessengerStrategy: the mirror is held under the hybrid names
+            VecField end{model.state.electromag.E.name(), qty},
+                start{amr::HybridSubstepStartNames::E, qty};
             auto visit = [&](Layout& layout, std::string patchID, std::size_t /*iLevel*/) {
                 for (auto const& [key, vf] : {std::pair{"end", &end}, std::pair{"start", &start}})
                     for (auto const& field : *vf)

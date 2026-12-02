@@ -117,6 +117,7 @@ private:
             auto& hybridFineModel  = dynamic_cast<HybridModel const&>(fineModel);
             auto messengerStrategy = std::make_unique<Strategy>(
                 mhdCoarseModel, hybridFineModel, firstLevel, refinementConfig_, mhdHybridConfig_);
+            particleSource_ = messengerStrategy->levelGhostParticleSource();
             return std::make_unique<HybridMessenger<HybridModel>>(std::move(messengerStrategy));
         }
         else if constexpr (std::is_base_of_v<HybridMessengerStrategy<HybridModel>, Strategy>)
@@ -124,8 +125,11 @@ private:
             auto& hybridCoarseModel = dynamic_cast<HybridModel const&>(coarseModel);
             auto& resourcesManager  = hybridCoarseModel.resourcesManager;
             auto& boundaryManager   = hybridCoarseModel.boundaryManager;
-            auto messengerStrategy  = std::make_unique<Strategy>(resourcesManager, boundaryManager,
-                                                                 firstLevel, refinementConfig_);
+            auto source             = particleSource_;
+            if (source and source->levelNumber() != firstLevel)
+                source = nullptr;
+            auto messengerStrategy = std::make_unique<Strategy>(
+                resourcesManager, boundaryManager, firstLevel, refinementConfig_, source);
             return std::make_unique<HybridMessenger<HybridModel>>(std::move(messengerStrategy));
         }
         else if constexpr (std::is_same_v<Strategy, MHDMessenger<MHDModel>>)
@@ -143,6 +147,11 @@ private:
     std::vector<MessengerDescriptor> descriptors_;
     RefinementConfig refinementConfig_;
     MHDHybridConfig mhdHybridConfig_;
+
+    // the level ghost particle source of the MHD-hybrid messenger, given to the hybrid messenger
+    // of the level it serves. Messengers are made level by level from the coarsest, so it is
+    // set before it is read.
+    mutable std::shared_ptr<LevelGhostParticleSource> particleSource_;
 };
 
 } // namespace PHARE::amr
