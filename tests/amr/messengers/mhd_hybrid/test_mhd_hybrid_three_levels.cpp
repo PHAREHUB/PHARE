@@ -819,10 +819,23 @@ TEST(MHDHybridThreeLevels, TwoCoarseStepsLeaveLevel2FiniteAndTheDataWhereItBelon
     auto const idOf   = [](auto& rm, std::string const& name) { return *rm.getID(name); };
 
     EXPECT_EQ(allocated(sim, 2, mhdIds), std::set<int>{}) << names(allocated(sim, 2, mhdIds));
-    EXPECT_EQ(allocated(sim, 1, mhdIds),
-              (std::set<int>{idOf(mhdRM, mhd.state.rho.name()), idOf(mhdRM, mhd.state.rhoV.name()),
-                             idOf(mhdRM, mhd.state.Etot.name()), idOf(mhdRM, mhd.state.B.name())}))
-        << names(allocated(sim, 1, mhdIds));
+
+    // level 1: the shadow, and what it hands back to level 0: the MHD solver's flux sums and E
+    // sum, and the messenger's own fluxes and cell moments
+    auto const level1Ids = allocated(sim, 1, mhdIds);
+    std::set<int> const shadow{idOf(mhdRM, mhd.state.rho.name()),
+                               idOf(mhdRM, mhd.state.rhoV.name()),
+                               idOf(mhdRM, mhd.state.Etot.name()), idOf(mhdRM, mhd.state.B.name())};
+    for (auto const id : shadow)
+        EXPECT_TRUE(level1Ids.contains(id)) << names({id});
+    auto const handedBack = [](std::string const& name) {
+        return name.starts_with(Strategy::stratName + "_") or name.starts_with("sum")
+               or name == "MHDSolver_fluxSumE";
+    };
+    for (auto const id : level1Ids)
+        EXPECT_TRUE(shadow.contains(id)
+                    or handedBack(names({id}).substr(0, names({id}).size() - 1)))
+            << names({id});
 
     std::set<int> mirror{idOf(hybRM, s.electromag.B.name()),
                          idOf(hybRM, s.electromag.E.name()),

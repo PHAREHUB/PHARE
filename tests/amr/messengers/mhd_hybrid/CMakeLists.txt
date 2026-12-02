@@ -46,3 +46,26 @@ foreach(interp 1 2 3)
   configure_file(${CMAKE_CURRENT_SOURCE_DIR}/job_three_levels.py.in
                  ${CMAKE_CURRENT_BINARY_DIR}/job_three_levels_interp${interp}.py @ONLY)
 endforeach()
+
+
+# what the hybrid level hands back to the MHD level: one job per test, the Python job being
+# read once per process
+foreach(name fluxes reflux)
+  if(name STREQUAL "fluxes")
+    set(job job_return_uniform)
+  else()
+    set(job job_return_steps)
+  endif()
+  set(target test-mhd-hybrid-${name})
+  add_executable(${target} test_mhd_hybrid_${name}.cpp)
+  add_dependencies(${target} cpp_etc)
+  target_compile_definitions(${target} PRIVATE PHARE_TEST_JOB="${job}")
+  target_include_directories(${target} PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
+    ${GTEST_INCLUDE_DIRS}
+    )
+  target_link_libraries(${target} PRIVATE phare_simulator pybind11::embed ${GTEST_LIBS})
+  add_no_mpi_phare_test(${target} ${CMAKE_CURRENT_BINARY_DIR})
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/${job}.py ${CMAKE_CURRENT_BINARY_DIR}/${job}.py @ONLY)
+endforeach()
