@@ -37,7 +37,7 @@ Which messenger
 
 * One object per model pair, shared by all levels using it; level 0 uses
   (its model, its model) (``registerMessengers_``,
-  :src:`src/amr/multiphysics_integrator.hpp#L983-L1024`).
+  :src:`src/amr/multiphysics_integrator.hpp#L984-L1025`).
 * Created once at setup by the ``Simulator`` (``registerAndSetupMessengers``,
   :src:`src/simulator/simulator.hpp#L332`).
 
@@ -156,7 +156,7 @@ When schedules are built
 Calls: ``registerLevel`` / ``onHierarchyChanged``
 (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L210-L246`),
 from ``initializeLevelData`` (:src:`src/amr/multiphysics_integrator.hpp#L350-L353`)
-and ``resetHierarchyConfiguration`` (:src:`src/amr/multiphysics_integrator.hpp#L369-L398`).
+and ``resetHierarchyConfiguration`` (:src:`src/amr/multiphysics_integrator.hpp#L369-L399`).
 
 
 The tricks
@@ -172,7 +172,7 @@ Rebuilt exactly when their levels change
 pointers); ``onHierarchyChanged`` runs for every level and rebuilds only stale
 sets (``builtOnCurrentLevels_``,
 :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L726-L745`;
-:src:`src/amr/multiphysics_integrator.hpp#L392-L398`). :pr:`1419`
+:src:`src/amr/multiphysics_integrator.hpp#L392-L397`). :pr:`1419`
 
 Level 0 ghost refiners are same-level
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

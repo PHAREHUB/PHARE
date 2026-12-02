@@ -27,7 +27,7 @@ integrator (SAMRAI) then fills the coarse step with equal sub-steps.
 
 * ``getMaxFinerLevelDt`` returns the coarse step divided by ``ratio²``; the
   comment in the code gives the whistler reason
-  (:src:`src/amr/multiphysics_integrator.hpp#L508-L511`). The ratio is 2
+  (:src:`src/amr/multiphysics_integrator.hpp#L509-L512`). The ratio is 2
   (:src:`src/amr/amr_constants.hpp#L9`).
 
 How many sub-steps?
@@ -142,7 +142,7 @@ level 0, finest pair first.
 .. claim C-sc-06
 
 * PHARE's ``standardLevelSynchronization`` loops from the finest level down:
-  coarsen, reflux, refill ghosts (:src:`src/amr/multiphysics_integrator.hpp#L671-L712`).
+  coarsen, reflux, refill ghosts (:src:`src/amr/multiphysics_integrator.hpp#L672-L713`).
   What each of these does is on :doc:`coarsening` and :doc:`refluxing`.
 * At a *regrid point*, every second step of a level that can be refined, the
   same synchronizations happen, then the finer levels may be regridded
@@ -166,7 +166,7 @@ Inside one level step
    accumulate flux sum | finest level only, weight sub-step / coarse step | /dev/refluxing
 
 ``MultiPhysicsIntegrator::advanceLevel``
-(:src:`src/amr/multiphysics_integrator.hpp#L590-L666`) does these, in this
+(:src:`src/amr/multiphysics_integrator.hpp#L591-L667`) does these, in this
 order, every time SAMRAI calls it.
 
 .. claim C-sc-08
@@ -180,8 +180,8 @@ order, every time SAMRAI calls it.
 
 * The finest level adds its flux sums after each sub-step; every other level
   adds once, during the synchronization, after its own reflux
-  (:src:`src/amr/multiphysics_integrator.hpp#L647-L652`,
-  :src:`src/amr/multiphysics_integrator.hpp#L696-L704`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L648-L653`,
+  :src:`src/amr/multiphysics_integrator.hpp#L697-L705`).
 
 .. claim C-sc-10
 

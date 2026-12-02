@@ -42,13 +42,13 @@ Three phases
   belongs to (:math:`1/\text{ratio}^2 = 1/4` with a fixed time step;
   ``substepWeight_``, :pr:`1570`)
   (hybrid: :math:`E_\text{avg}`, MHD: the step's fluxes and E)
-  (:src:`src/amr/multiphysics_integrator.hpp#L624-L630`,
-  :src:`src/amr/multiphysics_integrator.hpp#L648-L652`,
+  (:src:`src/amr/multiphysics_integrator.hpp#L625-L631`,
+  :src:`src/amr/multiphysics_integrator.hpp#L649-L653`,
   :src:`src/amr/solvers/solver_ppc.hpp#L277-L298`,
   :src:`src/amr/solvers/solver_mhd.hpp#L312-L344`).
 * A level that has finer levels adds, once, after its own reflux, so that the
   contribution of all finer levels travels up the chain
-  (:src:`src/amr/multiphysics_integrator.hpp#L696-L704`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L697-L705`).
 
 .. claim C-rx-04
 
@@ -68,7 +68,7 @@ When it runs
    postSynchronize | refill patch ghosts (hybrid)
 
 This is one pass of ``standardLevelSynchronization``, finest pair first
-(:src:`src/amr/multiphysics_integrator.hpp#L680-L711`); when the levels meet is
+(:src:`src/amr/multiphysics_integrator.hpp#L681-L712`); when the levels meet is
 on :doc:`subcycling`.
 
 .. claim C-rx-01
