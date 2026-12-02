@@ -181,40 +181,73 @@ ph.Simulation(
 .. plot::
    :filename-prefix: amr_tagging_regrid
    :include-source: False
-   :caption: ``regrid="auto"`` in 1D, drawn from the rule (not from a run). Left: every tag of
-      level j is inside level j+1, so the finer level is kept, unless it has grown too large
-      for its tags (cost rule below). Right: one tag left level j+1, so level j+1 is rebuilt
-      from the new tags.
+   :alt: Five one-dimensional cases where regrid="auto" rebuilds: a tag outside level j+1; a tag of level j+1 in its own margin; no tag left on level j; tags on the finest level; level j+1 larger than its tags need.
+   :caption: The five cases where ``regrid="auto"`` rebuilds level j+1 (and every finer level),
+      drawn from the rules, not from a run. Orange: tags already covered by the next finer level;
+      red: what triggers the rebuild. Panel 2 shows the cells of level j+1. In any other case the
+      hierarchy is kept as it is.
 
    from phare_draw import *
    from matplotlib.patches import Rectangle
 
-   n = 24
-   cases = [("tags inside level j+1: kept (unless too large)", [9, 10, 11, 12]),
-            ("a tag outside level j+1: regrid", [11, 12, 13, 15])]
-   fig, axs = strip(2, [c[0] for c in cases], height=1.1, aspect=False)
-   for a, (_, tagged) in zip(axs, cases):
-       grid(a, (0, 0, n, 1))
-       a.add_patch(Rectangle((7, -0.15), 7, 1.3, fill=False, lw=2.5, ec=C["L1"], zorder=4))
-       text(a, 10.5, 1.45, "level j+1", color=C["L1"])
-       for c in tagged:
-           inside = 7 <= c < 14
-           a.add_patch(Rectangle((c, 0), 1, 1, color=C["ghost_edge"] if inside else C["bad"],
+   def cells(a, lo, hi):
+       grid(a, (lo, 0, hi, 1))
+
+   def extent(a, lo, hi, name, color=C["L1"], dashed=False, h=1.4, y=-0.2, lw=2.6, at=None):
+       a.add_patch(Rectangle((lo, y), hi - lo, h, fill=False, lw=lw, ec=color,
+                             ls="--" if dashed else "-", zorder=4))
+       text(a, (lo + hi) / 2 if at is None else at, 1.6, name, color=color)
+
+   def tags(a, xs, covered=True):
+       for x in xs:
+           a.add_patch(Rectangle((x, 0), 1, 1, color=C["ghost_edge"] if covered else C["bad"],
                                  alpha=0.9, zorder=3))
-       a.set_xlim(3, 20)
-       a.set_ylim(-0.3, 1.8)
+
+   def hatch(a, lo, hi, color):
+       a.add_patch(Rectangle((lo, 0), hi - lo, 1, fill=False, hatch="///", ec=color, lw=0, zorder=2))
+
+   fig, axs = strip(5, ["a tag of level j is outside level j+1",
+                        "level j+1 cells: a tag in its own margin, where level j+2 may not go",
+                        "level j has no tag left: level j+1 is removed",
+                        "the finest level has tags: a new level is created (up to max_nbr_levels)",
+                        "level j+1 is larger than its tags need, for long enough to pay a regrid"],
+                    height=1.1, aspect=False)
+   for a in axs:
+       cells(a, 3, 23)
+   extent(axs[0], 6, 14, "level j+1")
+   tags(axs[0], [9, 10, 11])
+   tags(axs[0], [16, 17], covered=False)
+   extent(axs[1], 4, 20, "level j+1", at=5.5)
+   hatch(axs[1], 4, 6, C["grey"])
+   hatch(axs[1], 18, 20, C["grey"])
+   extent(axs[1], 8, 15, "level j+2", color=C["L2"], h=0.76, y=0.12, lw=2.2)
+   tags(axs[1], [10, 11, 12])
+   tags(axs[1], [18], covered=False)
+   extent(axs[2], 8, 16, "level j+1", color=C["bad"], dashed=True)
+   tags(axs[3], [11, 12, 13], covered=False)
+   extent(axs[4], 6, 18, "level j+1")
+   tags(axs[4], [10, 11, 12])
+   hatch(axs[4], 6, 9, C["bad"])
+   hatch(axs[4], 15, 18, C["bad"])
+   for a in axs:
+       a.set_xlim(2, 24)
+       a.set_ylim(-0.4, 2.0)
    finish(fig, axs)
 ```
 
 - `"always"` rebuilds the finer levels at every chance, as PHARE did before this keyword existed.
-- `"auto"` tags the levels first and rebuilds only when it is needed:
-  - a tag of a level lies outside the next finer level;
-  - a tag of a finer level sits too close to that level's own edge for the next level to
-    cover it, so that finer level must grow first;
-  - a level has no tag left (its finer level is removed), or the finest level has tags (a new
-    level is created, if `max_nbr_levels` allows it);
-  - the finer level has grown larger than its tags need, and the time spent on the extra cells
-    since its last rebuild reaches the time of a regrid.
+- `"auto"` tags the levels first (isolated tags removed) and rebuilds only in the five cases
+  of the figure, numbered as its panels:
+  1. a tag of a level lies outside the next finer level;
+  2. a tag of a finer level sits too close to that level's own edge for the next level to
+     cover it, so that finer level must grow first;
+  3. a level has no tag left: its finer level is removed;
+  4. the finest level has tags: a new level is created, if `max_nbr_levels` allows it;
+  5. the finer level has grown larger than its tags need, and the time spent on the extra
+     cells since its last rebuild reaches the time of a regrid.
+- Cases 1 to 4 depend only on the tags. Case 5 uses times measured during the run, so two
+  identical runs may trim an oversized level at different steps. Each case is detailed, with
+  a drawing, in {doc}`/dev/tagging_regridding`.
 - The refined regions differ slightly in time between the two choices, so the results are not
   bitwise identical; on the runs compared, the difference stayed within particle noise.
   `regrid="always"` with `tagging={"denoise": 0}` gives the behaviour of PHARE before these keywords.
