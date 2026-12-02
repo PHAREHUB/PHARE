@@ -49,7 +49,7 @@ What the partitioner sees
   :src:`src/amr/load_balancing/concrete_load_balancer_strategy_nppc.hpp#L77-L81`) or 1 (``homogeneous``);
   MHD levels: always 1 (:src:`src/simulator/simulator.hpp#L271-L291`).
 * Refreshed after each ``advanceLevel``, each new level, each restart load
-  (:src:`src/amr/multiphysics_integrator.hpp#L361-L364`, :src:`src/amr/multiphysics_integrator.hpp#L655`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L361-L364`, :src:`src/amr/multiphysics_integrator.hpp#L656`).
 * One ``CascadePartitioner``, tolerance ``tol``, used by SAMRAI's ``GriddingAlgorithm`` for every level
   (:src:`src/simulator/simulator.hpp#L253-L259`, :src:`src/amr/wrappers/integrator.hpp#L198-L200`).
   A new finest level is shared by cell count (SAMRAI uses the workload only for levels that already exist).
