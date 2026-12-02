@@ -7,6 +7,8 @@
 
 #include <SAMRAI/hier/PatchLevel.h>
 #include <SAMRAI/hier/PatchHierarchy.h>
+#include <SAMRAI/xfer/RefineAlgorithm.h>
+#include <SAMRAI/xfer/RefinePatchStrategy.h>
 
 
 #include <string>
@@ -26,6 +28,37 @@ namespace amr
     {
         static inline std::string const B = "HybridModel-HybridModel_Bold";
         static inline std::string const E = "HybridModel-HybridModel_Eold";
+    };
+
+
+    /**
+     * @brief Particles that a run with another model on the coarser levels adds to the level
+     * ghost particle fills of one hybrid level.
+     *
+     * The level ghost particles of a hybrid level L are split from the domain particles of level
+     * L-1. Where L-1 does not cover the parents, SAMRAI fills a temporary level at the
+     * resolution of L-1 from the levels below, and splits its particles. When the level below
+     * L-1 is not hybrid, it holds no particles: the source makes them in that temporary level, in
+     * the cells L-1 does not cover, from data of its own that it registers in the same fill.
+     * Pure hybrid runs have no source.
+     */
+    class LevelGhostParticleSource
+    {
+    public:
+        virtual ~LevelGhostParticleSource() = default;
+
+        //! the hybrid level whose level ghost particle fills need the source
+        virtual int levelNumber() const = 0;
+
+        //! adds to a level ghost particle fill the data the source reads
+        virtual void registerSources(SAMRAI::xfer::RefineAlgorithm& algorithm) const = 0;
+
+        //! the patch strategy of the fill schedules
+        virtual SAMRAI::xfer::RefinePatchStrategy* strategy() = 0;
+
+        //! the next fills are those of level `destinationLevel` at `time`, until endFill
+        virtual void beginFill(int destinationLevel, double time) = 0;
+        virtual void endFill()                                    = 0;
     };
 
     template<typename HybridModel>

@@ -36,6 +36,7 @@
 #include <SAMRAI/xfer/RefineAlgorithm.h>
 #include <SAMRAI/hier/CoarseFineBoundary.h>
 #include <SAMRAI/xfer/BoxGeometryVariableFillPattern.h>
+#include <SAMRAI/xfer/PatchLevelBorderFillPattern.h>
 
 #include <map>
 #include <memory>
@@ -76,6 +77,7 @@ namespace amr
         using ResourcesManagerT = HybridModel::resources_manager_type;
         using BoundaryManagerT  = HybridModel::boundary_manager_type;
         using IPhysicalModel    = HybridModel::Interface;
+        using ParticleSource    = LevelGhostParticleSource;
 
         static constexpr std::size_t dimension   = GridLayoutT::dimension;
         static constexpr std::size_t interpOrder = GridLayoutT::options.interp_order;
@@ -110,12 +112,14 @@ namespace amr
         HybridHybridMessengerStrategy(std::shared_ptr<ResourcesManagerT> const& manager,
                                       std::shared_ptr<BoundaryManagerT> const& boundaryManager,
                                       int const firstLevel,
-                                      RefinementConfig const& refinementConfig = {})
+                                      RefinementConfig const& refinementConfig       = {},
+                                      std::shared_ptr<ParticleSource> particleSource = nullptr)
 
             : HybridMessengerStrategy<HybridModel>{stratName}
             , resourcesManager_{manager}
             , boundaryManager_{boundaryManager}
             , firstLevel_{firstLevel}
+            , particleSource_{std::move(particleSource)}
         {
             makeRefineOperators_(refinementConfig);
 
@@ -293,7 +297,7 @@ namespace amr
 
             if (levelNumber != rootLevelNumber)
             {
-                lvlGhostPartOldRefiners_.fillTransient(hierarchy, level, initDataTime);
+                fillLevelGhostParticlesOld_(hierarchy, level, initDataTime);
                 copyLevelGhostOldToPushable_(*level, model);
             }
 
@@ -349,7 +353,7 @@ namespace amr
             domainParticlesRefiners_.fillTransient(hierarchy, levelPtr, initDataTime);
             PHARE_LOG_STOP(3, "hybhybmessengerStrat::initLevel : interior part fill schedule");
 
-            lvlGhostPartOldRefiners_.fillTransient(hierarchy, levelPtr, initDataTime);
+            fillLevelGhostParticlesOld_(hierarchy, levelPtr, initDataTime);
 
 
             // levelGhostParticles will be pushed during the advance phase
@@ -508,7 +512,7 @@ namespace amr
             if (levelNumber != 0)
             {
                 PHARE_LOG_START(3, "HybridHybridMessengerStrategy::firstStep.fill");
-                lvlGhostPartNewRefiners_.fill(levelNumber, currentTime);
+                fillLevelGhostParticlesNew_(levelNumber, currentTime);
                 PHARE_LOG_STOP(3, "HybridHybridMessengerStrategy::firstStep.fill");
 
                 // during firstStep() coarser level and current level are at the same time
@@ -722,7 +726,11 @@ namespace amr
             auto const& coarseLevel      = hierarchy->getPatchLevel(levelNumber - 1);
             refluxSchedules[levelNumber] = RefluxAlgo.createSchedule(coarseLevel, level);
 
-            lvlGhostPartNewRefiners_.registerLevel(hierarchy, level);
+            if (sourced_(levelNumber))
+                sourcedGhostPartNewSchedules_[levelNumber]
+                    = makeSourcedGhostPartSchedule_(sourcedGhostPartNewAlgo_, hierarchy, level);
+            else
+                lvlGhostPartNewRefiners_.registerLevel(hierarchy, level);
 
             // and these for coarsening
             electroSynchronizers_.registerLevel(hierarchy, level);
@@ -759,6 +767,7 @@ namespace amr
             elecGhostsRefiners_.removeLevel(levelNumber);
             magGhostsRefiners_.removeLevel(levelNumber);
             lvlGhostPartNewRefiners_.removeLevel(levelNumber);
+            sourcedGhostPartNewSchedules_.erase(levelNumber);
             electroSynchronizers_.removeLevel(levelNumber);
             chargeDensitySynchronizers_.removeLevel(levelNumber);
             ionChargeFluxSynchronizers_.removeLevel(levelNumber);
@@ -908,6 +917,23 @@ namespace amr
                                                        levelGhostParticlesNewOp_,
                                                        info->levelGhostParticlesNew);
 
+            // the level a particle source serves: all populations and the source in one fill
+            if (particleSource_)
+            {
+                for (auto const& name : info->levelGhostParticlesOld)
+                {
+                    auto const id = *resourcesManager_->getID(name);
+                    sourcedGhostPartOldAlgo_.registerRefine(id, id, id, levelGhostParticlesOldOp_);
+                }
+                for (auto const& name : info->levelGhostParticlesNew)
+                {
+                    auto const id = *resourcesManager_->getID(name);
+                    sourcedGhostPartNewAlgo_.registerRefine(id, id, id, levelGhostParticlesNewOp_);
+                }
+                particleSource_->registerSources(sourcedGhostPartOldAlgo_);
+                particleSource_->registerSources(sourcedGhostPartNewAlgo_);
+            }
+
 
             domainGhostPartRefiners_.addStaticRefiners(
                 info->patchGhostParticles, nullptr, info->patchGhostParticles,
@@ -945,6 +971,60 @@ namespace amr
         }
 
 
+
+
+        // whether the level ghost particle fills of the level take the particle source
+        bool sourced_(int const levelNumber) const
+        {
+            return particleSource_ and levelNumber == particleSource_->levelNumber();
+        }
+
+        // the particle source makes the particles of the fills in scope
+        struct SourceFill
+        {
+            SourceFill(ParticleSource& source, int const levelNumber, double const time)
+                : source_{source}
+            {
+                source_.beginFill(levelNumber, time);
+            }
+            ~SourceFill() { source_.endFill(); }
+
+            ParticleSource& source_;
+        };
+
+        auto makeSourcedGhostPartSchedule_(SAMRAI::xfer::RefineAlgorithm& algo,
+                                           hierarchy_ptr const& hierarchy,
+                                           level_ptr const& level) const
+        {
+            return algo.createSchedule(
+                std::make_shared<SAMRAI::xfer::PatchLevelBorderFillPattern>(), level, nullptr,
+                level->getLevelNumber() - 1, hierarchy, particleSource_->strategy());
+        }
+
+        void fillLevelGhostParticlesOld_(hierarchy_ptr const& hierarchy, level_ptr const& level,
+                                         double const time)
+        {
+            auto const levelNumber = level->getLevelNumber();
+            if (!sourced_(levelNumber))
+            {
+                lvlGhostPartOldRefiners_.fillTransient(hierarchy, level, time);
+                return;
+            }
+            SourceFill scope{*particleSource_, levelNumber, time};
+            makeSourcedGhostPartSchedule_(sourcedGhostPartOldAlgo_, hierarchy, level)
+                ->fillData(time);
+        }
+
+        void fillLevelGhostParticlesNew_(int const levelNumber, double const time)
+        {
+            if (!sourced_(levelNumber))
+            {
+                lvlGhostPartNewRefiners_.fill(levelNumber, time);
+                return;
+            }
+            SourceFill scope{*particleSource_, levelNumber, time};
+            sourcedGhostPartNewSchedules_.at(levelNumber)->fillData(time);
+        }
 
 
         void copyLevelGhostOldToPushable_(level_t& level, IPhysicalModel& model)
@@ -1128,6 +1208,13 @@ namespace amr
         RefinerPool<rm_t, LGRefT> lvlGhostPartNewRefiners_{resourcesManager_};
         RefOp_ptr levelGhostParticlesOldOp_{std::make_shared<CoarseToFineRefineOpOld>()};
         RefOp_ptr levelGhostParticlesNewOp_{std::make_shared<CoarseToFineRefineOpNew>()};
+
+        // with another model on the coarser levels, the particle source of one level (none in
+        // pure hybrid runs) and the level ghost particle fills of that level
+        std::shared_ptr<ParticleSource> particleSource_;
+        SAMRAI::xfer::RefineAlgorithm sourcedGhostPartOldAlgo_;
+        SAMRAI::xfer::RefineAlgorithm sourcedGhostPartNewAlgo_;
+        std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> sourcedGhostPartNewSchedules_;
 
         // per level and patch, the level ghost particles the patch deposits
         std::map<int, std::map<SAMRAI::hier::GlobalId,

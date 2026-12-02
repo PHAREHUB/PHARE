@@ -360,6 +360,9 @@ namespace amr
 
         virtual ~HybridMessenger() = default;
 
+        //! the strategy, for tests that call it directly
+        stratT& strategy() { return *strat_; }
+
 
     private:
         std::unique_ptr<stratT> const strat_;
