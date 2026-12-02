@@ -11,7 +11,6 @@ import numpy as np
 
 from pyphare.pharein import global_vars
 from pyphare.simulator.simulator import Simulator, startMPI
-
 from tests.simulator import coupled_utils as cu
 
 E_centerings = {
@@ -42,8 +41,8 @@ def formula(patch, pops, dx, dy):
         r = sum(rho.at(*c) for c in cells)
         V = np.array([sum(patch["rhoV" + k].at(*c) for c in cells) for k in "xyz"]) / r
         ne = qbar / mbar * r / 4
-        jx = lambda a, b: (B["z"].at(a, b) - B["z"].at(a, b - 1)) / dy  # noqa: E731
-        jy = lambda a, b: -(B["z"].at(a, b) - B["z"].at(a - 1, b)) / dx  # noqa: E731
+        jx = lambda a, b: (B["z"].at(a, b) - B["z"].at(a, b - 1)) / dy
+        jy = lambda a, b: -(B["z"].at(a, b) - B["z"].at(a - 1, b)) / dx
         J = np.array(
             [
                 0.5 * (jx(i - 1, j) + jx(i, j)),

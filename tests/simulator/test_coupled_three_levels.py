@@ -20,7 +20,6 @@ from pyphare.core.box import Box, Box2D
 from pyphare.cpp import built_simulator_ids
 from pyphare.pharein import global_vars
 from pyphare.simulator.simulator import Simulator, startMPI
-
 from tests.simulator import coupled_utils as cu
 from tests.simulator.test_coupled_electric import formula, mirror_E
 
