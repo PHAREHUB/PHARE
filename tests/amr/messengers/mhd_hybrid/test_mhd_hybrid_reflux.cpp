@@ -5,10 +5,12 @@
 #include "amr/messengers/hybrid_messenger.hpp"
 #include "amr/messengers/mhd_hybrid_messenger_strategy.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -23,7 +25,7 @@
  * - with injected fluxes, the mass, momentum and energy of the cells of level 0 not under
  *   level 1 change by the injected fluxes through the border of level 1, to round-off;
  * - after the step, the B of level 0 on and under the border of level 1 is the coarsened B of
- *   level 1, and B of level 0 is divergence free.
+ *   level 1, and B of level 0 is divergence free to round-off.
  */
 
 using CoupledSimulator = SimulatorTestParam<SimOpts{2, 1, 4, MHDOpts::ReconstructionType::WENOZ,
@@ -143,7 +145,6 @@ TEST(MHDHybridReflux, FluxesLinearInTimeSumToTheirExactMean)
     ASSERT_GE(tau.size(), 3u);
     EXPECT_NEAR(tau.front(), 0., 1e-12);
     EXPECT_NEAR(tau.back(), 1., 1e-12);
-    std::cout << "flux evaluations per MHD step: " << tau.size() << "\n";
     // the trapezoid rule is exact: the sums are the mean 1.3
     double trapezoid = 0;
     for (std::size_t k = 0; k + 1 < tau.size(); ++k)
@@ -261,6 +262,23 @@ std::map<std::array<int, 3>, double> faces(CoupledSimulator& sim, int const ln)
     return values;
 }
 
+/*
+ * The round-off bound of the div B of a face B whose divergence is zero in exact arithmetic
+ * (constrained transport on level 0, the coarsened Faraday law of level 1 under it): each face
+ * value carries a relative error of at most c eps, and the divergence of a cell takes the
+ * differences of two pairs of faces, so |div B| <= (2 / dx + 2 / dy) c eps max|B|. c = 8: the
+ * three stages of TVDRK3, the redone step of the reflux and the coarsening each round once or
+ * twice per face.
+ */
+double divBRoundOff(std::map<std::array<int, 3>, double> const& B)
+{
+    double maxB = 0;
+    for (auto const& [_, value] : B)
+        maxB = std::max(maxB, std::abs(value));
+    double constexpr c = 8;
+    return (2. / dx + 2. / dy) * c * std::numeric_limits<double>::epsilon() * maxB;
+}
+
 double maxDivB(std::map<std::array<int, 3>, double> const& B)
 {
     double maxDiv = 0;
@@ -283,7 +301,10 @@ double maxDivB(std::map<std::array<int, 3>, double> const& B)
 TEST(MHDHybridReflux, Level0BUnderLevel1IsTheCoarsenedHybridBAndDivergenceFree)
 {
     CoupledSimulator sim{PHARE_TEST_JOB};
-    EXPECT_LT(maxDivB(faces(sim, 0)), 1e-12);
+    auto const initial = faces(sim, 0);
+    std::cout << "level 0 max |div B| at the start " << maxDivB(initial) << ", round-off bound "
+              << divBRoundOff(initial) << "\n";
+    EXPECT_LE(maxDivB(initial), divBRoundOff(initial));
 
     sim.advance();
     auto const coarse = faces(sim, 0);
@@ -307,7 +328,9 @@ TEST(MHDHybridReflux, Level0BUnderLevel1IsTheCoarsenedHybridBAndDivergenceFree)
     }
     EXPECT_EQ(checked, 2u * 17 * 16);
     EXPECT_LT(maxDiff, 1e-13);
-    EXPECT_LT(maxDivB(coarse), 1e-12);
+    std::cout << "level 0 max |div B| after the step " << maxDivB(coarse) << ", round-off bound "
+              << divBRoundOff(coarse) << "\n";
+    EXPECT_LE(maxDivB(coarse), divBRoundOff(coarse));
 }
 
 
