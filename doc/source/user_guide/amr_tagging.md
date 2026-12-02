@@ -182,14 +182,15 @@ ph.Simulation(
    :filename-prefix: amr_tagging_regrid
    :include-source: False
    :caption: ``regrid="auto"`` in 1D, drawn from the rule (not from a run). Left: every tag of
-      level j is inside level j+1, so the finer level is kept as it is. Right: one tag left
-      level j+1, so level j+1 is rebuilt from the new tags.
+      level j is inside level j+1, so the finer level is kept, unless it has grown too large
+      for its tags (cost rule below). Right: one tag left level j+1, so level j+1 is rebuilt
+      from the new tags.
 
    from phare_draw import *
    from matplotlib.patches import Rectangle
 
    n = 24
-   cases = [("tags inside level j+1: kept", [9, 10, 11, 12]),
+   cases = [("tags inside level j+1: kept (unless too large)", [9, 10, 11, 12]),
             ("a tag outside level j+1: regrid", [11, 12, 13, 15])]
    fig, axs = strip(2, [c[0] for c in cases], height=1.1, aspect=False)
    for a, (_, tagged) in zip(axs, cases):
@@ -208,10 +209,10 @@ ph.Simulation(
 - `"always"` rebuilds the finer levels at every chance, as PHARE did before this keyword existed.
 - `"auto"` tags the levels first and rebuilds only when it is needed:
   - a tag of a level lies outside the next finer level;
-  - a tag of a finer level sits too close to the edge of its parent level for the next
-    level to cover it, so the parent level must grow first;
+  - a tag of a finer level sits too close to that level's own edge for the next level to
+    cover it, so that finer level must grow first;
   - a level has no tag left (its finer level is removed), or the finest level has tags (a new
-    level is created);
+    level is created, if `max_nbr_levels` allows it);
   - the finer level has grown larger than its tags need, and the time spent on the extra cells
     since its last rebuild reaches the time of a regrid.
 - The refined regions differ slightly in time between the two choices, so the results are not
