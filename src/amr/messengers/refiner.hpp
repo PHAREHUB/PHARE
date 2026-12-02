@@ -56,7 +56,7 @@ struct RefineItem
 
 
 template<typename ResourcesManager, RefinerType Type>
-class Refiner : private Communicator<RefinerTypes, ResourcesManager::dimension>
+class Refiner : protected Communicator<RefinerTypes, ResourcesManager::dimension>
 {
     using FieldData_t = ResourcesManager::UserField_t::patch_data_type;
 
@@ -383,6 +383,7 @@ class BorderSumRefiner
 {
     static_assert(isBorderSum(Type));
 
+protected: // for test subclasses
     using FieldData_t       = ResourcesManager::UserField_t::patch_data_type;
     using VecFieldData_t    = ResourcesManager::template UserTensorField_t<1>::patch_data_type;
     using TensorFieldData_t = ResourcesManager::template UserTensorField_t<2>::patch_data_type;

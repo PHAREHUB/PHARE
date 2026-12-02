@@ -7,7 +7,7 @@
 namespace PHARE::amr
 {
 template<typename ResourcesManager>
-class Synchronizer : private Communicator<SynchronizerTypes, ResourcesManager::dimension>
+class Synchronizer : protected Communicator<SynchronizerTypes, ResourcesManager::dimension>
 {
 public:
     Synchronizer(std::string const& name, std::shared_ptr<ResourcesManager> const& rm,

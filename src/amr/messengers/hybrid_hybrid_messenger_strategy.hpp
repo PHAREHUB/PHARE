@@ -653,7 +653,7 @@ namespace amr
             chargeDensityPatchGhostsRefiners_.fill(levelNumber, time);
         }
 
-    private:
+    protected: // for test subclasses
         void buildSameLevelSchedules_(hierarchy_ptr const& hierarchy, int const levelNumber)
         {
             auto const level = hierarchy->getPatchLevel(levelNumber);

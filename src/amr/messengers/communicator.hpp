@@ -41,7 +41,7 @@ namespace amr
     template<typename ComType, std::size_t dimension>
     class Communicator
     {
-    private:
+    protected: // for test subclasses
         using Schedule  = ComType::schedule_type;
         using Algorithm = ComType::algorithm_type;
 

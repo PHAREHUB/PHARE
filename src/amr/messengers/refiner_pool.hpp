@@ -180,7 +180,7 @@ namespace amr
 
 
 
-    private:
+    protected: // for test subclasses
         using Qty = std::string;
         std::map<Qty, Refiner_t> refiners_;
         std::shared_ptr<ResourcesManager> rm_;

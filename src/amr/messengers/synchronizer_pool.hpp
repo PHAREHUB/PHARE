@@ -55,7 +55,7 @@ public:
     {
     }
 
-private:
+protected: // for test subclasses
     std::shared_ptr<ResourcesManager> rm_;
     std::map<std::string, Synchronizer<ResourcesManager>> synchronizers_;
 };
