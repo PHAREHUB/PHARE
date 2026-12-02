@@ -147,6 +147,17 @@ class RestartTimeTest(RecordingTest):
         # the restarted run takes the very times the run it continues took
         self.assertEqual(list(tB), list(tA[3:]))
 
+    def test_restart_folder_is_named_after_the_requested_time(self):
+        # three steps of 0.1 reach 0.30000000000000004: the folder is named after the requested
+        # 0.3, the file keeps the time reached, which a restarted run starts from. 5 decimals
+        # hide this drift in the name: what the name check catches is a wrong time reaching it
+        tA = self.run_recording(dict(timestamps=[0.3]), **CONSTANT)
+        self.assertNotEqual(tA[3], 0.3)
+        etc = cpp.cpp_etc_lib()
+        folder = etc.restart_path_for_time(f"{self.out()}/restarts", 0.3)
+        self.assertTrue(Path(folder).is_dir())
+        self.assertEqual(etc.restored_time(folder), tA[3])
+
     def test_constant_restart_with_new_dt(self):
         tA = self.run_recording(dict(timestamps=[0.3]), **CONSTANT)
         tB = self.run_recording(dict(restart_time=0.3), time_step=0.05, time_step_nbr=4)

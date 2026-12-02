@@ -15,7 +15,6 @@
 
 #include "mpi/mpi_utils.hpp"
 
-#include <cmath>
 #include <map>
 #include <memory>
 #include <optional>
@@ -136,31 +135,12 @@ public:
     DiagnosticsManager& operator=(DiagnosticsManager&&)      = delete;
 
 private:
-    NO_DISCARD bool needsAction_(double const nextTime, double const timeStamp,
-                                 double const timeStep) const
-    {
-        return core::is_due(nextTime, timeStamp, timeStep, onStepGrid_);
-    }
-
-    // Advances id such as times[id] is past timeStamp + timeStep. If there is no such time, id =
-    // times.size() on return; returned value true if any encountered id needs action.
-    // requested, if given, keeps the time that needs action nearest to timeStamp: the one this
-    // step stands for, even if a caller's timeStep spans several requested times.
+    // see core::advance_past_due
     NO_DISCARD bool needsActionAndAdvance_(std::vector<double> const& times, std::size_t& id,
                                            double const timeStamp, double const timeStep,
                                            std::optional<double>* requested = nullptr) const
     {
-        bool acted = false;
-        while (id < times.size() and needsAction_(times[id], timeStamp, timeStep))
-        {
-            acted = true;
-            if (requested
-                and (!*requested
-                     or std::abs(times[id] - timeStamp) < std::abs(**requested - timeStamp)))
-                *requested = times[id];
-            ++id;
-        }
-        return acted;
+        return core::advance_past_due(times, id, timeStamp, timeStep, onStepGrid_, requested);
     }
 
     NO_DISCARD bool needsElapsedAction_(double const nextTime) const
@@ -269,6 +249,8 @@ bool DiagnosticsManager<Writer>::dump(double timeStamp, double timeStep)
     if (activeDiagnostics.size() > 0)
     {
         PHARE_LOG_SCOPE(1, "DiagnosticsManager::dump");
+        // the requested time, not timeStamp: timeStamp is the sum of the steps and drifts from
+        // it by their rounding (0.009000000000000001 for 0.009), which the label would show
         auto const label = onStepGrid_ and requestedTime_ ? *requestedTime_ : timeStamp;
         writer_->dump(activeDiagnostics, label);
     }

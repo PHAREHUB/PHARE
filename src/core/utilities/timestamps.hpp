@@ -11,6 +11,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 
 namespace PHARE::core
@@ -75,6 +76,25 @@ inline bool is_due(double const requested, double const time, double const dt,
     if (on_step_grid)
         return requested - time < dt / 2;
     return static_cast<float>(requested - time) < static_cast<float>(dt);
+}
+
+
+// Moves id past the requested times due at this step (see is_due); returns whether any was.
+// nearest, if given, gets the due time nearest to time: the one this step stands for, even if a
+// caller's dt spans several requested times.
+inline bool advance_past_due(std::vector<double> const& times, std::size_t& id, double const time,
+                             double const dt, bool const on_step_grid,
+                             std::optional<double>* nearest = nullptr)
+{
+    bool due = false;
+    while (id < times.size() and is_due(times[id], time, dt, on_step_grid))
+    {
+        due = true;
+        if (nearest and (!*nearest or std::abs(times[id] - time) < std::abs(**nearest - time)))
+            *nearest = times[id];
+        ++id;
+    }
+    return due;
 }
 
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import copy
 import os
 import unittest
 
@@ -69,7 +70,7 @@ out = "phare_outputs/diagnostic_ts_test/"
 simArgs = {
     "smallest_patch_size": 10,
     "largest_patch_size": 10,
-    "time_step_nbr": 1e5,  # is sufficient based on https://github.com/PHARCHIVE/test_snippets/blob/main/numeric/double/increment_error.cpp
+    "time_step_nbr": 20,
     "time_step": 0.001,
     "cells": 10,
     "dl": 0.2,
@@ -97,45 +98,53 @@ class DiagnosticsTest(unittest.TestCase):
     def ddt_test_id(self):
         return self._testMethodName.split("_")[-1]
 
-    def test_dump_diags_timestamps(self):
+    @data("phareh5", "pharevtkhdf")
+    def test_dumps_carry_the_requested_time_not_the_time_reached(self, format):
+        """The time reached is the sum of the steps: from the 9th step of 0.001 on it is
+        0.009000000000000001, not the 0.009 the user asked for. A dump must carry the requested
+        time. VTKHDF keeps the full double, so the drift would show at once; phareh5 keeps 10
+        decimals, which hide it here, so for phareh5 this checks the labels reach the file."""
         import h5py  # see doc/conventions.md section 2.1.1
 
-        print(f"test_dump_diags dim/interp:{1}/{1}")
-
-        simulation = ph.Simulation(**simArgs.copy())
-        sim = simulation
-
-        dump_every = 1
-        timestamps = np.arange(
-            0,
-            sim.time_stepper.final_time + sim.time_stepper.time_step,
-            dump_every * sim.time_stepper.time_step,
-        )
+        nbr = simArgs["time_step_nbr"]
+        requested = [round(i * 0.001, 3) for i in range(nbr + 1)]  # as typed: 0.009
+        diag_out = f"phare_outputs/diagnostic_ts_requested_{format}"
+        simInput = copy.deepcopy(simArgs)
+        simInput["diag_options"] = {
+            "format": format,
+            "options": {"dir": diag_out, "mode": "overwrite"},
+        }
+        ph.global_vars.sim = None
+        simulation = ph.Simulation(**simInput)
         setup_model(10)
+        ElectromagDiagnostics(quantity="B", write_timestamps=np.array(requested))
 
-        for quantity in ["B"]:
-            ElectromagDiagnostics(
-                quantity=quantity,
-                write_timestamps=timestamps,
-                flush_every=10000,  # issues seen at t=46.42300 in mpirun -n 2
-            )
-
-        Simulator(simulation).run()
-
-        if sim.dry_run:
+        if simulation.dry_run:
             return
 
-        def make_time(stamp):
-            return f"{stamp:.10f}"
+        self.simulator = Simulator(simulation).initialize()
+        reached = [self.simulator.currentTime()]
+        while not self.simulator.cpp_sim.finished():
+            self.simulator.advance()
+            reached.append(self.simulator.currentTime())
+        self.simulator.reset()  # closes the files
+        self.simulator = None
 
-        for diagInfo in ph.global_vars.sim.diagnostics.values():
-            h5_filename = os.path.join(out, h5_filename_from(diagInfo))
-            self.assertTrue(os.path.exists(h5_filename))
+        self.assertEqual(len(reached), len(requested))
+        # without a drift this test proves nothing
+        self.assertNotEqual(reached, requested)
 
-            h5_file = h5py.File(h5_filename, "r")
-
-            for timestamp in timestamps:
-                self.assertIn(make_time(timestamp), h5_file[h5_time_grp_key])
+        if format == "pharevtkhdf":
+            with h5py.File(f"{diag_out}/EM_B.vtkhdf", "r") as h5_file:
+                written = [float(t) for t in h5_file["VTKHDF/Steps/Values"][:]]
+            self.assertEqual(written, requested)
+        else:
+            diagInfo = next(iter(simulation.diagnostics.values()))
+            with h5py.File(
+                os.path.join(diag_out, h5_filename_from(diagInfo)), "r"
+            ) as h5_file:
+                written = sorted(h5_file[h5_time_grp_key].keys(), key=float)
+            self.assertEqual(written, [format_timestamp(t) for t in requested])
 
     @data(
         ({"L0": {"B0": Box1D(10, 14), "B1": Box1D(15, 19)}}),

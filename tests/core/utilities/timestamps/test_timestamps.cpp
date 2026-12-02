@@ -6,10 +6,12 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <vector>
 
 using namespace PHARE::core;
 
@@ -109,6 +111,34 @@ TEST(ReachesTarget, rejectsBelowOrFurtherAbove)
     auto constexpr inf = std::numeric_limits<double>::infinity();
     EXPECT_FALSE(reaches_target(std::nextafter(0.4, 0.0), 0.4));
     EXPECT_FALSE(reaches_target(std::nextafter(std::nextafter(0.4, inf), inf), 0.4));
+}
+
+
+// The time reached is the sum of the steps and drifts from the requested times (from the 9th step
+// of 0.001 on); with them on the step grid, each is due at its own step and is the one kept.
+TEST(AdvancePastDue, eachRequestedTimeIsDueAtItsStepDespiteTheDrift)
+{
+    double constexpr dt         = 0.001;
+    std::size_t constexpr steps = 100000;
+    std::vector<double> requested(steps + 1);
+    for (std::size_t i = 0; i <= steps; ++i)
+        requested[i] = static_cast<double>(i) / 1000; // as typed: 0.009, not 9 * 0.001
+
+    double time    = 0;
+    std::size_t id = 0;
+    bool drifted   = false;
+    for (std::size_t step = 0; step <= steps; ++step)
+    {
+        if (step > 0)
+            time += dt;
+        drifted = drifted or time != requested[step];
+        std::optional<double> nearest;
+        ASSERT_TRUE(advance_past_due(requested, id, time, dt, /*on_step_grid=*/true, &nearest))
+            << "step " << step;
+        ASSERT_EQ(id, step + 1) << "step " << step;
+        ASSERT_EQ(*nearest, requested[step]) << "step " << step;
+    }
+    EXPECT_TRUE(drifted);
 }
 
 

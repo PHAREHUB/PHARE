@@ -52,13 +52,15 @@ When a dump happens
   (:src:`src/simulator/simulator.hpp#L587-L604`).
 * Constant ``dt``: requested times are on the step grid; ``t_req`` is due at
   the nearest step end, ``t_req − t < dt / 2``, and the data are labelled
-  ``t_req`` (``is_due``, :src:`src/core/utilities/timestamps.hpp#L68-L78`;
-  :src:`src/diagnostic/diagnostic_manager.hpp#L268`).
+  ``t_req``, not ``t``, which shows the drift: ``0.009000000000000001`` for
+  ``0.009`` (``is_due``, :src:`src/core/utilities/timestamps.hpp#L69-L79`;
+  :src:`src/diagnostic/diagnostic_manager.hpp#L252-L254`).
 * Adaptive ``dt``: ``t_req`` is due when ``t_req − t < dt`` compared in
   float, at the last step end before it, and the data are labelled ``t``;
   a dump is never missed or doubled, panel 2 shows why the float.
-* All passed times are consumed at once; restarts use the same rule
-  (:src:`src/restarts/restarts_manager.hpp#L79-L98`).
+* All passed times are consumed at once (``advance_past_due``,
+  :src:`src/core/utilities/timestamps.hpp#L82-L98`); restarts use the same rule
+  (:src:`src/restarts/restarts_manager.hpp#L144-L161`).
 
 Writing in parallel (``phareh5``)
 ---------------------------------
@@ -106,8 +108,11 @@ Restarts
            11 chars, 5 decimals        of ranks
 
 * Written by SAMRAI's ``RestartManager``, one file per rank; PHARE adds the
-  patch data ids and the serialized simulation
-  (:src:`src/restarts/detail/h5writer.hpp#L42-L60`).
+  patch data ids, the serialized simulation and ``t``
+  (:src:`src/restarts/detail/h5writer.hpp#L42-L63`).
+* Constant ``dt``: the folder is named after the requested time, like the
+  diagnostics, so ``restart_time=<requested time>`` finds it; the file keeps
+  ``t``, the exact time the restarted run starts from.
 * Path built in ``getRestartFileFullPath``
   (:src:`src/amr/wrappers/hierarchy.hpp#L75-L85`); on load, Python and
   SAMRAI open ``nodes.<current number of ranks>``: restart with the same
@@ -164,7 +169,7 @@ Fine-level and emergency dumps
 
    **Fix.** ``fine_dump_lvl_max``: a refined level dumps all its diagnostics at its own sub-step ends,
    ignoring write timestamps (:src:`src/amr/multiphysics_integrator.hpp#L464-L480`,
-   :src:`src/diagnostic/diagnostic_manager.hpp#L222-L231`). ``allow_emergency_dumps``: some errors
+   :src:`src/diagnostic/diagnostic_manager.hpp#L224-L233`). ``allow_emergency_dumps``: some errors
    dump all levels first (:src:`src/simulator/simulator.hpp#L636-L647`), only in builds where errors
    are exceptions (``devMode``, :doc:`/dev/hpc_internals`).
 

@@ -39,9 +39,10 @@ public:
     }
 
 
-    void dump(RestartsProperties const& properties, double timestamp)
+    // timestamp: the time reached, kept in the file; label: the time the folder is named after
+    void dump(RestartsProperties const& properties, double timestamp, double label)
     {
-        auto restart_file = writeRestartFile(restartFilePathForTime(path_, timestamp));
+        auto restart_file = writeRestartFile(restartFilePathForTime(path_, label));
 
         // write model patch_data_ids to file with highfive
         // SAMRAI restart files are PER RANK
