@@ -395,6 +395,7 @@ namespace solver
             // recursive coarse interpolation. Each messenger works out what is stale.
             for (auto ilvl = 0; ilvl <= hierarchy->getFinestLevelNumber(); ++ilvl)
                 getMessengerWithCoarser_(ilvl).onHierarchyChanged(hierarchy, ilvl);
+            tagFilter_.onHierarchyChanged(*hierarchy);
         }
 
 
