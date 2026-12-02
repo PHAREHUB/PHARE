@@ -19,6 +19,7 @@ add_no_mpi_python3_test(mhd_only_api test_mhd_only_api.py ${CMAKE_CURRENT_BINARY
 add_no_mpi_python3_test(time_step test_time_step.py ${CMAKE_CURRENT_BINARY_DIR})
 add_no_mpi_python3_test(patch_overlap test_patch_overlap.py ${CMAKE_CURRENT_BINARY_DIR})
 add_no_mpi_python3_test(multi_species_momentum test_multi_species_momentum.py ${CMAKE_CURRENT_BINARY_DIR})
+add_no_mpi_python3_test(level_ghost_moments test_level_ghost_moments.py ${CMAKE_CURRENT_BINARY_DIR})
 
 if (useExceptionsInsteadOfMPIAbort)
   add_no_mpi_python3_test(exceptions test_exceptions.py ${CMAKE_CURRENT_BINARY_DIR})
@@ -45,8 +46,13 @@ if(HighFive)
     phare_python3_exec(9     advance_past_final_time test_advance_past_final_time.py ${CMAKE_CURRENT_BINARY_DIR})
     phare_python3_exec(9     start_time_mismatch test_start_time_mismatch.py ${CMAKE_CURRENT_BINARY_DIR})
   endif()
+  add_no_mpi_python3_test(restart_missing_data test_restart_missing_data.py ${CMAKE_CURRENT_BINARY_DIR})
+  add_no_mpi_python3_test(lazy_outputs test_lazy_outputs.py ${CMAKE_CURRENT_BINARY_DIR})
   phare_python3_exec(9       run         test_run.py          ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2
   phare_python3_exec(9       simulator_lifecycle test_simulator_lifecycle.py ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2
+  phare_python3_exec(9       moment_deposit test_moment_deposit.py ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2
+  phare_python3_exec(9       collisions  test_collisions.py   ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2
+  phare_test_labels(collisions nightly) # ~8 min in debug
   phare_python3_exec(9       vtk_diagnostics test_vtk_diagnostics.py  ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2
   phare_python3_exec(9       seed_tiling test_seed_tiling.py  ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2
   phare_python3_exec(9       mhd_shared_faces test_mhd_shared_faces.py ${CMAKE_CURRENT_BINARY_DIR})
@@ -61,6 +67,11 @@ if(HighFive)
   if(testMPI)
     phare_mpi_python3_exec(9 3 diagnostics test_diagnostics.py  ${CMAKE_CURRENT_BINARY_DIR})
     phare_mpi_python3_exec(9 4 diagnostics test_diagnostics.py  ${CMAKE_CURRENT_BINARY_DIR})
+    phare_mpi_python3_exec(9 3 moment_deposit test_moment_deposit.py ${CMAKE_CURRENT_BINARY_DIR})
+    phare_mpi_python3_exec(9 3 collisions test_collisions.py ${CMAKE_CURRENT_BINARY_DIR})
+    if(TEST py3_collisions_mpi_n_3) # phare_test_labels does not know n = 3
+      set_property(TEST py3_collisions_mpi_n_3 APPEND PROPERTY LABELS nightly)
+    endif()
 
     # doesn't make sense in serial
     phare_mpi_python3_exec(9 3 load_balancing test_load_balancing.py ${CMAKE_CURRENT_BINARY_DIR})
