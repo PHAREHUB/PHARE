@@ -40,33 +40,30 @@ TaggerFactory<Model>::make(PHARE::initializer::PHAREDict const& dict)
     using LCD = LohnerCrossDerivativesTaggerStrategy<Model>;
     using GS  = GradientScaleTaggerStrategy<Model>;
 
+    // minTaggedAround: the user's tagging "denoise"
+    auto const makeTagger
+        = [&](std::string const& methodName, int const minTaggedAround) -> std::unique_ptr<HT> {
+        auto const tagger = [&](auto strategy) {
+            return std::make_unique<HT>(std::move(strategy), minTaggedAround);
+        };
+        if (methodName == "default")
+            return tagger(std::make_unique<HTS>(dict));
+        if (methodName == "lohner-per-direction")
+            return tagger(std::make_unique<LPD>(dict));
+        if (methodName == "lohner-cross-derivatives")
+            return tagger(std::make_unique<LCD>(dict));
+        if (methodName == "gradient-scale")
+            return tagger(std::make_unique<GS>(dict));
+        return nullptr;
+    };
+
     if constexpr (solver::is_hybrid_model_v<Model>)
     {
-        std::string const methodName = dict["hybrid_method"];
-        int const denoise            = cppdict::get_value(dict, "hybrid_denoise", 0);
-
-        if (methodName == "default")
-            return std::make_unique<HT>(std::make_unique<HTS>(dict), denoise);
-        if (methodName == "lohner-per-direction")
-            return std::make_unique<HT>(std::make_unique<LPD>(dict), denoise);
-        if (methodName == "lohner-cross-derivatives")
-            return std::make_unique<HT>(std::make_unique<LCD>(dict), denoise);
-        if (methodName == "gradient-scale")
-            return std::make_unique<HT>(std::make_unique<GS>(dict), denoise);
+        return makeTagger(dict["hybrid_method"], cppdict::get_value(dict, "hybrid_denoise", 0));
     }
     else if constexpr (solver::is_mhd_model_v<Model>)
     {
-        std::string const methodName = dict["mhd_method"];
-        int const denoise            = cppdict::get_value(dict, "mhd_denoise", 0);
-
-        if (methodName == "default")
-            return std::make_unique<HT>(std::make_unique<HTS>(dict), denoise);
-        if (methodName == "lohner-per-direction")
-            return std::make_unique<HT>(std::make_unique<LPD>(dict), denoise);
-        if (methodName == "lohner-cross-derivatives")
-            return std::make_unique<HT>(std::make_unique<LCD>(dict), denoise);
-        if (methodName == "gradient-scale")
-            return std::make_unique<HT>(std::make_unique<GS>(dict), denoise);
+        return makeTagger(dict["mhd_method"], cppdict::get_value(dict, "mhd_denoise", 0));
     }
     else
         static_assert(core::dependent_false_v<Model>);

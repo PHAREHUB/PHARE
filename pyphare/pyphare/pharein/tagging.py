@@ -10,6 +10,16 @@ _TAGGING_PATH = "simulation/AMR/refinement/tagging/"
 # the row behind it, 3D a sheet one cell thick). Off on MHD levels, whose thin fronts it could erase
 _HYBRID_DENOISE = {1: 2, 2: 4, 3: 7}
 
+
+def _is_count(value):
+    """An integer >= 0; a bool is an int to Python but not a count."""
+    return (
+        isinstance(value, numbers.Integral)
+        and not isinstance(value, bool)
+        and value >= 0
+    )
+
+
 _NOT_AVAILABLE = {
     "J",
     "Jx",
@@ -44,10 +54,12 @@ class Tagging:
     def check_parameters(cls, name, parameters):
         pass
 
+    # the type is checked when the spec is read; the upper bound needs ndim
     def check_denoise(self, ndim):
-        if self.denoise is not None and self.denoise > 3**ndim:
+        cells_in_block = 3**ndim
+        if self.denoise is not None and self.denoise > cells_in_block:
             raise ValueError(
-                f"Error: tagging 'denoise' must be <= {3**ndim} (3^ndim) in {ndim}D,"
+                f"Error: tagging 'denoise' must be <= {cells_in_block} (3^ndim) in {ndim}D,"
                 f" got {self.denoise}"
             )
 
@@ -237,11 +249,7 @@ def resolve_tagging(**kwargs):
         )
 
     denoise = spec.get("denoise")
-    if denoise is not None and (
-        isinstance(denoise, bool)
-        or not isinstance(denoise, numbers.Integral)
-        or denoise < 0
-    ):
+    if denoise is not None and not _is_count(denoise):
         raise ValueError(
             f"Error: tagging 'denoise' must be an integer >= 0 (0 = off), got {denoise!r}"
         )
