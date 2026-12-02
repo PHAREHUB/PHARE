@@ -87,52 +87,58 @@ public:
     }
 
 private:
-    template<auto srcJ, auto face, typename JField, typename BField, typename RhoField>
-    struct FaceProduct
+    // Lets core::project average a value computed point by point, without storing it.
+    template<typename Fn>
+    struct OnTheFly
     {
         using type                      = double;
         constexpr static auto dimension = GridLayout::dimension;
 
-        NO_DISCARD double operator()(MeshIndex<dimension> const& p) const
-        {
-            return GridLayout::template project<srcJ, face>(j, p) * b(p)
-                   / GridLayout::template project<MHDQuantity::Scalar::rho, face>(rho, p);
-        }
+        Fn value;
 
-        JField const& j;
-        BField const& b;
-        RhoField const& rho;
+        NO_DISCARD double operator()(MeshIndex<dimension> const& p) const { return value(p); }
     };
 
-    template<auto dst, auto srcJ, auto face>
-    static double pair_(auto const& Ja, auto const& Bb, auto const& rho, MeshIndex<dimension> idx)
+    template<auto src, auto face>
+    static double toFace_(auto const& field, MeshIndex<dimension> const& p)
     {
-        FaceProduct<srcJ, face, std::decay_t<decltype(Ja)>, std::decay_t<decltype(Bb)>,
-                    std::decay_t<decltype(rho)>> const product{Ja, Bb, rho};
-        return core::project<GridLayout::centering(face), GridLayout::centering(dst)>(product, idx);
+        return GridLayout::template project<src, face>(field, p);
     }
 
-    template<auto component>
+    // One term J_a B_b / rho of (J x B)_dst, formed on the face that stores B_b, then
+    // averaged to the E_dst edge. B_b enters two components of E: E_dst with J_a and E_a
+    // with J_dst. Both terms are formed on the same B_b face with the same B_b / rho, so
+    // their contributions to sum_edges J.E cancel: the Hall field does no work.
+    // See doc/source/numerics/mhd_finite_volume.rst.
+    template<Component dst, Component a, Component b>
+    static double jbOverRho_(auto const& J, auto const& B, auto const& rho,
+                             MeshIndex<dimension> idx)
+    {
+        constexpr auto Ja   = MHDQuantity::J()[static_cast<std::size_t>(a)];
+        constexpr auto Bb   = MHDQuantity::B()[static_cast<std::size_t>(b)];
+        constexpr auto Edst = MHDQuantity::E()[static_cast<std::size_t>(dst)];
+        constexpr auto Rho  = MHDQuantity::Scalar::rho;
+
+        auto const onBFace = [&](MeshIndex<dimension> const& p) {
+            auto const ja        = toFace_<Ja, Bb>(J(a), p); // J_a averaged onto the B_b face
+            auto const rhoOnFace = toFace_<Rho, Bb>(rho, p); // rho averaged onto the B_b face
+            return ja * B(b)(p) / rhoOnFace;
+        };
+        return core::project<GridLayout::centering(Bb), GridLayout::centering(Edst)>(
+            OnTheFly<decltype(onBFace)>{onBFace}, idx);
+    }
+
+    // Hall field (J x B) / rho on the edges of E_c.
+    template<Component c>
     double hall_(auto const& J, auto const& B, auto const& rho, MeshIndex<dimension> idx) const
     {
-        using Scalar = MHDQuantity::Scalar;
-
-        auto const& Jx = J(Component::X);
-        auto const& Jy = J(Component::Y);
-        auto const& Jz = J(Component::Z);
-        auto const& Bx = B(Component::X);
-        auto const& By = B(Component::Y);
-        auto const& Bz = B(Component::Z);
-
-        if constexpr (component == Component::X)
-            return pair_<Scalar::Ex, Scalar::Jy, Scalar::Bz>(Jy, Bz, rho, idx)
-                   - pair_<Scalar::Ex, Scalar::Jz, Scalar::By>(Jz, By, rho, idx);
-        else if constexpr (component == Component::Y)
-            return pair_<Scalar::Ey, Scalar::Jz, Scalar::Bx>(Jz, Bx, rho, idx)
-                   - pair_<Scalar::Ey, Scalar::Jx, Scalar::Bz>(Jx, Bz, rho, idx);
-        else
-            return pair_<Scalar::Ez, Scalar::Jx, Scalar::By>(Jx, By, rho, idx)
-                   - pair_<Scalar::Ez, Scalar::Jy, Scalar::Bx>(Jy, Bx, rho, idx);
+        using enum Component;
+        if constexpr (c == X) // Jy Bz - Jz By
+            return jbOverRho_<X, Y, Z>(J, B, rho, idx) - jbOverRho_<X, Z, Y>(J, B, rho, idx);
+        else if constexpr (c == Y) // Jz Bx - Jx Bz
+            return jbOverRho_<Y, Z, X>(J, B, rho, idx) - jbOverRho_<Y, X, Z>(J, B, rho, idx);
+        else // Jx By - Jy Bx
+            return jbOverRho_<Z, X, Y>(J, B, rho, idx) - jbOverRho_<Z, Y, X>(J, B, rho, idx);
     }
 
     template<auto component, HyperMode hyper>
