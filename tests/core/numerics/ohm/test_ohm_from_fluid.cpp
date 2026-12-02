@@ -264,7 +264,7 @@ TEST(OhmFromFluid, EachTermIsTheDiscreteFormula)
         for (int c = 0; c < 3; ++c)
             patch.hybrid.domain_amr_lcl_idx(patch.E[c], [&](auto const&, auto const& lcl) {
                 auto const flat = &patch.E[c](lcl) - patch.E[c].data();
-                change = std::max(change, std::abs(patch.E[c](lcl) - ideal[c][flat]));
+                change          = std::max(change, std::abs(patch.E[c](lcl) - ideal[c][flat]));
             });
         EXPECT_GT(change, 0.01) << "hall " << hall << " pressure " << pressure;
     }

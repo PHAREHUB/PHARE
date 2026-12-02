@@ -113,14 +113,14 @@ struct SpawnCellState
 template<typename MHDModel, typename HybridModel>
 class MHDHybridSpawnPatchStrategy : public SAMRAI::xfer::RefinePatchStrategy
 {
-    using MHDLayout   = MHDModel::gridlayout_type;
-    using MHDField    = MHDModel::field_type;
-    using MHDVecField = MHDModel::vecfield_type;
-    using MHDResMan   = MHDModel::resources_manager_type;
-    using HybResMan   = HybridModel::resources_manager_type;
-    using IonsT       = HybridModel::ions_type;
+    using MHDLayout      = MHDModel::gridlayout_type;
+    using MHDField       = MHDModel::field_type;
+    using MHDVecField    = MHDModel::vecfield_type;
+    using MHDResMan      = MHDModel::resources_manager_type;
+    using HybResMan      = HybridModel::resources_manager_type;
+    using IonsT          = HybridModel::ions_type;
     using ParticlesDataT = ParticlesData<typename IonsT::particle_array_type>;
-    using Scalar      = core::MHDQuantity::Scalar;
+    using Scalar         = core::MHDQuantity::Scalar;
 
     static constexpr std::size_t dimension = MHDLayout::dimension;
 
@@ -175,7 +175,8 @@ public:
      * level ghost cells (needed for the level ghost sets only).
      */
     void setTarget(SpawnSet const set, std::uint64_t const stateIndex, double const time,
-                   IonsT* ions, std::map<SAMRAI::hier::GlobalId, LevelGhosts_t> levelGhostCells = {})
+                   IonsT* ions,
+                   std::map<SAMRAI::hier::GlobalId, LevelGhosts_t> levelGhostCells = {})
     {
         if (set != SpawnSet::none and set != SpawnSet::recursionFrame and !ions)
             throw std::runtime_error("MHD-hybrid particle spawn: no ions to spawn into");

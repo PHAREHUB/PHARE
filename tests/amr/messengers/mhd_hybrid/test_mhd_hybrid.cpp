@@ -47,12 +47,12 @@ using MHDGrid     = MHDModel::grid_type;
 using MHDVecField = MHDModel::vecfield_type;
 using MHDVecFieldData
     = PHARE::amr::TensorFieldData<1, MHDLayout, MHDGrid, PHARE::core::MHDQuantity>;
-using HybridLayout  = HybridModel::gridlayout_type;
-using HybridGrid    = HybridModel::grid_type;
-using HybVecField   = HybridModel::vecfield_type;
+using HybridLayout = HybridModel::gridlayout_type;
+using HybridGrid   = HybridModel::grid_type;
+using HybVecField  = HybridModel::vecfield_type;
 using HybVecFieldData
     = PHARE::amr::TensorFieldData<1, HybridLayout, HybridGrid, PHARE::core::HybridQuantity>;
-using Strategy = PHARE::amr::MHDHybridMessengerStrategy<MHDModel, HybridModel>;
+using Strategy      = PHARE::amr::MHDHybridMessengerStrategy<MHDModel, HybridModel>;
 using Cell          = std::array<int, 2>;
 using Row           = std::array<double, 6>; // weight, v, delta
 using CellParticles = std::map<Cell, std::vector<Row>>;
@@ -569,8 +569,7 @@ GhostValues refinedFromMirror(CoupledSimulator& sim, double const alpha, double 
                             PHARE::amr::makeRefineKernel<HybridLayout, HybridGrid>(
                                 PHARE::amr::RefinementConfig{}.order)),
                         std::make_shared<PHARE::amr::TensorFieldFillPattern<2>>());
-    algo.createSchedule(sim.hierarchy->getPatchLevel(1), nullptr, 0, sim.hierarchy)
-        ->fillData(time);
+    algo.createSchedule(sim.hierarchy->getPatchLevel(1), nullptr, 0, sim.hierarchy)->fillData(time);
 
     std::size_t k = 0;
     for (auto& patch : rm.enumerate(level0, mirror))
@@ -661,8 +660,8 @@ TEST(MHDHybridMessenger, LevelGhostMomentsWeighTheOldAndNewParticlesByTheElapsed
     stampMHDState(sim, t1);
     hybridMessenger(sim).firstStep(hyb, level1, t0, t0, t1);
 
-    auto const old  = levelGhostMoments(sim, t0);
-    auto const now  = levelGhostMoments(sim, t1);
+    auto const old     = levelGhostMoments(sim, t0);
+    auto const now     = levelGhostMoments(sim, t1);
     auto const quarter = levelGhostMoments(sim, t0 + 0.25 * dt);
     ASSERT_EQ(old.size(), quarter.size());
 
