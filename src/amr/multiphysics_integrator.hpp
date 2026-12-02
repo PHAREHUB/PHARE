@@ -119,7 +119,7 @@ namespace solver
             , level0DtShrinkMax_{isAdaptive_
                                      ? dict["time_step"]["level0_dt_shrink_max"].template to<int>()
                                      : 0}
-            , tagFilter_{nbrOfLevels_}
+            , tagFilter_{nbrOfLevels_, SAMRAI::tbox::Dimension(dimension)}
 
         {
             // auto mhdSolver = std::make_unique<SolverMHD<ResourcesManager>>(resourcesManager_);
@@ -414,8 +414,9 @@ namespace solver
                 auto& tagger = getTagger_(levelNumber);
                 tagger.tag(model, *patch, tag_index);
             }
-            if (auto const K = getTagger_(levelNumber).denoise(); K > 0)
-                tagFilter_(hierarchy, levelNumber, tag_index, error_data_time, K);
+            if (auto const minTaggedAround = getTagger_(levelNumber).minTaggedAround();
+                minTaggedAround > 0)
+                tagFilter_(hierarchy, levelNumber, tag_index, error_data_time, minTaggedAround);
         }
 
 

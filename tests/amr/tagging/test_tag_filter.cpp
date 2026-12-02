@@ -89,11 +89,12 @@ struct TwoPatchLevel : public ::testing::Test
         return cells;
     }
 
-    std::set<std::pair<int, int>> filtered(std::set<std::pair<int, int>> const& cells, int K)
+    std::set<std::pair<int, int>> filtered(std::set<std::pair<int, int>> const& cells,
+                                           int minTaggedAround)
     {
         tag(cells);
-        PHARE::amr::TagFilter filter{1};
-        filter(hierarchy, 0, tagIdx, 0., K);
+        PHARE::amr::TagFilter filter{1, dim};
+        filter(hierarchy, 0, tagIdx, 0., minTaggedAround);
         return tagged();
     }
 };
@@ -130,7 +131,7 @@ TEST_F(TwoPatchLevel, neighboursInTheOtherPatchCount)
 TEST_F(TwoPatchLevel, rebuiltOrRemovedLevelIsReleased)
 {
     tag({{5, 8}});
-    PHARE::amr::TagFilter filter{1};
+    PHARE::amr::TagFilter filter{1, dim};
     filter(hierarchy, 0, tagIdx, 0., 4);
     std::weak_ptr<hier::PatchLevel> const rebuilt = hierarchy->getPatchLevel(0);
     auto const boxes                              = hierarchy->getPatchLevel(0)->getBoxLevel();
