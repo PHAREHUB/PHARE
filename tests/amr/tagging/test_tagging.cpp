@@ -1787,11 +1787,11 @@ TEST(TaggerFactory, denoise)
     PHARE::initializer::PHAREDict dict;
     dict["hybrid_method"] = std::string{"default"};
     dict["mhd_method"]    = std::string{"default"};
-    EXPECT_EQ(TaggerFactory<hybrid_model>::make(dict)->denoise(), 0); // absent: off
+    EXPECT_EQ(TaggerFactory<hybrid_model>::make(dict)->minTaggedAround(), 0); // absent: off
     dict["hybrid_denoise"] = 2;
     dict["mhd_denoise"]    = 3;
-    EXPECT_EQ(TaggerFactory<hybrid_model>::make(dict)->denoise(), 2);
-    EXPECT_EQ(TaggerFactory<mhd_model>::make(dict)->denoise(), 3);
+    EXPECT_EQ(TaggerFactory<hybrid_model>::make(dict)->minTaggedAround(), 2);
+    EXPECT_EQ(TaggerFactory<mhd_model>::make(dict)->minTaggedAround(), 3);
 }
 
 TEST(TaggerFactory, hybridAndMHDMethods)

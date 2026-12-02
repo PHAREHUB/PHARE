@@ -31,8 +31,8 @@ class ConcreteTagger : public Tagger<typename Model::amr_types>
     using gridlayout_type = Model::gridlayout_type;
 
 public:
-    ConcreteTagger(std::unique_ptr<TaggerStrategy<Model>> strat, int denoise = 0)
-        : Super{Model::model_name == "HybridModel" ? "HybridTagger" : "MHDTagger", denoise}
+    ConcreteTagger(std::unique_ptr<TaggerStrategy<Model>> strat, int minTaggedAround = 0)
+        : Super{Model::model_name == "HybridModel" ? "HybridTagger" : "MHDTagger", minTaggedAround}
         , strat_{std::move(strat)}
     {
     }

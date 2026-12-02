@@ -2,22 +2,23 @@
 #define PHARE_AMR_TAG_FILTER_HPP
 
 // Removes isolated tags before SAMRAI buffers and clusters them (tagging "denoise", #1439).
-// A tagged cell stays tagged only if at least K of the 3^dim cells around it (itself included)
-// are tagged. Neighbours in other patches of the same level are read from a 1-ghost copy of the
-// tags filled by a schedule, so the result does not depend on the patch layout.
+// A tagged cell stays tagged only if at least minTaggedAround (the tagging "denoise" value) of the
+// 3^dim cells around it (itself included) are tagged. Neighbours in other patches of the same level
+// are read from a 1-ghost copy of the tags filled by a schedule, so the result does not depend on
+// the patch layout.
 
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
+#include "amr/tagging/tag_cells.hpp"
+#include "amr/utilities/scoped_cell_variable.hpp"
+
 #include <SAMRAI/hier/PatchHierarchy.h>
 #include <SAMRAI/hier/PatchLevel.h>
-#include <SAMRAI/hier/VariableDatabase.h>
 #include <SAMRAI/pdat/CellData.h>
-#include <SAMRAI/pdat/CellVariable.h>
 #include <SAMRAI/xfer/RefineAlgorithm.h>
 #include <SAMRAI/xfer/RefineSchedule.h>
 
 #include <memory>
-#include <utility>
 #include <vector>
 
 namespace PHARE::amr
@@ -25,71 +26,22 @@ namespace PHARE::amr
 class TagFilter
 {
 public:
-    explicit TagFilter(int const maxLevels)
-        : schedules_(maxLevels)
+    TagFilter(int const maxLevels, SAMRAI::tbox::Dimension const& dim)
+        : scratch_{"PhareTagFilter", dim, 1}
+        , schedules_(maxLevels)
     {
-    }
-
-    // the name can only be registered once at a time: the next simulation of the process
-    // registers it again
-    ~TagFilter()
-    {
-        if (scratchIdx_ >= 0)
-            SAMRAI::hier::VariableDatabase::getDatabase()->removeVariable("PhareTagFilter");
     }
 
     void operator()(std::shared_ptr<SAMRAI::hier::PatchHierarchy> const& hierarchy,
-                    int const levelNumber, int const tagIndex, double const time, int const K)
+                    int const levelNumber, int const tagIndex, double const time,
+                    int const minTaggedAround)
     {
-        using namespace SAMRAI;
-        auto const dim = hierarchy->getDim();
-        if (scratchIdx_ < 0)
-        {
-            auto var    = std::make_shared<pdat::CellVariable<int>>(dim, "PhareTagFilter", 1);
-            auto* vardb = hier::VariableDatabase::getDatabase();
-            scratchIdx_ = vardb->registerVariableAndContext(
-                var, vardb->getContext("PhareTagFilter"), hier::IntVector::getOne(dim));
-        }
         auto level = hierarchy->getPatchLevel(levelNumber);
-        level->allocatePatchData(scratchIdx_, time);
-        for (auto& patch : *level)
-        {
-            auto s
-                = std::dynamic_pointer_cast<pdat::CellData<int>>(patch->getPatchData(scratchIdx_));
-            s->fill(0);
-            s->copy(*patch->getPatchData(tagIndex));
-        }
-        auto& cached = schedules_[levelNumber];
-        if (cached.first != level)
-        {
-            xfer::RefineAlgorithm alg;
-            alg.registerRefine(scratchIdx_, scratchIdx_, scratchIdx_, nullptr);
-            cached = {level, alg.createSchedule(level)};
-        }
-        cached.second->fillData(time);
-
-        auto const one = hier::IntVector::getOne(dim);
-        for (auto& patch : *level)
-        {
-            auto tags
-                = std::dynamic_pointer_cast<pdat::CellData<int>>(patch->getPatchData(tagIndex));
-            auto s
-                = std::dynamic_pointer_cast<pdat::CellData<int>>(patch->getPatchData(scratchIdx_));
-            auto const box = patch->getBox();
-            for (auto it = box.begin(), end = box.end(); it != end; ++it)
-            {
-                pdat::CellIndex const c{*it};
-                if ((*tags)(c) != 1)
-                    continue;
-                int n = 0;
-                hier::Box const w{hier::Box::grow(hier::Box(*it, *it, box.getBlockId()), one)};
-                for (auto wi = w.begin(), we = w.end(); wi != we; ++wi)
-                    n += (*s)(pdat::CellIndex(*wi)) == 1;
-                if (n < K)
-                    (*tags)(c) = 0;
-            }
-        }
-        level->deallocatePatchData(scratchIdx_);
+        level->allocatePatchData(scratch_.index(), time);
+        copyTagsToScratch_(*level, tagIndex);
+        fillScratchGhosts_(level, levelNumber, time);
+        removeIsolatedTags_(*level, tagIndex, minTaggedAround);
+        level->deallocatePatchData(scratch_.index());
     }
 
     // a schedule holds its level: drop those of rebuilt or removed levels, so the old level
@@ -98,15 +50,87 @@ public:
     {
         for (int ilvl = 0; ilvl < static_cast<int>(schedules_.size()); ++ilvl)
             if (ilvl > hierarchy.getFinestLevelNumber()
-                or hierarchy.getPatchLevel(ilvl) != schedules_[ilvl].first)
+                or hierarchy.getPatchLevel(ilvl) != schedules_[ilvl].level)
                 schedules_[ilvl] = {};
     }
 
 private:
-    int scratchIdx_ = -1;
-    std::vector<std::pair<std::shared_ptr<SAMRAI::hier::PatchLevel>,
-                          std::shared_ptr<SAMRAI::xfer::RefineSchedule>>>
-        schedules_;
+    // the counts are read from this copy while the tags are cleared, so they do not depend on
+    // the order the cells are visited in
+    void copyTagsToScratch_(SAMRAI::hier::PatchLevel& level, int const tagIndex) const
+    {
+        for (auto& patch : level)
+        {
+            // ghosts no other patch of the level covers are never filled: they read as untagged
+            auto scratch = scratch_.data(*patch);
+            scratch->fill(0);
+            scratch->copy(*patch->getPatchData(tagIndex));
+        }
+    }
+
+    // neighbours in other patches of the level, through a schedule kept until the level changes
+    void fillScratchGhosts_(std::shared_ptr<SAMRAI::hier::PatchLevel> const& level,
+                            int const levelNumber, double const time)
+    {
+        auto& cached = schedules_[levelNumber];
+        if (cached.level != level)
+            cached = {level, makeGhostFillSchedule_(level)};
+        cached.schedule->fillData(time);
+    }
+
+    // same-level copies only: no refine operator, as no coarser level is read
+    std::shared_ptr<SAMRAI::xfer::RefineSchedule>
+    makeGhostFillSchedule_(std::shared_ptr<SAMRAI::hier::PatchLevel> const& level) const
+    {
+        SAMRAI::xfer::RefineAlgorithm algorithm;
+        auto const scratch = scratch_.index();
+        algorithm.registerRefine(scratch, scratch, scratch, nullptr);
+        return algorithm.createSchedule(level);
+    }
+
+    void removeIsolatedTags_(SAMRAI::hier::PatchLevel& level, int const tagIndex,
+                             int const minTaggedAround) const
+    {
+        for (auto& patch : level)
+        {
+            auto tags          = cellData<int>(*patch, tagIndex);
+            auto const scratch = scratch_.data(*patch);
+            auto const& box    = patch->getBox();
+            for (auto const& cell : box)
+                if (isTagged_(*tags, cell) and taggedAround_(*scratch, box, cell) < minTaggedAround)
+                    untag_(*tags, cell);
+        }
+    }
+
+    // tagged cells in the 3^dim block centred on `cell`, itself included
+    static int taggedAround_(SAMRAI::pdat::CellData<int> const& tags,
+                             SAMRAI::hier::Box const& patchBox, SAMRAI::hier::Index const& cell)
+    {
+        int taggedCount = 0;
+        for (auto const& c : cellsAround(cell, patchBox.getBlockId(), 1))
+            taggedCount += isTagged_(tags, c);
+        return taggedCount;
+    }
+
+    static bool isTagged_(SAMRAI::pdat::CellData<int> const& tags, SAMRAI::hier::Index const& cell)
+    {
+        return isTagged(tags(SAMRAI::pdat::CellIndex{cell}));
+    }
+
+    static void untag_(SAMRAI::pdat::CellData<int>& tags, SAMRAI::hier::Index const& cell)
+    {
+        tags(SAMRAI::pdat::CellIndex{cell}) = 0;
+    }
+
+    // a schedule and the level it was built on
+    struct CachedSchedule
+    {
+        std::shared_ptr<SAMRAI::hier::PatchLevel> level;
+        std::shared_ptr<SAMRAI::xfer::RefineSchedule> schedule;
+    };
+
+    ScopedCellVariable<int> scratch_;       // the tags with 1 ghost, see copyTagsToScratch_
+    std::vector<CachedSchedule> schedules_; // per level number
 };
 
 } // namespace PHARE::amr
