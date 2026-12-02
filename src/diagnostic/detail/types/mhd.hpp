@@ -98,8 +98,9 @@ void MHDDiagnosticWriter<H5Writer>::compute(DiagnosticProperties& diagnostic)
             auto const gamma = diagnostic.fileAttributes["heat_capacity_ratio"]
                                    .template to<double>(); // or FloatType if we want to expose that
                                                            // to DiagnosticProperties
+            auto const te = 0.0;                           // isothermal electron temperature
             core::ToPrimitiveConverter<GridLayout> toPrim{layout};
-            toPrim.eosEtotToPOnGhostBox(gamma, rho, rhoV, B, Etot, P);
+            toPrim.eosEtotToPOnGhostBox(gamma, te, rho, rhoV, B, Etot, P);
         };
         modelView.visitHierarchy(computePressure, minLvl, maxLvl);
     }

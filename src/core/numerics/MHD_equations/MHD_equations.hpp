@@ -10,8 +10,9 @@ namespace PHARE::core
 class MHDEquations
 {
 public:
-    MHDEquations(double const gamma)
+    MHDEquations(double const gamma, double const te)
         : gamma_{gamma}
+        , te_{te}
     {
     }
 
@@ -23,8 +24,10 @@ public:
         auto const B   = u.B;
         auto const P   = u.P;
 
-        auto const GeneralisedPressure = P + 0.5 * (B.x * B.x + B.y * B.y + B.z * B.z);
-        auto const TotalEnergy         = eosPToEtot(gamma_, rho, V.x, V.y, V.z, B.x, B.y, B.z, P);
+        // P is the ion pressure; the isothermal electrons add te * rho to the pressure and
+        // te * rho * log(rho) to the internal energy
+        auto const GeneralisedPressure = P + te_ * rho + 0.5 * (B.x * B.x + B.y * B.y + B.z * B.z);
+        auto const TotalEnergy = eosPToEtot(gamma_, te_, rho, V.x, V.y, V.z, B.x, B.y, B.z, P);
 
         if constexpr (direction == Direction::X)
         {
@@ -36,7 +39,7 @@ public:
             auto F_By    = B.y * V.x - V.y * B.x;
             auto F_Bz    = B.z * V.x - V.z * B.x;
             auto F_Etot  = (TotalEnergy + GeneralisedPressure) * V.x
-                           - B.x * (V.x * B.x + V.y * B.y + V.z * B.z);
+                          - B.x * (V.x * B.x + V.y * B.y + V.z * B.z);
 
             return PerIndex{F_rho, {F_rhoVx, F_rhoVy, F_rhoVz}, {F_Bx, F_By, F_Bz}, F_Etot};
         }
@@ -50,7 +53,7 @@ public:
             auto F_By    = 0.0;
             auto F_Bz    = B.z * V.y - V.z * B.y;
             auto F_Etot  = (TotalEnergy + GeneralisedPressure) * V.y
-                           - B.y * (V.x * B.x + V.y * B.y + V.z * B.z);
+                          - B.y * (V.x * B.x + V.y * B.y + V.z * B.z);
 
             return PerIndex{F_rho, {F_rhoVx, F_rhoVy, F_rhoVz}, {F_Bx, F_By, F_Bz}, F_Etot};
         }
@@ -64,7 +67,7 @@ public:
             auto F_By    = B.y * V.z - V.y * B.z;
             auto F_Bz    = 0.0;
             auto F_Etot  = (TotalEnergy + GeneralisedPressure) * V.z
-                           - B.z * (V.x * B.x + V.y * B.y + V.z * B.z);
+                          - B.z * (V.x * B.x + V.y * B.y + V.z * B.z);
 
             return PerIndex{F_rho, {F_rhoVx, F_rhoVy, F_rhoVz}, {F_Bx, F_By, F_Bz}, F_Etot};
         }
@@ -95,6 +98,7 @@ public:
 
 private:
     double const gamma_;
+    double const te_;
 };
 
 } // namespace PHARE::core

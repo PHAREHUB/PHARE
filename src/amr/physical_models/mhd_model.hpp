@@ -51,6 +51,7 @@ public:
     std::shared_ptr<resources_manager_type> resourcesManager;
     std::shared_ptr<boundary_manager_type> boundaryManager;
     double gamma_; //!< heat capacity ratio
+    double te_;    //!< isothermal electron temperature
 
     // diagnostics buffers
     vecfield_type V_diag_{"diagnostics_V_", core::MHDQuantity::Vector::V};
@@ -89,6 +90,7 @@ public:
         , externalFieldManager{model_name, dict}
         , resourcesManager{_resourcesManager}
         , gamma_{dict["mhd_state"]["to_conservative_init"]["heat_capacity_ratio"]}
+        , te_{0.0}
     {
         resourcesManager->registerResources(V_diag_);
         resourcesManager->registerResources(P_diag_);
@@ -108,7 +110,7 @@ public:
         auto const has_bcs = dict.contains("grid") && dict["grid"].contains("domain_boundaries");
         boundaryManager    = std::make_shared<boundary_manager_type>(
             has_bcs ? dict["grid"]["domain_boundaries"] : PHARE::initializer::PHAREDict{},
-            scalarQuantities, vectorQuantities, gamma_);
+            scalarQuantities, vectorQuantities, gamma_, te_);
     }
 
     void initializeExternalField(level_t& level, double time) override

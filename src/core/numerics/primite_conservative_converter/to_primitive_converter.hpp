@@ -2,6 +2,8 @@
 #define PHARE_CORE_NUMERICS_TO_PRIMITIVE_CONVERTER_HPP
 
 
+#include <cmath>
+
 #include "core/utilities/index/index.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 
@@ -18,17 +20,19 @@ auto rhoVToV(auto& rho, auto const& rhoVx, auto const& rhoVy, auto const& rhoVz)
     return std::make_tuple(vx, vy, vz);
 }
 
-auto eosEtotToP(double const gamma, auto const& rho, auto const& vx, auto const& vy, auto const& vz,
-                auto const& bx, auto const& by, auto const& bz, auto& etot)
+// ion pressure from the total energy: the electron internal energy, te * rho * log(rho),
+// is removed before the ideal ion relation is inverted. With te = 0 this is exactly the
+// cold-ion expression.
+auto eosEtotToP(double const gamma, double const te, auto const& rho, auto const& vx,
+                auto const& vy, auto const& vz, auto const& bx, auto const& by, auto const& bz,
+                auto& etot)
 {
     auto const v2 = vx * vx + vy * vy + vz * vz;
     auto const b2 = bx * bx + by * by + bz * bz;
 
-    auto p = (gamma - 1.0) * (etot - 0.5 * rho * v2 - 0.5 * b2);
-    // p      = (p < 0.) ? 1.0e-5 : p; //tbd maybe not needed
-    // etot = p / (gamma - 1.0) + 0.5 * rho * v2 + 0.5 * b2;
+    auto const p = (gamma - 1.0) * (etot - 0.5 * rho * v2 - 0.5 * b2);
 
-    return p;
+    return te > 0 ? p - (gamma - 1.0) * te * rho * std::log(rho) : p;
 }
 
 
@@ -46,12 +50,12 @@ public:
     }
 
     template<typename Field, typename VecField>
-    void operator()(double const gamma, Field& rho, VecField const& rhoV, VecField const& B,
-                    Field& Etot, VecField& V, Field& P) const
+    void operator()(double const gamma, double const te, Field& rho, VecField const& rhoV,
+                    VecField const& B, Field& Etot, VecField& V, Field& P) const
     {
         rhoVToVOnGhostBox(rho, rhoV, V);
 
-        eosEtotToPOnGhostBox(gamma, rho, rhoV, B, Etot, P);
+        eosEtotToPOnGhostBox(gamma, te, rho, rhoV, B, Etot, P);
     }
 
     // used for diagnostics
@@ -63,11 +67,11 @@ public:
     }
 
     template<typename Field, typename VecField>
-    void eosEtotToPOnGhostBox(double const gamma, Field const& rho, VecField const& rhoV,
-                              VecField const& B, Field& Etot, Field& P) const
+    void eosEtotToPOnGhostBox(double const gamma, double const te, Field const& rho,
+                              VecField const& rhoV, VecField const& B, Field& Etot, Field& P) const
     {
         layout_.evalOnGhostBox(rho, [&](auto&... args) mutable {
-            eosEtotToP_(gamma, rho, rhoV, B, Etot, P, {args...});
+            eosEtotToP_(gamma, te, rho, rhoV, B, Etot, P, {args...});
         });
     }
 
@@ -91,8 +95,8 @@ private:
     }
 
     template<typename Field, typename VecField>
-    static void eosEtotToP_(double const gamma, Field const& rho, VecField const& rhoV,
-                            VecField const& B, Field& Etot, Field& P,
+    static void eosEtotToP_(double const gamma, double const te, Field const& rho,
+                            VecField const& rhoV, VecField const& B, Field const& Etot, Field& P,
                             MeshIndex<Field::dimension> index)
     {
         auto const& rhoVx = rhoV(Component::X);
@@ -109,7 +113,7 @@ private:
         auto const bx = GridLayout::template project<Scalar::Bx, Scalar::rho>(Bx, index);
         auto const by = GridLayout::template project<Scalar::By, Scalar::rho>(By, index);
         auto const bz = GridLayout::template project<Scalar::Bz, Scalar::rho>(Bz, index);
-        P(index)      = eosEtotToP(gamma, rho(index), vx, vy, vz, bx, by, bz, Etot(index));
+        P(index)      = eosEtotToP(gamma, te, rho(index), vx, vy, vz, bx, by, bz, Etot(index));
     }
 
 

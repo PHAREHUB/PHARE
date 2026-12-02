@@ -15,8 +15,9 @@ namespace PHARE::core
 class HLLD
 {
 public:
-    HLLD(double const gamma)
+    HLLD(double const gamma, double const te)
         : gamma_{gamma}
+        , te_{te}
     {
     }
 
@@ -28,8 +29,8 @@ public:
         auto const [uL_s, uL_ss, uR_ss, uR_s]
             = hlld_intermediate_states_<direction>(uL, uR, fL, fR, hlld_speeds);
 
-        uL.to_conservative(gamma_);
-        uR.to_conservative(gamma_);
+        uL.to_conservative(gamma_, te_);
+        uR.to_conservative(gamma_, te_);
 
         auto const [Frho, FrhoVx, FrhoVy, FrhoVz, FBx, FBy, FBz, FEtot]
             = hlld_(uL.as_tuple(), uL_s.as_tuple(), uL_ss.as_tuple(), uR_ss.as_tuple(),
@@ -51,6 +52,7 @@ public:
 
 private:
     double const gamma_;
+    double const te_;
 
     // these are used for the riemann averagings that are always done after speed computation per
     // index. This is needed for the save transverse magnetic field in godunov fluxes for any
@@ -64,16 +66,16 @@ private:
         auto const BdotBL = uL.B.x * uL.B.x + uL.B.y * uL.B.y + uL.B.z * uL.B.z;
         auto const BdotBR = uR.B.x * uR.B.x + uR.B.y * uR.B.y + uR.B.z * uR.B.z;
 
-        auto compute_hll_speeds
-            = [&](auto rhoL, auto rhoR, auto PL, auto PR, auto BdotBL, auto BdotBR, auto VcompL,
-                  auto VcompR, auto BcompL, auto BcompR) {
-                  auto cfastL = compute_fast_magnetosonic_(gamma_, uL.rho, BcompL, BdotBL, uL.P);
-                  auto cfastR = compute_fast_magnetosonic_(gamma_, uR.rho, BcompR, BdotBR, uR.P);
-                  auto SL     = std::min({VcompL - cfastL, VcompR - cfastR});
-                  auto SR     = std::max({VcompL + cfastL, VcompR + cfastR});
+        auto compute_hll_speeds = [&](auto rhoL, auto rhoR, auto PL, auto PR, auto BdotBL,
+                                      auto BdotBR, auto VcompL, auto VcompR, auto BcompL,
+                                      auto BcompR) {
+            auto cfastL = compute_fast_magnetosonic_(gamma_, te_, uL.rho, BcompL, BdotBL, uL.P);
+            auto cfastR = compute_fast_magnetosonic_(gamma_, te_, uR.rho, BcompR, BdotBR, uR.P);
+            auto SL     = std::min({VcompL - cfastL, VcompR - cfastR});
+            auto SR     = std::max({VcompL + cfastL, VcompR + cfastR});
 
-                  return std::make_tuple(SL, SR);
-              };
+            return std::make_tuple(SL, SR);
+        };
 
         auto compute_hlld_speeds
             = [&](auto rhoL, auto rhoR, auto PL, auto PR, auto BdotBL, auto BdotBR, auto VcompL,
@@ -125,14 +127,18 @@ private:
     {
         auto& [SL, SL_s, SM, SR_s, SR] = hlld_speeds;
 
+        // P is the ion pressure; the isothermal electrons add te * rho to the total pressure and
+        // te * rho * log(rho) to the internal energy
         auto const etotL
-            = eosPToEtot(gamma_, uL.rho, uL.V.x, uL.V.y, uL.V.z, uL.B.x, uL.B.y, uL.B.z, uL.P);
+            = eosPToEtot(gamma_, te_, uL.rho, uL.V.x, uL.V.y, uL.V.z, uL.B.x, uL.B.y, uL.B.z, uL.P);
 
         auto const etotR
-            = eosPToEtot(gamma_, uR.rho, uR.V.x, uR.V.y, uR.V.z, uR.B.x, uR.B.y, uR.B.z, uR.P);
+            = eosPToEtot(gamma_, te_, uR.rho, uR.V.x, uR.V.y, uR.V.z, uR.B.x, uR.B.y, uR.B.z, uR.P);
 
-        auto const p_tot_L = uL.P + 0.5 * (uL.B.x * uL.B.x + uL.B.y * uL.B.y + uL.B.z * uL.B.z);
-        auto const p_tot_R = uR.P + 0.5 * (uR.B.x * uR.B.x + uR.B.y * uR.B.y + uR.B.z * uR.B.z);
+        auto const p_tot_L
+            = uL.P + te_ * uL.rho + 0.5 * (uL.B.x * uL.B.x + uL.B.y * uL.B.y + uL.B.z * uL.B.z);
+        auto const p_tot_R
+            = uR.P + te_ * uR.rho + 0.5 * (uR.B.x * uR.B.x + uR.B.y * uR.B.y + uR.B.z * uR.B.z);
 
 
         auto constexpr transverse = [&]() {

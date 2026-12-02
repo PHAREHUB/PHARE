@@ -10,8 +10,9 @@ namespace PHARE::core
 class HLL
 {
 public:
-    HLL(double const gamma)
+    HLL(double const gamma, double const te)
         : gamma_{gamma}
+        , te_{te}
     {
     }
 
@@ -20,8 +21,8 @@ public:
     {
         auto const [hydro_speedL, hydro_speedR] = hll_speeds_<direction>(uL, uR);
 
-        uL.to_conservative(gamma_);
-        uR.to_conservative(gamma_);
+        uL.to_conservative(gamma_, te_);
+        uR.to_conservative(gamma_, te_);
 
         auto const [Frho, FrhoVx, FrhoVy, FrhoVz, FBx, FBy, FBz, FEtot] = hll_(
             uL.as_tuple(), uR.as_tuple(), fL.as_tuple(), fR.as_tuple(), hydro_speedL, hydro_speedR);
@@ -44,6 +45,7 @@ public:
 
 private:
     double const gamma_;
+    double const te_;
 
     // these are used for the riemann averagings that are always done after speed computation per
     // index. This is needed for the save transverse magnetic field in godunov fluxes for any
@@ -59,8 +61,8 @@ private:
 
         auto compute_speeds = [&](auto rhoL, auto rhoR, auto PL, auto PR, auto BdotBL, auto BdotBR,
                                   auto VcompL, auto VcompR, auto BcompL, auto BcompR) {
-            auto cfastL = compute_fast_magnetosonic_(gamma_, uL.rho, BcompL, BdotBL, uL.P);
-            auto cfastR = compute_fast_magnetosonic_(gamma_, uR.rho, BcompR, BdotBR, uR.P);
+            auto cfastL = compute_fast_magnetosonic_(gamma_, te_, uL.rho, BcompL, BdotBL, uL.P);
+            auto cfastR = compute_fast_magnetosonic_(gamma_, te_, uR.rho, BcompR, BdotBR, uR.P);
             auto SL     = std::min({VcompL - cfastL, VcompR - cfastR});
             auto SR     = std::max({VcompL + cfastL, VcompR + cfastR});
 

@@ -39,9 +39,59 @@ TEST(FastMagnetosonicSpeed, FiniteWhenSoundSpeedEqualsAlfvenSpeedAlongTheField)
         {
             double const rho = 0.05 + 0.1 * i, B = 0.1 + 0.05 * j, P = B * B / gamma;
             double const vA = std::sqrt(B * B / rho);
-            auto const cf   = compute_fast_magnetosonic_(gamma, rho, B, B * B, P);
+            auto const cf   = compute_fast_magnetosonic_(gamma, 0.0, rho, B, B * B, P);
             ASSERT_TRUE(std::isfinite(cf)) << "rho = " << rho << ", B = " << B;
             EXPECT_NEAR(cf, vA, 1e-6 * vA);
+        }
+}
+
+// the pre-electron-temperature speed, inlined to check bitwise equality at te = 0
+auto const old_fast_magnetosonic
+    = [](double const gamma, double const rho, double const B, double const BdotB, double const P) {
+          auto const Sound     = std::sqrt((gamma * P) / rho);
+          auto const AlfvenDir = std::sqrt(B * B / rho); // directionnal alfven
+          auto const Alfven    = std::sqrt(BdotB / rho);
+
+          auto const c02    = Sound * Sound;
+          auto const cA2    = Alfven * Alfven;
+          auto const cAdir2 = AlfvenDir * AlfvenDir;
+
+          return std::sqrt(
+              (c02 + cA2) * 0.5
+              + std::sqrt(std::max(0.0, (c02 + cA2) * (c02 + cA2) - 4.0 * c02 * cAdir2)) * 0.5);
+      };
+
+TEST(FastMagnetosonicSpeed, BitwiseEqualWithTheColdSpeedWhenTeIsZero)
+{
+    double const gamma = 5.0 / 3.0;
+    for (int i = 0; i < 40; ++i)
+        for (int j = 0; j < 40; ++j)
+        {
+            double const rho = 0.05 + 0.1 * i, B = 0.1 + 0.05 * j, P = 0.01 + 0.03 * i * j;
+            EXPECT_EQ(compute_fast_magnetosonic_(gamma, 0.0, rho, B, B * B, P),
+                      old_fast_magnetosonic(gamma, rho, B, B * B, P));
+        }
+}
+
+// the same closed form as the cold one, but with c0^2 = (gamma P + te rho)/rho. The operations
+// are mirrored exactly (including the sqrt-square round trip of the Alfven speeds) because the
+// fast-mode discriminant cancels near c0 ~ cA and amplifies any input perturbation by hundreds
+// of ulps.
+TEST(FastMagnetosonicSpeed, SoundSpeedCarriesTheIsothermalElectronPressure)
+{
+    double const gamma = 5.0 / 3.0, te = 0.25;
+    for (int i = 0; i < 40; ++i)
+        for (int j = 0; j < 40; ++j)
+        {
+            double const rho = 0.05 + 0.1 * i, B = 0.1 + 0.05 * j, P = 0.01 + 0.03 * i * j;
+
+            auto const c02 = (gamma * P + te * rho) / rho;
+            auto const cA2 = std::sqrt(B * B / rho) * std::sqrt(B * B / rho);
+            auto const cf  = std::sqrt(
+                (c02 + cA2) * 0.5
+                + std::sqrt(std::max(0.0, (c02 + cA2) * (c02 + cA2) - 4.0 * c02 * cA2)) * 0.5);
+
+            EXPECT_EQ(compute_fast_magnetosonic_(gamma, te, rho, B, B * B, P), cf);
         }
 }
 

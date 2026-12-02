@@ -54,10 +54,11 @@ auto getGrow(int const nghosts)
 struct GodunovInfo
 {
     double const gamma;
+    double const te; // isothermal electron temperature
 
     GodunovInfo static FROM(initializer::PHAREDict const& dict)
     {
-        return {dict["heat_capacity_ratio"].template to<double>()};
+        return {dict["heat_capacity_ratio"].template to<double>(), 0.0};
     }
 };
 
@@ -84,8 +85,8 @@ public:
 
     explicit Godunov(GodunovInfo const& info, GridLayout const& layout)
         : layout_{layout}
-        , equations_{info.gamma}
-        , riemann_{info.gamma}
+        , equations_{info.gamma, info.te}
+        , riemann_{info.gamma, info.te}
     {
     }
 

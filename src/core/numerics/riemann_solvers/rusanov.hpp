@@ -12,8 +12,9 @@ namespace PHARE::core
 class Rusanov
 {
 public:
-    Rusanov(double const gamma)
+    Rusanov(double const gamma, double const te)
         : gamma_{gamma}
+        , te_{te}
     {
     }
 
@@ -22,8 +23,8 @@ public:
     {
         auto const hydro_speed = rusanov_speeds_<direction>(uL, uR);
 
-        uL.to_conservative(gamma_);
-        uR.to_conservative(gamma_);
+        uL.to_conservative(gamma_, te_);
+        uR.to_conservative(gamma_, te_);
 
         auto const [Frho, FrhoVx, FrhoVy, FrhoVz, FBx, FBy, FBz, FEtot]
             = rusanov_(uL.as_tuple(), uR.as_tuple(), fL.as_tuple(), fR.as_tuple(), hydro_speed);
@@ -45,6 +46,7 @@ public:
 
 private:
     double const gamma_;
+    double const te_;
 
     template<auto direction>
     auto rusanov_speeds_(auto const& uL, auto const& uR)
@@ -54,8 +56,8 @@ private:
 
         auto compute_speeds = [&](auto rhoL, auto rhoR, auto PL, auto PR, auto BdotBL, auto BdotBR,
                                   auto VcompL, auto VcompR, auto BcompL, auto BcompR) {
-            auto cfastL = compute_fast_magnetosonic_(gamma_, uL.rho, BcompL, BdotBL, uL.P);
-            auto cfastR = compute_fast_magnetosonic_(gamma_, uR.rho, BcompR, BdotBR, uR.P);
+            auto cfastL = compute_fast_magnetosonic_(gamma_, te_, uL.rho, BcompL, BdotBL, uL.P);
+            auto cfastR = compute_fast_magnetosonic_(gamma_, te_, uR.rho, BcompR, BdotBR, uR.P);
             auto S      = std::max(std::abs(VcompL) + cfastL, std::abs(VcompR) + cfastR);
 
             uct_coefs_(uL, uR, S);

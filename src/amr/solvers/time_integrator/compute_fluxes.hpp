@@ -46,7 +46,9 @@ public:
         , nonIdealInfo_{NonIdealInfo_t::FROM(dict["fv_method"])}
         , constrainedTransportInfo_{ConstrainedTransportInfo_t::FROM(dict["constrained_transport"])}
         , to_primitive_gamma_{dict["to_primitive"]["heat_capacity_ratio"]}
+        , to_primitive_te_{0.0}
         , to_conservative_gamma_{dict["to_conservative"]["heat_capacity_ratio"]}
+        , to_conservative_te_{0.0}
     {
         // eta/nu are duplicated into both info structs
         assert(nonIdealInfo_.eta == constrainedTransportInfo_.eta
@@ -56,7 +58,7 @@ public:
     void operator()(MHDModel& model, auto& state, auto& fluxes, auto& bc, level_t& level,
                     double const newTime)
     {
-        ToPrimitiveConverter_t{level, model}(state, to_primitive_gamma_);
+        ToPrimitiveConverter_t{level, model}(state, to_primitive_gamma_, to_primitive_te_);
         TimeSetter{level, model, newTime}(state.rho, state.rhoV, state.Etot, state.V, state.P);
 
         if (nonIdealInfo_.isNonIdeal)
@@ -70,7 +72,7 @@ public:
         TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.J);
 
         // unecessary if we decide to store both primitive and conservative variables
-        ToConservativeConverter_t{level, model}(state, to_conservative_gamma_);
+        ToConservativeConverter_t{level, model}(state, to_conservative_gamma_, to_conservative_te_);
         TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.rhoV, state.Etot);
 
         ConstrainedTransport_t{level, model,
@@ -99,7 +101,9 @@ private:
     core::UpwindConstrainedTransportState<VecField> ct_{};
     core::NonIdealElectricFieldState<VecField> non_ideal_electric_state_{nonIdealInfo_.isNonIdeal};
     double to_primitive_gamma_;
+    double const to_primitive_te_;
     double to_conservative_gamma_;
+    double const to_conservative_te_;
 };
 } // namespace PHARE::solver
 
