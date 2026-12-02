@@ -92,6 +92,16 @@ public:
         level->deallocatePatchData(scratchIdx_);
     }
 
+    // a schedule holds its level: drop those of rebuilt or removed levels, so the old level
+    // and its data are freed with the regrid, not at the next filter call on that level number
+    void onHierarchyChanged(SAMRAI::hier::PatchHierarchy const& hierarchy)
+    {
+        for (int ilvl = 0; ilvl < static_cast<int>(schedules_.size()); ++ilvl)
+            if (ilvl > hierarchy.getFinestLevelNumber()
+                or hierarchy.getPatchLevel(ilvl) != schedules_[ilvl].first)
+                schedules_[ilvl] = {};
+    }
+
 private:
     int scratchIdx_ = -1;
     std::vector<std::pair<std::shared_ptr<SAMRAI::hier::PatchLevel>,

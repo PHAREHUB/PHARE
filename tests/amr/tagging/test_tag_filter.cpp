@@ -41,6 +41,13 @@ struct TwoPatchLevel : public ::testing::Test
             = std::make_shared<geom::CartesianGridGeometry>(dim, "TagFilterGeometry", geomDB);
         hierarchy = std::make_shared<hier::PatchHierarchy>("TagFilterHierarchy", geometry);
 
+        // 1 ghost, as the model fields have: the geometry fixes its widest ghost layer when the
+        // first level is made, and the filter's scratch copy of the tags needs 1
+        auto* vardb = hier::VariableDatabase::getDatabase();
+        auto var    = std::make_shared<pdat::CellVariable<int>>(dim, "TestTags", 1);
+        tagIdx      = vardb->registerVariableAndContext(var, vardb->getContext("TestTagFilter"),
+                                                        hier::IntVector::getOne(dim));
+
         hier::BoxContainer boxes;
         int localId = 0;
         for (auto const& [xlo, xup] : {std::pair{0, 15}, std::pair{16, 31}})
@@ -51,11 +58,6 @@ struct TwoPatchLevel : public ::testing::Test
         }
         hierarchy->makeNewPatchLevel(0,
                                      hier::BoxLevel{boxes, hier::IntVector::getOne(dim), geometry});
-
-        auto* vardb = hier::VariableDatabase::getDatabase();
-        auto var    = std::make_shared<pdat::CellVariable<int>>(dim, "TestTags", 1);
-        tagIdx      = vardb->registerVariableAndContext(var, vardb->getContext("TestTagFilter"),
-                                                        hier::IntVector::getZero(dim));
         hierarchy->getPatchLevel(0)->allocatePatchData(tagIdx);
     }
 
@@ -123,6 +125,27 @@ TEST_F(TwoPatchLevel, neighboursInTheOtherPatchCount)
     std::set<std::pair<int, int>> const square{{15, 8}, {16, 8}, {15, 9}, {16, 9}};
     EXPECT_EQ(filtered(square, 4), square);
     EXPECT_TRUE(filtered(square, 5).empty());
+}
+
+TEST_F(TwoPatchLevel, rebuiltOrRemovedLevelIsReleased)
+{
+    tag({{5, 8}});
+    PHARE::amr::TagFilter filter{1};
+    filter(hierarchy, 0, tagIdx, 0., 4);
+    std::weak_ptr<hier::PatchLevel> const rebuilt = hierarchy->getPatchLevel(0);
+    auto const boxes                              = hierarchy->getPatchLevel(0)->getBoxLevel();
+    hierarchy->removePatchLevel(0);
+    hierarchy->makeNewPatchLevel(0, *boxes);
+    filter.onHierarchyChanged(*hierarchy);
+    EXPECT_TRUE(rebuilt.expired());
+
+    hierarchy->getPatchLevel(0)->allocatePatchData(tagIdx);
+    tag({{5, 8}});
+    filter(hierarchy, 0, tagIdx, 0., 4);
+    std::weak_ptr<hier::PatchLevel> const removed = hierarchy->getPatchLevel(0);
+    hierarchy->removePatchLevel(0);
+    filter.onHierarchyChanged(*hierarchy);
+    EXPECT_TRUE(removed.expired());
 }
 
 
