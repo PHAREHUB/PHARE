@@ -728,6 +728,24 @@ def check_coupled_run(**kwargs):
         )
 
 
+def check_coupled_hall(sim, populations):
+    """A run with both models whose MHD has the Hall term: the ion charge per unit mass,
+    sum_s f_s q_s / sum_s f_s m_s over the populations of number fractions f_s, must be 1."""
+    # The MHD Hall term is J x B / rho (the MHD state is mass-normalised), the hybrid one
+    # J x B / ne: they agree only at one unit of charge per unit mass. To be lifted when the
+    # coarse MHD carries a continuity equation per population.
+    if not sim.hall:
+        return
+    charge = sum(p["fraction"] * p["charge"] for p in populations)
+    mass = sum(p["fraction"] * p["mass"] for p in populations)
+    if not np.isclose(charge / mass, 1.0, rtol=1e-12, atol=0):
+        raise ValueError(
+            f"Error: a run with both models and the Hall term in MHD needs the ion charge "
+            f"per unit mass, sum_s f_s q_s / sum_s f_s m_s ({charge / mass}), equal to 1: "
+            f"the MHD Hall term is J x B / rho, the hybrid one J x B / ne"
+        )
+
+
 def check_refinement_operator(**kwargs):
     """Selects the field-refinement (prolongation) operator order.
 

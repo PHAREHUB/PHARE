@@ -51,7 +51,8 @@ def pressure(x, y):
 
 
 def populations(ppc, seed=2026):
-    """two populations of different mass and number fraction"""
+    """two populations of different mass and number fraction, one charge per unit mass each:
+    with the Hall term in MHD the ions must carry one charge per unit mass (pharein)"""
     return {
         "protons": {
             "mass": 1.0,
@@ -62,7 +63,7 @@ def populations(ppc, seed=2026):
         },
         "heavy": {
             "mass": 4.0,
-            "charge": 1.0,
+            "charge": 4.0,
             "fraction": 0.2,
             "nbr_part_per_cell": ppc,
             "init": {"seed": seed + 1},

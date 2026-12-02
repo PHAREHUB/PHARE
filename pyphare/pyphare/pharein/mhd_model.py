@@ -135,7 +135,7 @@ class MHDModel:
         return len(self.populations)
 
     def _add_populations(self, sim, populations):
-        from .simulation import is_coupled
+        from .simulation import check_coupled_hall, is_coupled
 
         if not is_coupled(sim.model_options):
             if populations:
@@ -165,6 +165,8 @@ class MHDModel:
             raise ValueError(
                 f"Error: the ion population fractions sum to {total}, not 1"
             )
+
+        check_coupled_hall(sim, [self.model_dict[name] for name in populations])
 
     def _population(
         self, name, charge=1.0, mass=1.0, nbr_part_per_cell=100, fraction=1.0, init=None
