@@ -715,7 +715,6 @@ namespace solver
             {
                 auto& toCoarser = getMessengerWithCoarser_(ilvl);
                 auto& fineLevel = *hierarchy->getPatchLevel(ilvl);
-                toCoarser.synchronize(fineLevel);
 
                 // refluxing
                 auto& fineSolver   = getSolver_(ilvl);
@@ -729,6 +728,13 @@ namespace solver
 
                 toCoarser.reflux(iCoarseLevel, ilvl, syncTime);
                 coarseSolver.reflux(coarseModel, coarseLevel, coarseMessenger, syncTime);
+
+                // the state of the finer level onto the coarser cells it covers, once the coarse
+                // step is redone: the redone step recomputes every cell of the coarse level, so
+                // a finer level of another model, whose state does not follow from its fluxes,
+                // would see its synchronized state overwritten. Between two levels of the same
+                // model, synchronize and reflux write different quantities.
+                toCoarser.synchronize(fineLevel);
 
                 // Now the fluxSum includes the contributions of the finer levels thanks to
                 // toCoarser.reflux(). We can now accumulate the fluxSum that will be used for the
