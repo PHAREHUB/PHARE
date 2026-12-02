@@ -20,9 +20,13 @@
 #include <chrono>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <set>
+#include <string>
+#include <utility>
 #include <vector>
 
 /*
@@ -37,7 +41,11 @@
  *   same level ghost cell of level 1 gets from the same MHD state;
  * - the MHD state is not left on level 2, the mirror on level 0 holds the hybrid data the fills
  *   read and nothing else;
- * - two coarse steps leave the fields and moments of level 2 finite.
+ * - two coarse steps leave the fields and moments of level 2 finite;
+ * - in a coarse step, level 2 synchronizes onto level 1 before level 1 hands back to level 0, the
+ *   ghosts of level 1 then being those a refill gives; after the hand-back, the fills of level 1
+ *   for the next step read the corrected state of level 0, and no stale or unfilled value (set
+ *   to NaN) is read.
  */
 
 namespace MHDOpts = PHARE::MHDOpts;
@@ -857,6 +865,633 @@ TEST(MHDHybridThreeLevels, TwoCoarseStepsLeaveLevel2FiniteAndTheDataWhereItBelon
                 patch->getPatchData(idOf(hybRM, pop.name())));
             EXPECT_EQ(data->domainParticles.size(), 0u);
         }
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// the synchronizations of a coarse step: level 2 onto level 1 at the end of each substep of
+// level 1, then level 1 onto level 0 (the reflux, then synchronize) at the end of the coarse step
+// ---------------------------------------------------------------------------------------------
+
+using HybField = HybVecField::field_type;
+
+/*
+ * Calls observe(time) at each evaluation of the fluxes level 1 hands back to level 0: at the
+ * start of each substep of level 1 (prepareStep, after level 2 synchronized onto it) and at the
+ * end of the coarse step, in the reflux of level 1 onto level 0, before the step of level 0 is
+ * redone and level 1 synchronizes onto it. The hook is the test flux injection, which returns
+ * zero fluxes. Returns the function to call between two coarse steps.
+ */
+std::function<void()> observeFluxEvaluations(CoupledSimulator& sim,
+                                             std::function<void(double)> observe)
+{
+    auto last = std::make_shared<double>(NaN);
+    coupledStrategy(sim).setFluxInjection(
+        [last, observe](std::size_t, auto const&, double const time) {
+            if (time != *last) // once per evaluation, which calls for every face
+            {
+                *last = time;
+                observe(time);
+            }
+            return std::array<double, 5>{};
+        });
+    return [last] { *last = NaN; };
+}
+
+// the arrays of a field or of the components of a vector field
+auto arraysOf(auto& resource)
+{
+    if constexpr (requires { resource.data(); })
+        return std::vector{&resource};
+    else
+        return std::vector{&resource(components[0]), &resource(components[1]),
+                           &resource(components[2])};
+}
+
+// the arrays of a resource on each patch of a level
+Saved saveAll(auto& rm, SAMRAI::hier::PatchLevel& lvl, auto& resource)
+{
+    Saved saved;
+    for (auto& patch : rm.enumerate(lvl, resource))
+        for (auto* array : arraysOf(resource))
+            saved.emplace_back(array->data(), array->data() + array->size());
+    return saved;
+}
+
+// max |a - b|, a NaN in one and not the other an infinite difference
+double maxDiff(Saved const& a, Saved const& b)
+{
+    EXPECT_EQ(a.size(), b.size());
+    double diff = 0;
+    for (std::size_t k = 0; k < std::min(a.size(), b.size()); ++k)
+    {
+        EXPECT_EQ(a[k].size(), b[k].size());
+        for (std::size_t i = 0; i < std::min(a[k].size(), b[k].size()); ++i)
+        {
+            if (std::isnan(a[k][i]) and std::isnan(b[k][i]))
+                continue;
+            if (std::isnan(a[k][i]) or std::isnan(b[k][i]))
+                return std::numeric_limits<double>::infinity();
+            diff = std::max(diff, std::abs(a[k][i] - b[k][i]));
+        }
+    }
+    return diff;
+}
+
+
+// level 2 covers the level 1 cells [17, 46] x [17, 30] (job_three_levels.py.in)
+std::array<int, 2> constexpr level2Lower{17, 17}, level2Upper{46, 30};
+
+/*
+ * max |E of level 1 - E of level 2 coarsened| on the domain edges of level 1 strictly inside
+ * level 2, with the coarsening of the synchronization (ElectricFieldCoarsener): the mean of the
+ * two fine edges along a dual direction, the fine node along a primal one.
+ */
+double level1EVsLevel2ECoarsened(CoupledSimulator& sim)
+{
+    auto& hyb = *sim.getHybridModel();
+    auto& rm  = *hyb.resourcesManager;
+    auto& E   = hyb.state.electromag.E;
+
+    std::map<std::array<int, 3>, double> fine;
+    for (auto& patch : rm.enumerate(*level(sim, 2), E))
+    {
+        auto const layout = PHARE::amr::layoutFromPatch<HybridLayout>(*patch);
+        for (int c = 0; c < 3; ++c)
+            layout.domain_amr_lcl_idx(E(components[c]), [&](auto const& amr, auto const& lcl) {
+                fine.emplace(std::array{c, amr[0], amr[1]}, E(components[c])(lcl));
+            });
+    }
+
+    double diff       = 0;
+    std::size_t edges = 0;
+    for (auto& patch : rm.enumerate(*level(sim, 1), E))
+    {
+        auto const layout = PHARE::amr::layoutFromPatch<HybridLayout>(*patch);
+        for (int c = 0; c < 3; ++c)
+        {
+            auto const& field    = E(components[c]);
+            auto const centering = HybridLayout::centering(field);
+            layout.domain_amr_lcl_idx(field, [&](auto const& amr, auto const& lcl) {
+                std::array<bool, 2> dual;
+                for (std::size_t d = 0; d < 2; ++d)
+                {
+                    dual[d]           = centering[d] == PHARE::core::QtyCentering::dual;
+                    bool const inside = dual[d]
+                                            ? amr[d] >= level2Lower[d] and amr[d] <= level2Upper[d]
+                                            : amr[d] > level2Lower[d] and amr[d] <= level2Upper[d];
+                    if (!inside)
+                        return;
+                }
+                double coarsened = 0, weight = 0;
+                for (int a = 0; a <= (dual[0] ? 1 : 0); ++a)
+                    for (int b = 0; b <= (dual[1] ? 1 : 0); ++b)
+                    {
+                        coarsened += fine.at({c, 2 * amr[0] + a, 2 * amr[1] + b});
+                        weight += 1;
+                    }
+                diff = std::max(diff, std::abs(field(lcl) - coarsened / weight));
+                ++edges;
+            });
+        }
+    }
+    EXPECT_GT(edges, 0u);
+    return diff;
+}
+
+// Bz of level 2 += a bump inside level 2, away from its border, which level 1 does not hold
+// (B stays divergence free: Bz does not enter div B in 2D)
+void addBzBumpOnLevel2(CoupledSimulator& sim)
+{
+    auto& hyb = *sim.getHybridModel();
+    auto& B   = hyb.state.electromag.B;
+    for (auto& patch : hyb.resourcesManager->enumerate(*level(sim, 2), B))
+    {
+        auto const layout = PHARE::amr::layoutFromPatch<HybridLayout>(*patch);
+        auto const h      = layout.meshSize();
+        auto& Bz          = B(components[2]); // dual dual
+        layout.ghost_amr_lcl_idx(Bz, [&](auto const& amr, auto const& lcl) {
+            double const x = (amr[0] + .5) * h[0] - 8., y = (amr[1] + .5) * h[1] - 6.;
+            double const r2 = (x * x + y * y) / (1.2 * 1.2);
+            if (r2 < 1)
+                Bz(lcl) += 0.05 * (1 - r2) * (1 - r2) * (1 - r2);
+        });
+    }
+}
+
+// max |Bz of level 1 - the mean of the Bz of the four level 2 cells| over the level 1 cells
+// under level 2
+double level1BzVsLevel2BzMean(CoupledSimulator& sim)
+{
+    auto& hyb = *sim.getHybridModel();
+    auto& rm  = *hyb.resourcesManager;
+    auto& B   = hyb.state.electromag.B;
+    std::map<Cell, double> fine;
+    for (auto& patch : rm.enumerate(*level(sim, 2), B))
+    {
+        auto const layout = PHARE::amr::layoutFromPatch<HybridLayout>(*patch);
+        layout.domain_amr_lcl_idx(B(components[2]), [&](auto const& amr, auto const& lcl) {
+            fine.emplace(Cell{amr[0], amr[1]}, B(components[2])(lcl));
+        });
+    }
+    double diff = 0;
+    for (auto& patch : rm.enumerate(*level(sim, 1), B))
+    {
+        auto const layout = PHARE::amr::layoutFromPatch<HybridLayout>(*patch);
+        layout.domain_amr_lcl_idx(B(components[2]), [&](auto const& amr, auto const& lcl) {
+            if (amr[0] < level2Lower[0] or amr[0] > level2Upper[0] or amr[1] < level2Lower[1]
+                or amr[1] > level2Upper[1])
+                return;
+            double mean = 0;
+            for (int a = 0; a < 2; ++a)
+                for (int b = 0; b < 2; ++b)
+                    mean += 0.25 * fine.at({2 * amr[0] + a, 2 * amr[1] + b});
+            diff = std::max(diff, std::abs(B(components[2])(lcl) - mean));
+        });
+    }
+    return diff;
+}
+
+// the B and E of level 1, ghosts included, after a refill by the messenger of level 1 at
+// `time`; B and E are left as they were
+std::pair<Saved, Saved> level1Refill(CoupledSimulator& sim, double const time)
+{
+    auto& hyb     = *sim.getHybridModel();
+    auto& rm      = *hyb.resourcesManager;
+    auto& B       = hyb.state.electromag.B;
+    auto& E       = hyb.state.electromag.E;
+    auto& l1      = *level(sim, 1);
+    auto const b0 = saveAll(rm, l1, B), e0 = saveAll(rm, l1, E);
+    messenger(sim, 1).fillMagneticGhosts(B, l1, time);
+    messenger(sim, 1).fillElectricGhosts(E, l1, time);
+    std::pair refill{saveAll(rm, l1, B), saveAll(rm, l1, E)};
+    restore(rm, l1, B, b0);
+    restore(rm, l1, E, e0);
+    return refill;
+}
+
+// max |value - refill| over all the values of B and E of level 1, ghosts included
+double level1FieldsVsRefill(CoupledSimulator& sim, double const time)
+{
+    auto& hyb           = *sim.getHybridModel();
+    auto& rm            = *hyb.resourcesManager;
+    auto& l1            = *level(sim, 1);
+    auto const [rb, re] = level1Refill(sim, time);
+    return std::max(maxDiff(saveAll(rm, l1, hyb.state.electromag.B), rb),
+                    maxDiff(saveAll(rm, l1, hyb.state.electromag.E), re));
+}
+
+// the cells of level 0 under level 1, rho
+std::map<Cell, double> coveredRho(CoupledSimulator& sim)
+{
+    auto& mhd = *sim.getMHDModel();
+    std::map<Cell, double> cells;
+    for (auto& patch : mhd.resourcesManager->enumerate(*level(sim, 0), mhd.state.rho))
+    {
+        auto const layout = PHARE::amr::layoutFromPatch<MHDLayout>(*patch);
+        layout.domain_amr_lcl_idx(mhd.state.rho, [&](auto const& amr, auto const& lcl) {
+            if (amr[0] >= 8 and amr[0] <= 23 and amr[1] >= 8 and amr[1] <= 23) // job: L0 B0
+                cells[{amr[0], amr[1]}] = mhd.state.rho(lcl);
+        });
+    }
+    return cells;
+}
+
+
+/*
+ * The order of the synchronizations of one coarse step, seen at the evaluations of the fluxes
+ * level 1 hands back: at each of them after the start of the step, the E of level 1 under
+ * level 2 is already the coarsened E of level 2 (level 2 synchronized onto level 1 at that time).
+ * Level 2 holds a bump of Bz that level 1 does not (Bz of level 1 differs from the mean of
+ * level 2's under it), so that the Ohm's law of level 1 would not give the E of level 2: the
+ * check sees the synchronization. The last evaluation, at the end of the step, is that of the
+ * reflux of level 1 onto level 0: level 2 synchronized onto level 1 before level 1 hands back,
+ * and the cells of level 0 under level 1 take their synchronized state after it. At each of them,
+ * the B and E of level 1, ghosts included, are those a refill by the messenger gives.
+ */
+TEST(MHDHybridThreeLevels, Level2SynchronizesOntoLevel1BeforeLevel1HandsBackItsGhostsRefilled)
+{
+    CoupledSimulator sim;
+    double const t0 = sim.currentTime();
+    double const t1 = t0 + sim.timeStep();
+
+    addBzBumpOnLevel2(sim);
+    std::vector<double> times, syncDiffs, ghostDiffs, BzDiffs;
+    std::map<Cell, double> rhoAtHandBack;
+    observeFluxEvaluations(sim, [&](double const time) {
+        times.push_back(time);
+        syncDiffs.push_back(level1EVsLevel2ECoarsened(sim));
+        BzDiffs.push_back(level1BzVsLevel2BzMean(sim));
+        ghostDiffs.push_back(time > t0 ? level1FieldsVsRefill(sim, time) : 0.);
+        rhoAtHandBack = coveredRho(sim);
+    });
+    sim.advance();
+
+    ASSERT_GE(times.size(), 3u);
+    EXPECT_EQ(times.front(), t0);
+    EXPECT_NEAR(times.back(), t1, 1e-12 * t1);
+    for (std::size_t k = 0; k < times.size(); ++k)
+        std::cout << "flux evaluation at t = " << times[k] << ": max |E level 1 - E level 2 "
+                  << "coarsened| under level 2 " << syncDiffs[k] << ", max |Bz level 1 - "
+                  << "mean Bz level 2| " << BzDiffs[k] << ", max |B, E level 1 - refill| "
+                  << ghostDiffs[k] << "\n";
+    for (std::size_t k = 1; k < times.size(); ++k)
+    {
+        EXPECT_GT(BzDiffs[k], 1e-2) << "t = " << times[k];
+        EXPECT_LT(syncDiffs[k], 1e-12) << "t = " << times[k];
+        EXPECT_LT(ghostDiffs[k], 1e-13) << "t = " << times[k];
+    }
+
+    // the cells of level 0 under level 1 changed after the reflux of level 1: synchronize
+    double change    = 0;
+    auto const after = coveredRho(sim);
+    ASSERT_EQ(after.size(), rhoAtHandBack.size());
+    ASSERT_EQ(after.size(), 16u * 16u);
+    for (auto const& [cell, rho] : after)
+        change = std::max(change, std::abs(rho - rhoAtHandBack.at(cell)));
+    std::cout << "max |rho level 0 under level 1 after the step - at the hand-back| " << change
+              << "\n";
+    EXPECT_GT(change, 1e-10);
+}
+
+
+/*
+ * After the hand-back of level 1 onto level 0, the fills of the ghosts of level 1 for the next
+ * step read the corrected state of level 0: the refill of level 1 at t1 at the start of the next
+ * step (the MHD B of level 0 interpolated at its old B, the mirror at its start) is the refill at
+ * t1 right after the step (the corrected B and the mirror recomputed from the corrected state),
+ * and not the refill at t1 at the hand-back, before the correction. The old B of level 0 and its
+ * start mirror at the next step are the corrected B and end mirror.
+ */
+TEST(MHDHybridThreeLevels, NextStepFillsLevel1FromTheCorrectedLevel0)
+{
+    CoupledSimulator sim;
+    auto& hyb       = *sim.getHybridModel();
+    auto& mhd       = *sim.getMHDModel();
+    auto& hybRM     = *hyb.resourcesManager;
+    auto& mhdRM     = *mhd.resourcesManager;
+    auto& l0        = *level(sim, 0);
+    double const t0 = sim.currentTime();
+    double const t1 = t0 + sim.timeStep();
+    MHDVecField BOld{MHDMessengerT::BOldName, PHARE::core::MHDQuantity::Vector::B};
+    HybVecField startE{PHARE::amr::HybridSubstepStartNames::E,
+                       PHARE::core::HybridQuantity::Vector::E};
+    HybVecField startB{PHARE::amr::HybridSubstepStartNames::B,
+                       PHARE::core::HybridQuantity::Vector::B};
+
+    int step = 1;
+    std::pair<Saved, Saved> stale, next;
+    Saved oldB, startMirrorB, startMirrorE;
+    auto const nextStep = observeFluxEvaluations(sim, [&](double const time) {
+        if (std::abs(time - t1) > 1e-12 * t1)
+            return;
+        if (step == 1) // the hand-back
+            stale = level1Refill(sim, t1);
+        else if (next.first.empty()) // the start of the next step
+        {
+            next         = level1Refill(sim, t1);
+            oldB         = saveAll(mhdRM, l0, BOld);
+            startMirrorB = saveAll(hybRM, l0, startB);
+            startMirrorE = saveAll(hybRM, l0, startE);
+        }
+    });
+
+    sim.advance();
+    auto const corrected  = level1Refill(sim, t1);
+    auto const correctedB = saveAll(mhdRM, l0, mhd.state.B);
+    auto const endMirrorB = saveAll(hybRM, l0, hyb.state.electromag.B);
+    auto const endMirrorE = saveAll(hybRM, l0, hyb.state.electromag.E);
+    ASSERT_FALSE(stale.first.empty());
+
+    step = 2;
+    nextStep();
+    sim.advance();
+    ASSERT_FALSE(next.first.empty());
+
+    double const staleB = maxDiff(stale.first, corrected.first);
+    double const staleE = maxDiff(stale.second, corrected.second);
+    double const nextB  = maxDiff(next.first, corrected.first);
+    double const nextE  = maxDiff(next.second, corrected.second);
+    std::cout << "level 1 refill at t1, next step vs corrected: B " << nextB << " E " << nextE
+              << "; at the hand-back (stale) vs corrected: B " << staleB << " E " << staleE << "\n";
+    EXPECT_LT(nextB, 1e-13);
+    EXPECT_LT(nextE, 1e-13);
+    EXPECT_GT(staleB, 1e-10); // the correction reaches the ghosts of level 1: the check sees
+    EXPECT_GT(staleE, 1e-10);
+
+    EXPECT_EQ(maxDiff(oldB, correctedB), 0.);
+    EXPECT_LT(maxDiff(startMirrorB, endMirrorB), 1e-13);
+    EXPECT_LT(maxDiff(startMirrorE, endMirrorE), 1e-13);
+}
+
+
+// the hybrid data of the mirror on level 0: B and E at the end and at the start of the step,
+// and the intermediate quantities of its Ohm's law
+struct Mirror
+{
+    HybVecField B, E, startB, startE, J, Ve, pressureTerm;
+    HybField Ne;
+
+    explicit Mirror(HybridModel& hyb)
+        : B{hyb.state.electromag.B.name(), PHARE::core::HybridQuantity::Vector::B}
+        , E{hyb.state.electromag.E.name(), PHARE::core::HybridQuantity::Vector::E}
+        , startB{PHARE::amr::HybridSubstepStartNames::B, PHARE::core::HybridQuantity::Vector::B}
+        , startE{PHARE::amr::HybridSubstepStartNames::E, PHARE::core::HybridQuantity::Vector::E}
+        , J{Strategy::stratName + "_mirrorJ", PHARE::core::HybridQuantity::Vector::J}
+        , Ve{Strategy::stratName + "_mirrorVe", PHARE::core::HybridQuantity::Vector::V}
+        , pressureTerm{Strategy::stratName + "_mirrorPressureTerm",
+                       PHARE::core::HybridQuantity::Vector::E}
+        , Ne{Strategy::stratName + "_mirrorNe", PHARE::core::HybridQuantity::Scalar::rho}
+    {
+    }
+
+    void forEach(auto&& fn)
+    {
+        fn("B", B);
+        fn("E", E);
+        fn("start B", startB);
+        fn("start E", startE);
+        fn("J", J);
+        fn("Ve", Ve);
+        fn("pressure term", pressureTerm);
+        fn("Ne", Ne);
+    }
+};
+
+void setNaN(auto& rm, SAMRAI::hier::PatchLevel& lvl, auto& resource)
+{
+    for (auto& patch : rm.enumerate(lvl, resource))
+        for (auto* array : arraysOf(resource))
+            std::fill(array->data(), array->data() + array->size(), NaN);
+}
+
+// the number of values finite in `before` that are not in `now`
+std::size_t lostValues(Saved const& before, Saved const& now)
+{
+    EXPECT_EQ(before.size(), now.size());
+    std::size_t lost = 0;
+    for (std::size_t k = 0; k < std::min(before.size(), now.size()); ++k)
+        for (std::size_t i = 0; i < std::min(before[k].size(), now[k].size()); ++i)
+            lost += std::isfinite(before[k][i]) and !std::isfinite(now[k][i]);
+    return lost;
+}
+
+// the values of the ghost box of a resource, outside its domain box, := NaN
+void setGhostsNaN(auto& rm, SAMRAI::hier::PatchLevel& lvl, auto& resource, auto layoutOf)
+{
+    for (auto& patch : rm.enumerate(lvl, resource))
+    {
+        auto const layout = layoutOf(*patch);
+        for (auto* array : arraysOf(resource))
+        {
+            auto const domain = layout.AMRBoxFor(*array);
+            layout.ghost_amr_lcl_idx(*array, [&](auto const& amr, auto const& lcl) {
+                if (!PHARE::core::isIn(amr, domain))
+                    (*array)(lcl) = NaN;
+            });
+        }
+    }
+}
+
+// the level ghost nodes of a vector field of level 1 (no patch of the level holds them inside)
+// := NaN
+void setLevel1LevelGhostsNaN(CoupledSimulator& sim, HybVecField& field)
+{
+    auto& hyb      = *sim.getHybridModel();
+    auto& rm       = *hyb.resourcesManager;
+    auto& l1       = *level(sim, 1);
+    auto* const vf = &field;
+    {
+        std::vector<std::array<PHARE::core::Box<int, 2>, 3>> interiors;
+        for (auto& patch : rm.enumerate(l1, *vf))
+        {
+            auto const layout = PHARE::amr::layoutFromPatch<HybridLayout>(*patch);
+            interiors.push_back({layout.AMRBoxFor((*vf)(components[0])),
+                                 layout.AMRBoxFor((*vf)(components[1])),
+                                 layout.AMRBoxFor((*vf)(components[2]))});
+        }
+        for (auto& patch : rm.enumerate(l1, *vf))
+        {
+            auto const layout = PHARE::amr::layoutFromPatch<HybridLayout>(*patch);
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                auto& field = (*vf)(components[c]);
+                layout.ghost_amr_lcl_idx(field, [&](auto const& amr, auto const& lcl) {
+                    for (auto const& interior : interiors)
+                        if (PHARE::core::isIn(amr, interior[c]))
+                            return;
+                    field(lcl) = NaN;
+                });
+            }
+        }
+    }
+}
+
+// the non finite values, ghosts included, of the fields of the hybrid levels and of the MHD
+// state of level 0, and of the moments of the hybrid levels on their domain: what the next step
+// reads
+std::map<std::string, std::size_t> nonFinite(CoupledSimulator& sim)
+{
+    std::map<std::string, std::size_t> bad;
+    auto const count
+        = [&](std::string const& what, auto const& layout, auto const& field, bool const ghosts) {
+              auto const check = [&](auto const&, auto const& lcl) {
+                  if (!std::isfinite(field(lcl)))
+                      ++bad[what];
+              };
+              if (ghosts)
+                  layout.ghost_amr_lcl_idx(field, check);
+              else
+                  layout.domain_amr_lcl_idx(field, check);
+          };
+
+    auto& hyb = *sim.getHybridModel();
+    auto& s   = hyb.state;
+    for (int ln : {1, 2})
+        for (auto& patch :
+             hyb.resourcesManager->enumerate(*level(sim, ln), s.electromag, s.J, s.ions))
+        {
+            auto const layout = PHARE::amr::layoutFromPatch<HybridLayout>(*patch);
+            auto const tag    = "level " + std::to_string(ln) + " ";
+            for (auto const c : components)
+            {
+                count(tag + "B", layout, s.electromag.B(c), true);
+                count(tag + "E", layout, s.electromag.E(c), true);
+                count(tag + "J", layout, s.J(c), false);
+                count(tag + "charge flux", layout, s.ions.chargeFlux()(c), false);
+            }
+            count(tag + "charge density", layout, s.ions.chargeDensity(), false);
+            for (auto& pop : s.ions)
+            {
+                count(tag + pop.name() + " density", layout, pop.particleDensity(), false);
+                for (auto const c : components)
+                    count(tag + pop.name() + " flux", layout, pop.flux()(c), false);
+            }
+        }
+
+    auto& mhd = *sim.getMHDModel();
+    auto& m   = mhd.state;
+    for (auto& patch : mhd.resourcesManager->enumerate(*level(sim, 0), m.rho, m.rhoV, m.Etot, m.B))
+    {
+        auto const layout = PHARE::amr::layoutFromPatch<MHDLayout>(*patch);
+        count("level 0 rho", layout, m.rho, true);
+        count("level 0 Etot", layout, m.Etot, true);
+        for (auto const c : components)
+        {
+            count("level 0 rhoV", layout, m.rhoV(c), true);
+            count("level 0 B", layout, m.B(c), true);
+        }
+    }
+    return bad;
+}
+
+std::string describe(std::map<std::string, std::size_t> const& bad)
+{
+    std::string s;
+    for (auto const& [what, n] : bad)
+        s += what + ": " + std::to_string(n) + "; ";
+    return s;
+}
+
+
+/*
+ * No stale or unfilled value is read across the hand-back of level 1 onto level 0. Field data
+ * is allocated NaN (FieldData, TensorFieldData), so that an unfilled read shows; to show a stale
+ * read, at the hand-back (the reflux of level 1, before the step of level 0 is redone and level 1
+ * synchronizes onto it) the mirror on level 0 and the ghosts of the MHD state of level 0 are set
+ * to NaN. After the step, the ghosts of the MHD state and the end mirror are refilled where they
+ * were; after the next step (fluxes of the moments again), the start mirror too, and the fields
+ * of levels 0, 1 and 2, ghosts included, and the moments are finite.
+ */
+TEST(MHDHybridThreeLevels, HandBackRefillsLevel0ForTheNextStepNoStaleRead)
+{
+    CoupledSimulator sim;
+    auto& hyb       = *sim.getHybridModel();
+    auto& mhd       = *sim.getMHDModel();
+    auto& hybRM     = *hyb.resourcesManager;
+    auto& mhdRM     = *mhd.resourcesManager;
+    auto& l0        = *level(sim, 0);
+    double const t1 = sim.currentTime() + sim.timeStep();
+    auto& m         = mhd.state;
+    Mirror mirror{hyb};
+
+    std::map<std::string, Saved> mirrorBefore;
+    std::array<Saved, 4> stateBefore;
+    auto const mhdLayoutOf
+        = [](auto& patch) { return PHARE::amr::layoutFromPatch<MHDLayout>(patch); };
+    observeFluxEvaluations(sim, [&](double const time) {
+        if (std::abs(time - t1) > 1e-12 * t1 or !mirrorBefore.empty())
+            return;
+        mirror.forEach([&](std::string const& name, auto& resource) {
+            mirrorBefore[name] = saveAll(hybRM, l0, resource);
+            setNaN(hybRM, l0, resource);
+        });
+        stateBefore = {saveAll(mhdRM, l0, m.rho), saveAll(mhdRM, l0, m.rhoV),
+                       saveAll(mhdRM, l0, m.Etot), saveAll(mhdRM, l0, m.B)};
+        setGhostsNaN(mhdRM, l0, m.rho, mhdLayoutOf);
+        setGhostsNaN(mhdRM, l0, m.rhoV, mhdLayoutOf);
+        setGhostsNaN(mhdRM, l0, m.Etot, mhdLayoutOf);
+        setGhostsNaN(mhdRM, l0, m.B, mhdLayoutOf);
+    });
+    sim.advance();
+    ASSERT_FALSE(mirrorBefore.empty());
+
+    std::array<Saved, 4> const stateAfter{saveAll(mhdRM, l0, m.rho), saveAll(mhdRM, l0, m.rhoV),
+                                          saveAll(mhdRM, l0, m.Etot), saveAll(mhdRM, l0, m.B)};
+    for (std::size_t k = 0; k < 4; ++k)
+        EXPECT_EQ(lostValues(stateBefore[k], stateAfter[k]), 0u) << "MHD state " << k;
+    for (std::string const name : {"B", "E", "J", "Ve", "pressure term", "Ne"})
+        mirror.forEach([&](std::string const& which, auto& resource) {
+            if (which == name)
+                EXPECT_EQ(lostValues(mirrorBefore[name], saveAll(hybRM, l0, resource)), 0u)
+                    << "end mirror " << name;
+        });
+
+    coupledStrategy(sim).setFluxInjection({}); // the fluxes of the moments
+    sim.advance();
+    mirror.forEach([&](std::string const& name, auto& resource) {
+        EXPECT_EQ(lostValues(mirrorBefore[name], saveAll(hybRM, l0, resource)), 0u)
+            << "mirror " << name << " after the next step";
+    });
+    auto const bad = nonFinite(sim);
+    EXPECT_TRUE(bad.empty()) << describe(bad);
+}
+
+
+/*
+ * After the coarse step, the level ghosts of the B and E of level 1 hold the values of the last
+ * fill of level 1, at t1 when level 2 synchronized onto it (SolverPPC::reflux, the
+ * postSynchronize of the MHD-hybrid messenger), from level 0 before the hand-back corrected it.
+ * The next step reads the level ghosts of B as they are: SolverPPC::average_ averages the B of
+ * the state, ghosts included, with the predicted B into the B that moves the particles, whose
+ * ghosts are not refilled. Those of E are refilled first (fillElectricGhosts on the averaged E):
+ * set to NaN between the steps, the next step leaves every field and moment finite. Those of B
+ * are compared with the refill at t1 from the corrected level 0.
+ */
+TEST(MHDHybridThreeLevels, NextStepReadsTheLevelGhostsOfLevel1FromTheCorrectedLevel0)
+{
+    CoupledSimulator sim;
+    auto& hyb       = *sim.getHybridModel();
+    auto& rm        = *hyb.resourcesManager;
+    double const t1 = sim.currentTime() + sim.timeStep();
+    sim.advance();
+    auto const before = nonFinite(sim);
+    EXPECT_TRUE(before.empty()) << describe(before);
+
+    auto const corrected = level1Refill(sim, t1);
+    double const staleB
+        = maxDiff(saveAll(rm, *level(sim, 1), hyb.state.electromag.B), corrected.first);
+    double const staleE
+        = maxDiff(saveAll(rm, *level(sim, 1), hyb.state.electromag.E), corrected.second);
+    std::cout << "level 1 after the coarse step vs the refill from the corrected level 0: B "
+              << staleB << " E " << staleE << "\n";
+    EXPECT_LT(staleB, 1e-13) << "the next step reads the level ghosts of B of level 1 filled "
+                                "before the hand-back";
+
+    setLevel1LevelGhostsNaN(sim, hyb.state.electromag.E);
+    sim.advance();
+    auto const bad = nonFinite(sim);
+    EXPECT_TRUE(bad.empty()) << describe(bad);
 }
 
 
