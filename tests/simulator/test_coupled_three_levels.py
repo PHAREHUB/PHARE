@@ -6,7 +6,10 @@
 # - level 2 in several layouts is made and advanced two coarse steps, its fields and moments
 #   finite;
 # - its level ghost particles are as many and as heavy, layer by layer, as those of the same
-#   level 2 deep inside level 1, whose particles all come from level 1's domain.
+#   level 2 deep inside level 1, whose particles all come from level 1's domain;
+# - after the coarse steps, in which level 2 synchronized onto level 1 and level 1 onto level 0,
+#   the fields of level 1 and the state of level 0 are finite on their ghost boxes, and the
+#   mirror of level 0 is the hybrid Ohm's law of the state level 0 holds.
 
 import unittest
 
@@ -19,6 +22,7 @@ from pyphare.pharein import global_vars
 from pyphare.simulator.simulator import Simulator, startMPI
 
 from tests.simulator import coupled_utils as cu
+from tests.simulator.test_coupled_electric import formula, mirror_E
 
 refinement_ratio = 2
 particle_ghosts = {1: 1, 2: 2, 3: 2}  # hybrid_options.hpp
@@ -199,7 +203,27 @@ class CoupledThreeLevelsTest(unittest.TestCase):
         for pop in cu.populations(20):
             for get in (pl.getFx, pl.getFy, pl.getFz):
                 finite(self, get(pop), ghosts=False)
+
+        pl1 = dw.getPatchLevel(1)
+        for get in (pl1.getBx, pl1.getBy, pl1.getBz, pl1.getEx, pl1.getEy, pl1.getEz):
+            finite(self, get(), ghosts=True)
+        for patch in cu.mhd_state(dw, 0):
+            for q in patch.values():
+                self.assertTrue(np.all(np.isfinite(q.data)))
+        self.check_mirror(dw)
         return dw
+
+    def check_mirror(self, dw):
+        """the end-of-step mirror of level 0 is the formula on the state level 0 holds"""
+        pops = cu.populations(20)
+        states, mirrors = cu.mhd_state(dw, 0), mirror_E(dw, "end")
+        self.assertEqual(len(states), len(mirrors))
+        maxdiff = 0.0
+        for state, mirror in zip(states, mirrors):
+            for c, values in formula(state, pops, *cu.dl).items():
+                for (i, j), value in values.items():
+                    maxdiff = max(maxdiff, abs(mirror[c].at(i, j) - value))
+        self.assertLess(maxdiff, 1e-12)
 
     def test_layouts_advance(self):
         """two coarse steps, level 2 fields and moments finite, every layout and order built"""
