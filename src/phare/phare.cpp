@@ -110,7 +110,7 @@ int main(int argc, char** argv)
         simulator->dump_restarts(simulator->currentTime(), simulator->timeStep());
     };
 
-    while (simulator->currentTime() < simulator->endTime())
+    while (!simulator->finished())
     {
         if (gSignalStatus)
             return gSignalStatus;

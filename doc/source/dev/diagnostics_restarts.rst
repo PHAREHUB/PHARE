@@ -45,8 +45,11 @@ When a dump happens
   (:src:`pyphare/pyphare/simulator/simulator.py#L130-L165`,
   :src:`pyphare/pyphare/simulator/simulator.py#L230-L238`).
 * ``t`` is SAMRAI's: the sum of the steps, so it drifts from ``n × dt`` by
-  their rounding (~1e-11 relative after 1e6 steps); the last step lands on
-  the final time exactly (:src:`src/simulator/simulator.hpp#L593-L597`).
+  their rounding (~1e-11 relative after 1e6 steps). Constant ``dt``: every
+  step is ``dt`` and the run stops after ``time_step_nbr`` steps, not when
+  ``t`` reaches the final time (:src:`src/simulator/simulator.hpp#L79-L88`);
+  adaptive ``dt``: the last step is cut to land on the final time exactly
+  (:src:`src/simulator/simulator.hpp#L587-L604`).
 * Constant ``dt``: requested times are on the step grid; ``t_req`` is due at
   the nearest step end, ``t_req − t < dt / 2``, and the data are labelled
   ``t_req`` (``is_due``, :src:`src/core/utilities/timestamps.hpp#L68-L78`;
@@ -162,7 +165,7 @@ Fine-level and emergency dumps
    **Fix.** ``fine_dump_lvl_max``: a refined level dumps all its diagnostics at its own sub-step ends,
    ignoring write timestamps (:src:`src/amr/multiphysics_integrator.hpp#L464-L480`,
    :src:`src/diagnostic/diagnostic_manager.hpp#L222-L231`). ``allow_emergency_dumps``: some errors
-   dump all levels first (:src:`src/simulator/simulator.hpp#L607-L618`), only in builds where errors
+   dump all levels first (:src:`src/simulator/simulator.hpp#L636-L647`), only in builds where errors
    are exceptions (``devMode``, :doc:`/dev/hpc_internals`).
 
 .. note:: Known issues

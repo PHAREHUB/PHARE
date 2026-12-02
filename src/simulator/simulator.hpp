@@ -76,6 +76,15 @@ public:
     NO_DISCARD double endTime() override { return finalTime_; }
     NO_DISCARD double timeStep() override { return dt_; }
     NO_DISCARD double currentTime() override { return currentTime_; }
+    // constant dt: after time_step_nbr steps, t is final_time give or take the rounding of the
+    // sum of the steps, so steps are counted rather than t compared. Adaptive dt: the last step
+    // lands on final_time exactly.
+    NO_DISCARD bool finished() override
+    {
+        if (timeStepType_ == core::TimeStepType::adaptive)
+            return !(currentTime_ < finalTime_);
+        return stepsTaken_ >= timeStepNbr_;
+    }
 
     void initialize() override;
     double advance() override;
@@ -570,11 +579,15 @@ double Simulator<opts>::advance()
         if (!integrator_)
             throw std::runtime_error("Error - no valid integrator in the simulator");
 
-        if (!(currentTime_ < finalTime_))
+        if (finished())
             throw std::runtime_error(
                 "Simulator::advance: the simulation is already at its final time "
                 + core::to_string_exact(finalTime_));
 
+        // SAMRAI keeps the time: it adds dt each step, so the time is all a restart needs to go
+        // on exactly as the run it continues. With a constant dt every step is dt, the last one
+        // too: a run that goes further takes the very same steps. Adaptive dt: the last step is
+        // cut to the time remaining and lands on the final time exactly.
         bool last = false;
         if (timeStepType_ == core::TimeStepType::adaptive)
         {
@@ -584,12 +597,7 @@ double Simulator<opts>::advance()
             last                    = remaining - stable <= sliver * stable;
             dt_                     = last ? remaining : stable;
         }
-        else
-            last = stepsTaken_ + 1 == timeStepNbr_;
 
-        // SAMRAI keeps the time: it adds dt each step, so the time is all a restart needs to go
-        // on exactly as the run it continues. The last step lands on the final time exactly,
-        // whatever the rounding of the sum, so that runs end where they were asked to.
         if (last)
             integrator_->advanceTo(finalTime_);
         else

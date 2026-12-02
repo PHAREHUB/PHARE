@@ -107,12 +107,10 @@ class RecordingTest(SimulatorTest):
         try:
             self.simulator = Simulator(ph.global_vars.sim).initialize()
             times = [self.simulator.currentTime()]
-            end_time = self.simulator.cpp_sim.endTime()
-            while self.simulator.currentTime() < end_time:
+            while not self.simulator.cpp_sim.finished():
                 self.simulator.advance()
                 times.append(self.simulator.currentTime())
             if advance_past_end:
-                self.assertEqual(self.simulator.currentTime(), end_time)
                 with self.assertRaisesRegex(RuntimeError, "already at its final time"):
                     self.simulator.advance()
         finally:
@@ -393,7 +391,9 @@ class RestartTimeTest(RecordingTest):
 
         tA = self.run_recording(dict(timestamps=[0.3]), **CONSTANT)
         written = self.stored_integrator_inputs(0.3)
-        self.assertEqual(written["end_time"], [tA[-1]])
+        # SAMRAI keeps the requested final time, start + dt * nbr; with a constant dt the run
+        # stops after nbr steps, at the sum of the steps, which may differ in the last bit
+        self.assertEqual(written["end_time"], [0.0 + 0.1 * 6])
         self.assertEqual(written["tag_buffer"], [1])
 
         cpp.mpi_barrier()
@@ -423,7 +423,7 @@ class RestartTimeTest(RecordingTest):
         self.assertEqual(
             restarted["max_integrator_steps"], written["max_integrator_steps"]
         )
-        self.assertEqual(restarted["end_time"], [tB[-1]])
+        self.assertEqual(restarted["end_time"], [tA[3] + 0.1 * 5])
         self.assertEqual(restarted["tag_buffer"], [2])
 
     def test_restored_time_without_mpi_layout_match(self):
