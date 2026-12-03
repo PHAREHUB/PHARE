@@ -31,6 +31,7 @@ class MHDInitializationTest(InitializationTest):
         diag_outputs="",
         max_mhd_level=1,
         vecpot=False,
+        mhd_quantities=("rho", "V", "P"),
         **kwargs,
     ):
         # the shared hybrid+MHD base passes this positionally: an MHD-only run
@@ -130,7 +131,7 @@ class MHDInitializationTest(InitializationTest):
 
         ph.ElectromagDiagnostics(quantity="B", write_timestamps=timestamps)
 
-        for quantity in ["rho", "V", "P"]:
+        for quantity in mhd_quantities:
             ph.MHDDiagnostics(quantity=quantity, write_timestamps=timestamps)
 
         Simulator(sim).initialize().reset()

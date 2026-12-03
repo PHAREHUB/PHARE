@@ -307,6 +307,12 @@ namespace amr
             fillGhostsAtInitTime_(mhdModel, level, initDataTime);
         }
 
+        void initLevelGhosts(IPhysicalModel& model, level_t& level,
+                             double const initDataTime) override
+        {
+            fillGhostsAtInitTime_(static_cast<MHDModel&>(model), level, initDataTime);
+        }
+
         void firstStep(IPhysicalModel& model, level_t& level, double const currentTime,
                        double const prevCoarserTIme, double const newCoarserTime) final
         {

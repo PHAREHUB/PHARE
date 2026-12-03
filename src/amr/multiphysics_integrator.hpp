@@ -353,7 +353,7 @@ namespace solver
                 solver.onRegrid();
 
             levelInitializer.initialize(hierarchy, levelNumber, oldLevel, model, messenger,
-                                        initDataTime, isRegridding);
+                                        initDataTime, isRegridding, initialTime);
 
             if (isRegriddingL0)
                 solver.onRegrid();
