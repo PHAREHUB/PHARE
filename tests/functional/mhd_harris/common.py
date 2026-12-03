@@ -117,14 +117,12 @@ def config(cells, final_time, diag_dir, **kwargs):
 
     def az(x, y):
         # bx = dAz/dy, by = -dAz/dx with bx, by the profiles above
-        Lx = sim.simulation_domain()[0]
-        Ly = sim.simulation_domain()[1]
         sigma = 1.0
         dB = 0.1
 
         x0 = x - 0.5 * Lx
-        y1 = y - 0.3 * Ly
-        y2 = y - 0.7 * Ly
+        y1 = y - 0.25 * Ly
+        y2 = y - 0.75 * Ly
 
         dAz1 = dB * np.exp(-(x0**2 + y1**2) / (sigma) ** 2)
         dAz2 = -dB * np.exp(-(x0**2 + y2**2) / (sigma) ** 2)
