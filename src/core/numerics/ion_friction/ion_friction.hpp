@@ -38,9 +38,13 @@ namespace PHARE::core
  * With one population, w = 1/q and n_e V_s = q F: E_s = E - eta J.
  * The hyper-resistive term of Ohm's law is left in E (it stands for an electron viscosity).
  *
- * Notation: w is NOT the kappa of the derivation note (Calcul/Hybrid model derivation,
- * hybrid_multi_ion), where kappa is the Coulomb constant of nu_es = kappa Z_s^2 n_s. With
- * eta = m_e nu_tot / (n_e e^2) the two are related by kappa = eta e^2 w / m_e.
+ * References:
+ * - Coulomb electron-ion collisions, nu_es = kappa Z_s^2 n_s: Braginskii 1965, Reviews of Plasma
+ *   Physics 1, 205. w is not this kappa: with eta = m_e nu_tot / (n_e e^2),
+ *   kappa = eta e^2 w / m_e.
+ * - the reaction of eta J on the ions: Winske et al. 2023, "Hybrid codes (massless electron
+ *   fluid)", arXiv:2204.01676 (Sec. 2, after eq. 3); Kunz, Stone & Bai 2014, Pegasus,
+ *   arXiv:1311.4865 (eq. 11b, ions pushed with E - eta J).
  *
  * w and the population term are moments, defined on primal nodes; they are projected on the
  * E components. J must be curl(B) at the same time as E (the solver passes curl of B average).
