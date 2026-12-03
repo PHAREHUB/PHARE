@@ -12,6 +12,7 @@
 #include "refiner_pool.hpp"
 #include "synchronizer_pool.hpp"
 
+#include "amr/data/particles/refine/refined_particle_counts.hpp"
 #include "amr/data/field/coarsening/moments_coarsener.hpp"
 #include "amr/types/amr_types.hpp"
 #include "amr/messengers/messenger_info.hpp"
@@ -118,6 +119,7 @@ namespace amr
             , firstLevel_{firstLevel}
         {
             makeRefineOperators_(refinementConfig);
+            makeParticleRefineOperators_(refinementConfig);
 
             resourcesManager_->registerResources(Bold_);
             resourcesManager_->registerResources(Eold_);
@@ -780,6 +782,17 @@ namespace amr
                 refiner.removeLevel(levelNumber);
         }
 
+        void makeParticleRefineOperators_(RefinementConfig const& config)
+        {
+            auto const nbRefinedPart = config.nbRefinedPart == 0
+                                           ? defaultNbrRefinedParts(dimension, interpOrder)
+                                           : config.nbRefinedPart;
+
+            interiorParticleRefineOp_ = std::make_shared<InteriorParticleRefineOp>(nbRefinedPart);
+            levelGhostParticlesOldOp_ = std::make_shared<CoarseToFineRefineOpOld>(nbRefinedPart);
+            levelGhostParticlesNewOp_ = std::make_shared<CoarseToFineRefineOpNew>(nbRefinedPart);
+        }
+
         // Select the field-refinement operators once at construction. The composite runtime
         // kernels are built from the configured order; B uses the stage-1 magnetic kernel (fills
         // every fine face; the magnetic patch strategy runs the stage-2 divB touch-up afterward).
@@ -1118,7 +1131,7 @@ namespace amr
 
         using RefOp_ptr = std::shared_ptr<RefineOperator>;
 
-        RefOp_ptr interiorParticleRefineOp_{std::make_shared<InteriorParticleRefineOp>()};
+        RefOp_ptr interiorParticleRefineOp_;
 
         //! store communicators for coarse to fine particles old
         // pools of refiners to fill level ghost particles, old and new ones
@@ -1126,8 +1139,8 @@ namespace amr
         static auto constexpr LGRefT = RefinerType::LevelBorderParticles;
         RefinerPool<rm_t, LGRefT> lvlGhostPartOldRefiners_{resourcesManager_};
         RefinerPool<rm_t, LGRefT> lvlGhostPartNewRefiners_{resourcesManager_};
-        RefOp_ptr levelGhostParticlesOldOp_{std::make_shared<CoarseToFineRefineOpOld>()};
-        RefOp_ptr levelGhostParticlesNewOp_{std::make_shared<CoarseToFineRefineOpNew>()};
+        RefOp_ptr levelGhostParticlesOldOp_;
+        RefOp_ptr levelGhostParticlesNewOp_;
 
         // per level and patch, the level ghost particles the patch deposits
         std::map<int, std::map<SAMRAI::hier::GlobalId,

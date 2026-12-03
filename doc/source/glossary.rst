@@ -83,7 +83,7 @@ Particles
    refined particle number
       How many fine particles one coarse particle is split into
       (``refined_particle_nbr``). The values available depend on dimension and
-      interpolation order.
+      interpolation order, and is checked when the simulation is created.
 
    patch ghost particle
       A particle of a patch that has just moved out of the patch into cells
@@ -317,7 +317,7 @@ Running and code
    permutation
    build permutation
       One compiled combination of compile-time options (dimension,
-      interpolation order, refined particle number, MHD scheme). Each
+      interpolation order, MHD scheme). Each
       permutation is a separate Python module, listed in
       :src:`res/sim/all.txt`. See :doc:`/dev/python_to_cpp`.
 

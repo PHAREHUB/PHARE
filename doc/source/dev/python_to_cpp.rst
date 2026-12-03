@@ -49,8 +49,8 @@ How it works
    stored as callable objects (``addInitFunction1D/2D/3D``) and called later
    from C++.
 #. **Python picks the compiled module.** The main options (dimension,
-   interpolation order, refined particle number, and the MHD scheme for MHD
-   runs) give a module name such as ``pybindlibs.cpp_1_1_2``
+   interpolation order, and the MHD scheme for MHD runs) give a module name
+   such as ``pybindlibs.cpp_1_1``
    (``simulator_id`` and ``cpp_lib``,
    :src:`pyphare/pyphare/cpp/__init__.py#L8-L81`). Python imports it.
 #. **C++ builds the mesh hierarchy.** ``cpp_etc.make_hierarchy()`` calls
@@ -70,7 +70,7 @@ The tricks
 One compiled module per combination of options
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-**Problem.** Dimension, interpolation order, refined particle number and the
+**Problem.** Dimension, interpolation order and the
 MHD scheme are template parameters: they fix the types of almost every C++
 object, so the compiler can produce fast loops. They cannot be chosen at run
 time.
@@ -80,10 +80,10 @@ permutation`. At build time, :src:`src/python3/CMakeLists.txt#L9-L58` turns
 each line into its own module, compiled from the same source file with the
 line as a macro (``PHARE_SIM_STR``). In that module,
 ``resolve_simulator_options()`` turns the macro into the ``SimOpts`` of the
-module (:src:`src/python3/cpp_simulator.hpp#L34-L38`). A line has 3 fields
-for a hybrid build (``dim,interp,refined_particle_nbr``), 4 for an MHD build
-(``dim,reconstruction,limiter,riemann``), 6 when it carries both. ``hall`` is not part
-of the line: it is read at run time.
+module (:src:`src/python3/cpp_simulator.hpp#L34-L38`). A line has 2 fields
+for a hybrid build (``dim,interp``), 4 for an MHD build
+(``dim,reconstruction,limiter,riemann``), 5 when it carries both. ``hall`` and
+``refined_particle_nbr`` are not part of the line: they are read at run time.
 
 **What you see when it is missing.** If the run needs a combination that was
 not built, ``cpp_lib`` raises ``ModuleNotFoundError`` with the exact line to

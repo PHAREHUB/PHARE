@@ -45,13 +45,10 @@ public:
     virtual void flush_diagnostics() {} // overriding optional
 };
 
-constexpr std::size_t defaultNbrRefinedParts(std::size_t dim, std::size_t interp);
-
 struct SimOpts
 {
-    std::size_t dimension     = 1;
-    std::size_t interp_order  = 1;
-    std::size_t nbRefinedPart = defaultNbrRefinedParts(dimension, interp_order);
+    std::size_t dimension    = 1;
+    std::size_t interp_order = 1;
 
     MHDOpts::ReconstructionType reconstruction_type = MHDOpts::ReconstructionType::MHDOff;
     MHDOpts::SlopeLimiterType slope_limiter_type    = MHDOpts::SlopeLimiterType::MHDOff;
@@ -90,9 +87,6 @@ SimOpts inline SimOpts::FROM(initializer::PHAREDict const& dict)
     return {
         dimension,
         interp_order,
-        static_cast<std::size_t>(
-            cppdict::get_value(dict, "refined_particle_nbr",
-                               static_cast<int>(defaultNbrRefinedParts(dimension, interp_order)))),
         enum_from("reconstruction", defaults.reconstruction_type),
         enum_from("limiter", defaults.slope_limiter_type),
         enum_from("riemann", defaults.riemann_solver_type),
@@ -104,7 +98,6 @@ constexpr bool operator==(SimOpts const& lhs, SimOpts const& rhs)
 {
     return lhs.dimension == rhs.dimension                         //
            and lhs.interp_order == rhs.interp_order               //
-           and lhs.nbRefinedPart == rhs.nbRefinedPart             //
            and lhs.reconstruction_type == rhs.reconstruction_type //
            and lhs.slope_limiter_type == rhs.slope_limiter_type   //
            and lhs.riemann_solver_type == rhs.riemann_solver_type;
@@ -113,72 +106,27 @@ constexpr bool operator==(SimOpts const& lhs, SimOpts const& rhs)
 
 constexpr auto inline possibleSimulators()
 {
-    auto constexpr opts = [](std::size_t dim, std::size_t interp, std::size_t nbRefinedPart) {
-        return SimOpts{.dimension = dim, .interp_order = interp, .nbRefinedPart = nbRefinedPart};
+    auto constexpr opts = [](std::size_t dim, std::size_t interp) {
+        return SimOpts{.dimension = dim, .interp_order = interp};
     };
 
     return std::array{
-        opts(1, 1, 2),
-        opts(1, 1, 3),
-        opts(1, 2, 2),
-        opts(1, 2, 3),
-        opts(1, 2, 4),
-        opts(1, 3, 2),
-        opts(1, 3, 3),
-        opts(1, 3, 4),
-        opts(1, 3, 5),
-        opts(2, 1, 4),
-        opts(2, 1, 5),
-        opts(2, 1, 8),
-        opts(2, 1, 9),
-        opts(2, 2, 4),
-        opts(2, 2, 5),
-        opts(2, 2, 8),
-        opts(2, 2, 9),
-        opts(2, 2, 16),
-        opts(2, 3, 4),
-        opts(2, 3, 5),
-        opts(2, 3, 8),
-        opts(2, 3, 9),
-        opts(2, 3, 25),
-
-        // TODO add in the rest of 3d nbrParticles permutations
-        opts(3, 1, 6),
-        opts(3, 1, 12),
-        opts(3, 2, 6),
-        opts(3, 2, 12),
-        opts(3, 3, 6),
-        opts(3, 3, 12),
+        opts(1, 1), opts(1, 2), opts(1, 3), opts(2, 1), opts(2, 2),
+        opts(2, 3), opts(3, 1), opts(3, 2), opts(3, 3),
     };
-}
-
-
-constexpr std::size_t defaultNbrRefinedParts(std::size_t dim, std::size_t interp)
-{
-    for (auto const& opts : possibleSimulators())
-        if (opts.dimension == dim and opts.interp_order == interp)
-            return opts.nbRefinedPart;
-
-    assert(false); // is static_assert in constexpr call
-
-    return 0;
 }
 
 
 constexpr auto inline phare_exe_default_simulators()
 {
     // feel free to change as you wish
-    auto constexpr opts
-        = [](std::size_t dim, std::size_t interp, std::size_t nbRefinedPart, auto&&... args) {
-              return SimOpts{dim, interp, nbRefinedPart, args...};
-          };
+    auto constexpr opts = [](std::size_t dim, std::size_t interp, auto&&... args) {
+        return SimOpts{dim, interp, args...};
+    };
 
     return std::array{
-        opts(1, 1, 2), opts(1, 2, 2), opts(1, 3, 2),
-
-        opts(2, 1, 4), opts(2, 2, 4), opts(2, 3, 4),
-
-        opts(3, 1, 6), opts(3, 2, 6), opts(3, 3, 6),
+        opts(1, 1), opts(1, 2), opts(1, 3), opts(2, 1), opts(2, 2),
+        opts(2, 3), opts(3, 1), opts(3, 2), opts(3, 3),
     };
 }
 

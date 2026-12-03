@@ -22,16 +22,16 @@ while(THIS_FILE)
 
     if(LINE_LENGTH EQUAL 4)
         # MHD-only shape: dim,recon,slope,riemann
-        # normalize to the 6-field SimOpts aggregate order: dim,0,0,...
-        list(INSERT LINE_LIST 1 "0" "0")
+        # normalize to the 5-field SimOpts aggregate order: dim,0,...
+        list(INSERT LINE_LIST 1 "0")
         list(LENGTH LINE_LIST LINE_LENGTH)
-    elseif(LINE_LENGTH EQUAL 5 OR LINE_LENGTH EQUAL 7)
-        message(FATAL_ERROR "PHARE permutation line '${LINE}' has ${LINE_LENGTH} fields: hall is a runtime option now (Simulation(hall=...)), remove the last field")
-    elseif(NOT LINE_LENGTH EQUAL 3 AND NOT LINE_LENGTH EQUAL 6)
+    elseif(LINE_LENGTH EQUAL 3)
+        message(FATAL_ERROR "PHARE permutation line '${LINE}' has 3 fields: the refined particle number is a runtime option now (Simulation(refined_particle_nbr=...)), remove the last field")
+    elseif(NOT LINE_LENGTH EQUAL 2 AND NOT LINE_LENGTH EQUAL 5)
         message(FATAL_ERROR "PHARE permutation line has unsupported arity (${LINE_LENGTH}): ${LINE}")
     endif()
 
-    SET(_OFFSET 3)
+    SET(_OFFSET 2)
     SET(_PREFIXES "ReconstructionType;SlopeLimiterType;RiemannSolverType")
     foreach(PREFIX IN LISTS _PREFIXES)
       if(LINE_LENGTH GREATER ${_OFFSET})

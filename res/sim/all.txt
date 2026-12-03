@@ -1,36 +1,13 @@
-# --- hybrid-only builds (dim,interp,nbRefinedPart) ---
-1,1,2
-1,1,3
-1,2,2
-1,2,3
-1,2,4
-1,3,2
-1,3,3
-1,3,4
-1,3,5
-2,1,4
-2,1,5
-2,1,8
-2,1,9
-2,2,4
-2,2,5
-2,2,8
-2,2,9
-2,2,16
-2,3,4
-2,3,5
-2,3,8
-2,3,9
-2,3,25
-3,1,6
-3,1,12
-3,1,27
-3,2,6
-3,2,12
-3,2,27
-3,3,6
-3,3,12
-3,3,27
+# --- hybrid-only builds (dim,interp) ---
+1,1
+1,2
+1,3
+2,1
+2,2
+2,3
+3,1
+3,2
+3,3
 # --- MHD-only builds (dim,reconstruction,limiter,riemann) ---
 # hall is a runtime option: each line serves Hall and non-Hall runs
 # --- one line per single-run functional test ---
@@ -57,7 +34,7 @@
 1,Linear,MinMod,Rusanov
 1,Constant,None,HLL
 1,Constant,None,HLLD
-# --- coupled build (dim,interp,nbRefinedPart,reconstruction,limiter,riemann) ---
-# proven by a one-timestep gate: mhd_harris/harris.py's config with interp_order/
-# refined_particle_nbr forced explicit (its own default is 4-field MHD-only)
-2,1,4,WENOZ,None,Rusanov
+# --- coupled build (dim,interp,reconstruction,limiter,riemann) ---
+# proven by a one-timestep gate: mhd_harris/harris.py's config with interp_order
+# forced explicit (its own default is 4-field MHD-only)
+2,1,WENOZ,None,Rusanov

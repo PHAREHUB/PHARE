@@ -295,24 +295,18 @@ Valid ``refined_particle_nbr`` values (the first of each list is the default):
    * - 1
      - 2, 3
      - 4, 5, 8, 9
-     - 6, 7, 8, 9, 12 to 15, 18 to 21, 26, 27
+     - 6, 12, 27
    * - 2
      - 2, 3, 4
      - 4, 5, 8, 9, 16
-     - same as order 1, and 64
+     - same as order 1
    * - 3
      - 2, 3, 4, 5
      - 4, 5, 8, 9, 25
-     - same as order 1, and 125
+     - same as order 1
 
-.. important::
-
-   Python accepts all these values, but a run only works if the matching
-   compiled module exists (see :doc:`/getting_started/build`). A build with
-   the default combinations file contains every 1D and 2D value above, but in
-   3D only 6, 12 and 27. Asking for another one stops the run at the start
-   with ``This run needs the build permutation 3,1,7``, followed by the list
-   of what your build has.
+The value is read at run time: any value of the table works with the same
+compiled module.
 
 Patches and AMR
 ~~~~~~~~~~~~~~~
@@ -483,9 +477,8 @@ Common mistakes
   ``interp_order=2``.
 * ``refined_particle_nbr=7`` in 1D: ``Invalid split particle number, valid
   values for dim(1) interp(1) include [2, 3]``.
-* A valid but not compiled ``refined_particle_nbr`` (3D, value 7): the script
-  starts, then ``This run needs the build permutation 3,1,7``. Rebuild with it
-  added to your combinations file, or choose a built value.
+* ``refined_particle_nbr=7`` in 3D: ``Invalid split particle number, valid
+  values for dim(3) interp(1) include [6, 12, 27]``.
 * ``max_nbr_levels`` together with the default ``refinement="boxes"``:
   ``Error: invalid arguments - max_nbr_levels``. Use ``refinement="tagging"``,
   or give ``refinement_boxes``.

@@ -41,9 +41,8 @@ class Simulator : public ISimulator
 public:
     auto static constexpr options = opts;
 
-    std::size_t static constexpr dimension     = opts.dimension;
-    std::size_t static constexpr interp_order  = opts.interp_order;
-    std::size_t static constexpr nbRefinedPart = opts.nbRefinedPart;
+    std::size_t static constexpr dimension    = opts.dimension;
+    std::size_t static constexpr interp_order = opts.interp_order;
 
     using SAMRAITypes            = PHARE::amr::SAMRAI_Types;
     using PHARETypes             = solver::PHARE_Types<opts>;

@@ -3,7 +3,7 @@
 
 
 #ifndef PHARE_SIM_STR
-#define PHARE_SIM_STR 1, 1, 2 // mostly for clangformat - errors in cpp file if define is missing
+#define PHARE_SIM_STR 1, 1 // mostly for clangformat - errors in cpp file if define is missing
 #endif
 
 #include "phare_mpi.hpp" // IWYU pragma: keep
@@ -98,18 +98,9 @@ void inline declare_etc_hybrid(py::module& m)
         .def("getFz", &PL::getFz)
         .def("getParticles", &PL::getParticles, py::arg("userPopName") = "all");
 
-    using _Splitter
-        = PHARE::amr::Splitter<core::DimConst<opts.dimension>, core::InterpConst<opts.interp_order>,
-                               core::RefinedParticlesConst<opts.nbRefinedPart>>;
-    name = "Splitter";
-
-    py::class_<_Splitter, py::smart_holder>(m, name.c_str(), py::module_local())
-        .def(py::init<>())
-        .def_property_readonly_static("weight", [](py::object) { return _Splitter::weight; })
-        .def_property_readonly_static("delta", [](py::object) { return _Splitter::delta; });
-
     name = "split_pyarray_particles";
-    m.def(name.c_str(), splitPyArrayParticles<_Splitter>);
+    m.def(name.c_str(), splitPyArrayParticles<opts.dimension, opts.interp_order>,
+          py::arg("particles"), py::arg("nbRefinedPart"));
 }
 
 // opts is a template parameter, so the discarded branch is never instantiated and an MHD-only
@@ -131,9 +122,7 @@ void inline declare_macro_sim(py::module& m)
         py::class_<Sim, py::smart_holder>(m, name.c_str())
             .def_property_readonly_static("dims", [](py::object) { return Sim::dimension; })
             .def_property_readonly_static("interp_order",
-                                          [](py::object) { return Sim::interp_order; })
-            .def_property_readonly_static("refined_particle_nbr",
-                                          [](py::object) { return Sim::nbRefinedPart; }));
+                                          [](py::object) { return Sim::interp_order; }));
 
     name = "make_simulator";
     m.def(name.c_str(), [](std::shared_ptr<PHARE::amr::Hierarchy> const& hier) {
