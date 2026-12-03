@@ -115,10 +115,11 @@ consequences: :doc:`/numerics/mhd_finite_volume`):
 * ``eta``, ``nu``: resistivity and hyper-resistivity (default 0; ``nu`` needs ``hall=True``),
   with ``hyper_mode``: ``"constant"`` (default) or ``"spatial"``.
 
-``reconstruction``, ``limiter`` and the dimension are fixed when PHARE is compiled: not
-every combination is built by default (:doc:`/numerics/mhd_finite_volume`). ``riemann``
-and ``hall`` are chosen at run time: every build runs each Riemann solver, with or without
-the Hall term.
+The dimension and the number of ghost layers the reconstruction needs (2 for
+``"Constant"``, ``"Linear"`` and ``"WENO3"``, 4 for ``"WENOZ"`` and ``"MP5"``) are fixed when
+PHARE is compiled: each combination is a separate build (:doc:`/numerics/mhd_finite_volume`). ``reconstruction``, ``limiter``,
+``riemann`` and ``hall`` are chosen at run time: a build runs every reconstruction of its
+ghost width, each Riemann solver, with or without the Hall term.
 
 What it does
 ------------
@@ -221,20 +222,20 @@ a uniform component, as above, is always safe.
 More on the scheme options
 --------------------------
 
-* ``reconstruction``, ``limiter`` and ``riemann`` have no default (an empty
-  name). ``reconstruction`` and ``limiter`` are **case-sensitive**: write them
-  exactly as in the list above. ``riemann`` and ``mhd_timestepper`` accept any
-  letter case.
+* ``reconstruction``, ``limiter`` and ``riemann`` have no default and accept
+  any letter case, as does ``mhd_timestepper``. The valid
+  (``reconstruction``, ``limiter``) pairs are (``"Linear"``, ``"VanLeer"``),
+  (``"Linear"``, ``"MinMod"``) and, for every other reconstruction,
+  (``<reconstruction>``, ``"None"``).
 * In an MHD run the hyper-resistivity is ``nu`` and the resistivity ``eta``. The
   hybrid options ``resistivity`` and ``hyper_resistivity`` are accepted in an
   MHD run and have no effect.
 * ``max_mhd_level`` is meant for a future run mixing MHD and hybrid
   :term:`levels <level>`, which does not work yet: leave it at its default.
-* Which combinations of ``reconstruction``, ``limiter`` and dimension are
-  built by default: :ref:`which-combinations`. To see what your own build
-  contains, run
+* Which combinations of dimension and ghost width are built by default:
+  :ref:`which-combinations`. To see what your own build contains, run
   ``python3 -c "from pyphare import cpp; print(cpp.built_simulator_ids())"``
-  (MHD entries read ``<dim>_<reconstruction>_<limiter>``).
+  (MHD entries read ``<dim>_mhd<ghost width>``).
 
 
 Domain boundaries
@@ -262,25 +263,31 @@ They are read with ``run.GetMHDrho``, ``GetMHDV``, ``GetMHDP``, ``GetMHDrhoV``,
 Common mistakes
 ---------------
 
-* **Combination not built** (a typo, wrong letter case, or a valid scheme that
-  was not compiled). Wrong case, for instance ``reconstruction="linear"``,
-  gives:
+* **Invalid reconstruction and limiter.** A limiter with a non-Linear
+  reconstruction, such as ``reconstruction="WENOZ", limiter="VanLeer"``, a
+  ``"Linear"`` reconstruction without a limiter, an unknown name, or a missing
+  ``limiter``, stops ``ph.Simulation(...)``:
 
   .. code-block:: text
 
-     ModuleNotFoundError: No module named 'pybindlibs.cpp_1_linear_VanLeer'.
+     ValueError: Error: invalid (reconstruction, limiter) pair ('WENOZ', 'VanLeer'), valid pairs (case-insensitive) are ...
+
+  Fix: write ``limiter="None"`` for the schemes that take no limiter.
+
+* **Combination not built**, for instance ``reconstruction="Linear"`` in 2D
+  with a combinations file that lists only ``2,mhd4``, gives:
+
+  .. code-block:: text
+
+     ModuleNotFoundError: No module named 'pybindlibs.cpp_2_mhd2'.
      This run needs the build permutation
-         1,linear,VanLeer
+         2,mhd2
      Add it to a res/sim permutation file (res/sim/all.txt) and rebuild.
      Permutations currently built:
          ...
 
-  Fix: use the exact names above, and a combination that is built. The Python
-  side does not check these two names, so the same message appears for a
-  limiter with a non-Linear reconstruction such as
-  ``reconstruction="WENOZ", limiter="VanLeer"`` (``1,WENOZ,VanLeer``). Leaving
-  ``limiter`` out gives the same message with an empty name: write
-  ``limiter="None"`` for the schemes that take no limiter.
+  Fix: add the line and rebuild, or use a reconstruction of a width that is
+  built.
 
 * **Unknown Riemann solver**, for instance ``riemann="Roe"``: ``ValueError:
   Error: invalid riemann 'Roe', valid values (case-insensitive) are ['Rusanov',
@@ -350,7 +357,7 @@ Common mistakes
 
 * **Hybrid options in an MHD run.** ``interp_order`` is accepted by Python, but
   it asks for a hybrid+MHD module that is not built: the run stops with
-  ``No module named 'pybindlibs.cpp_1_1_Linear_VanLeer'``.
+  ``No module named 'pybindlibs.cpp_1_1_mhd4'``.
   ``refined_particle_nbr`` alone is rejected at once: ``Error:
   refined_particle_nbr is meaningless without a hybrid model (no interp_order
   given), it should be omitted``. Leave both out.

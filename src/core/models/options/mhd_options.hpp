@@ -4,7 +4,6 @@
 #include "core/models/quantities/mhd_quantities.hpp"
 #include "core/utilities/ghost_width_calculator.hpp"
 #include "core/data/grid/impl/yee/gridlayout_mhd_yee.hpp"
-#include "core/numerics/reconstructions/reconstruction_nghosts.hpp"
 
 
 namespace PHARE
@@ -21,11 +20,9 @@ struct MHDFieldOptions
     auto static constexpr opts      = opts_;
     auto static constexpr dimension = opts.dimension;
 
-    auto static constexpr reconstruction_nghosts
-        = MHDOpts::reconstruction_nghosts_v<opts.reconstruction_type>;
+    static_assert(opts.mhd_ghosts == 2 or opts.mhd_ghosts == 4, "MHD ghost width must be 2 or 4");
 
-    auto static constexpr field_ghost_width
-        = core::nbrGhostsFromReconstruction<reconstruction_nghosts>();
+    auto static constexpr field_ghost_width = static_cast<std::uint32_t>(opts.mhd_ghosts);
 };
 
 
