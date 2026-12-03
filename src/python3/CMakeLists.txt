@@ -8,6 +8,25 @@ endif()
 
 file(STRINGS ${PHARE_PERMUTATIONS} THIS_FILE)
 
+# a module is cut into units at its virtual interfaces: cpp_simulator.cpp holds the Simulator,
+# each file below holds the explicit instantiation of one factory for the module's options
+set(PHARE_HYBRID_UNITS
+    cpp_hybrid_solver.cpp
+    cpp_hybrid_messenger.cpp
+    cpp_hybrid_level_setup.cpp
+    cpp_hybrid_diagnostics.cpp
+    cpp_hybrid_bindings.cpp
+)
+set(PHARE_MHD_UNITS
+    cpp_mhd_solver.cpp
+    cpp_mhd_messenger.cpp
+    cpp_mhd_level_setup.cpp
+    cpp_mhd_diagnostics.cpp
+)
+set(PHARE_COUPLED_UNITS
+    cpp_mhd_hybrid_messenger.cpp
+)
+
 while(THIS_FILE)
     list(POP_FRONT THIS_FILE LINE)
 
@@ -47,9 +66,14 @@ while(THIS_FILE)
     endif()
 
     list(LENGTH LINE_LIST _FIELDS)
+    list(GET LINE_LIST 1 _INTERP)
     set(_HAS_MHD FALSE)
     if(_FIELDS EQUAL 3)
         set(_HAS_MHD TRUE)
+    endif()
+    set(_HAS_HYBRID TRUE)
+    if(_INTERP STREQUAL "0")
+        set(_HAS_HYBRID FALSE)
     endif()
 
     string(REPLACE "," "_" OUT ${LINE})
@@ -57,8 +81,14 @@ while(THIS_FILE)
     list(JOIN LINE_LIST "," LINE) # semicolon separated list to csv
 
     pybind11_add_module(${MOD_STR} cpp_simulator.cpp)
+    if(_HAS_HYBRID)
+        target_sources(${MOD_STR} PRIVATE ${PHARE_HYBRID_UNITS})
+    endif()
     if(_HAS_MHD)
-        target_sources(${MOD_STR} PRIVATE cpp_mhd_solver.cpp)
+        target_sources(${MOD_STR} PRIVATE ${PHARE_MHD_UNITS})
+    endif()
+    if(_HAS_HYBRID AND _HAS_MHD)
+        target_sources(${MOD_STR} PRIVATE ${PHARE_COUPLED_UNITS})
     endif()
     target_link_libraries(${MOD_STR} PUBLIC phare_simulator)
     target_compile_options(${MOD_STR} PRIVATE

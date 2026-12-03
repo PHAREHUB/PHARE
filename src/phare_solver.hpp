@@ -5,20 +5,12 @@
 #include "phare_mpi.hpp" // IWYU pragma: keep
 #include "phare_amr.hpp"
 
-#include "amr/solvers/solver_ppc.hpp"
 #include "amr/multiphysics_integrator.hpp"
 #include "amr/physical_models/mhd_model.hpp"
 #include "amr/messengers/messenger_factory.hpp"
-#include "amr/messengers/hybrid_hybrid_messenger_strategy.hpp"
-#include "amr/messengers/mhd_hybrid_messenger_strategy.hpp"
-#include "amr/messengers/mhd_messenger.hpp"
 #include "amr/physical_models/hybrid_model.hpp"
 #include "amr/physical_models/physical_model.hpp"
-#include "amr/data/particles/refine/splitter.hpp"
-#include "amr/data/particles/refine/particles_data_split.hpp"
 #include "amr/level_initializer/level_initializer_factory.hpp"
-#include "amr/level_initializer/hybrid_level_initializer.hpp"
-#include "amr/level_initializer/mhd_level_initializer.hpp"
 
 #include <memory>
 
@@ -58,8 +50,6 @@ struct HybridStack<opts, CoreTypes, true>
         = HybridModel<GridLayout_t, typename CoreTypes::Hybrid::Electromag_t,
                       typename CoreTypes::Hybrid::Ions_t, typename CoreTypes::Hybrid::Electrons_t,
                       amr::SAMRAI_Types, typename CoreTypes::Hybrid::Grid_t>;
-    using Solver_t = PHARE::solver::SolverPPC<Model_t, PHARE::amr::SAMRAI_Types>;
-
     using RefinementParams_t
         = PHARE::amr::RefinementParams<typename CoreTypes::Hybrid::ParticleArray_t,
                                        opts.interp_order>;

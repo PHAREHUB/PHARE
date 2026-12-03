@@ -3,7 +3,7 @@
 #include "phare_solver.hpp"
 #include "simulator/simulator_def.hpp"
 
-#include "amr/tagging/tagger_factory.hpp"
+#include "amr/tagging/tagger_factory_impl.hpp"
 #include "amr/tagging/tagging_quantities.hpp"
 #include "amr/tagging/lohner_parameters.hpp"
 #include "amr/tagging/default_tagger_strategy.hpp"
@@ -29,6 +29,7 @@
 #include <stdexcept>
 
 using namespace PHARE::amr;
+using namespace PHARE::core;
 
 TEST(test_tagger, fromFactoryValid)
 {

@@ -26,6 +26,7 @@
 #include "restarts/restarts.hpp"
 #include "simulator/simulator_def.hpp"
 #include "simulator/solver_mhd_factory.hpp"
+#include "simulator/solver_ppc_factory.hpp"
 
 #include <stdexcept>
 #include <vector>
@@ -325,7 +326,6 @@ template<auto opts>
 void Simulator<opts>::hybrid_init(initializer::PHAREDict const& dict)
 {
     using HybridModel = PHARETypes::Hybrid::Model_t;
-    using SolverPPC   = PHARETypes::Hybrid::Solver_t;
 
     hyb_.model_ = std::make_shared<HybridModel>(dict["simulation"], hyb_.resman_);
     hyb_.resman_->registerResources(hyb_.model_->state); // still valid, never moved
@@ -335,8 +335,9 @@ void Simulator<opts>::hybrid_init(initializer::PHAREDict const& dict)
     // since for now it is the only model available, same for the solver
     multiphysInteg_->registerModel(maxMHDLevel_, maxLevelNumber_ - 1, hyb_.model_);
 
-    multiphysInteg_->registerAndInitSolver(maxMHDLevel_, maxLevelNumber_ - 1,
-                                           std::make_unique<SolverPPC>(dict["simulation"]["algo"]));
+    multiphysInteg_->registerAndInitSolver(
+        maxMHDLevel_, maxLevelNumber_ - 1,
+        solver::make_ppc_solver<opts>(dict["simulation"]["algo"]));
 
     multiphysInteg_->registerAndSetupMessengers(messengerFactory_);
 
