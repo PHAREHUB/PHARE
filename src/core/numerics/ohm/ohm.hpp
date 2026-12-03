@@ -2,6 +2,7 @@
 #define PHARE_OHM_HPP
 
 
+#include "core/utilities/fixed_fma.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/utilities/meta/enum_meta.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
@@ -134,10 +135,14 @@ private:
             auto const& By = B(Component::Y);
             auto const& Bz = B(Component::Z);
 
-            auto const vyOnEx = GridLayout::template project<Scalar::Vy, Scalar::Ex>(Vy, index);
-            auto const vzOnEx = GridLayout::template project<Scalar::Vz, Scalar::Ex>(Vz, index);
-            auto const byOnEx = GridLayout::template project<Scalar::By, Scalar::Ex>(By, index);
-            auto const bzOnEx = GridLayout::template project<Scalar::Bz, Scalar::Ex>(Bz, index);
+            auto const vyOnEx
+                = fixed_fma(GridLayout::template project<Scalar::Vy, Scalar::Ex>(Vy, index));
+            auto const vzOnEx
+                = fixed_fma(GridLayout::template project<Scalar::Vz, Scalar::Ex>(Vz, index));
+            auto const byOnEx
+                = fixed_fma(GridLayout::template project<Scalar::By, Scalar::Ex>(By, index));
+            auto const bzOnEx
+                = fixed_fma(GridLayout::template project<Scalar::Bz, Scalar::Ex>(Bz, index));
 
             return -vyOnEx * bzOnEx + vzOnEx * byOnEx;
         }
@@ -149,10 +154,14 @@ private:
             auto const& Bx = B(Component::X);
             auto const& Bz = B(Component::Z);
 
-            auto const vxOnEy = GridLayout::template project<Scalar::Vx, Scalar::Ey>(Vx, index);
-            auto const vzOnEy = GridLayout::template project<Scalar::Vz, Scalar::Ey>(Vz, index);
-            auto const bxOnEy = GridLayout::template project<Scalar::Bx, Scalar::Ey>(Bx, index);
-            auto const bzOnEy = GridLayout::template project<Scalar::Bz, Scalar::Ey>(Bz, index);
+            auto const vxOnEy
+                = fixed_fma(GridLayout::template project<Scalar::Vx, Scalar::Ey>(Vx, index));
+            auto const vzOnEy
+                = fixed_fma(GridLayout::template project<Scalar::Vz, Scalar::Ey>(Vz, index));
+            auto const bxOnEy
+                = fixed_fma(GridLayout::template project<Scalar::Bx, Scalar::Ey>(Bx, index));
+            auto const bzOnEy
+                = fixed_fma(GridLayout::template project<Scalar::Bz, Scalar::Ey>(Bz, index));
 
             return -vzOnEy * bxOnEy + vxOnEy * bzOnEy;
         }
@@ -164,10 +173,14 @@ private:
             auto const& Bx = B(Component::X);
             auto const& By = B(Component::Y);
 
-            auto const vxOnEz = GridLayout::template project<Scalar::Vx, Scalar::Ez>(Vx, index);
-            auto const vyOnEz = GridLayout::template project<Scalar::Vy, Scalar::Ez>(Vy, index);
-            auto const bxOnEz = GridLayout::template project<Scalar::Bx, Scalar::Ez>(Bx, index);
-            auto const byOnEz = GridLayout::template project<Scalar::By, Scalar::Ez>(By, index);
+            auto const vxOnEz
+                = fixed_fma(GridLayout::template project<Scalar::Vx, Scalar::Ez>(Vx, index));
+            auto const vyOnEz
+                = fixed_fma(GridLayout::template project<Scalar::Vy, Scalar::Ez>(Vy, index));
+            auto const bxOnEz
+                = fixed_fma(GridLayout::template project<Scalar::Bx, Scalar::Ez>(Bx, index));
+            auto const byOnEz
+                = fixed_fma(GridLayout::template project<Scalar::By, Scalar::Ez>(By, index));
 
             return -vxOnEz * byOnEz + vyOnEz * bxOnEz;
         }
