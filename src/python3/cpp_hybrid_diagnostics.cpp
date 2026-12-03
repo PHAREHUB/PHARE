@@ -17,19 +17,21 @@
 namespace
 {
 using Types_t = PHARE::solver::PHARE_Types<PHARE::pydata::resolve_simulator_options()>;
-using Model_t = Types_t::Hybrid::Model_t;
+using HybridModel_t = Types_t::Hybrid::Model_t;
 } // namespace
 
 template std::unique_ptr<PHARE::diagnostic::IDiagnosticsManager>
-PHARE::diagnostic::make_phareh5_diagnostics_manager<PHARE::amr::Hierarchy, Model_t>(
-    PHARE::amr::Hierarchy&, Model_t&, PHARE::initializer::PHAREDict const&);
+PHARE::diagnostic::make_phareh5_diagnostics_manager<PHARE::amr::Hierarchy, HybridModel_t>(
+    PHARE::amr::Hierarchy&, HybridModel_t&, PHARE::initializer::PHAREDict const&);
 
 template std::unique_ptr<PHARE::diagnostic::IDiagnosticsManager>
-PHARE::diagnostic::make_pharevtkhdf_diagnostics_manager<PHARE::amr::Hierarchy, Model_t>(
-    PHARE::amr::Hierarchy&, Model_t&, PHARE::initializer::PHAREDict const&);
+PHARE::diagnostic::make_pharevtkhdf_diagnostics_manager<PHARE::amr::Hierarchy, HybridModel_t>(
+    PHARE::amr::Hierarchy&, HybridModel_t&, PHARE::initializer::PHAREDict const&);
 
 template std::unique_ptr<PHARE::restarts::IRestartsManager>
-PHARE::restarts::make_h5_restarts_manager<PHARE::amr::Hierarchy, Model_t::resources_manager_type>(
-    PHARE::amr::Hierarchy&, Model_t::resources_manager_type&, PHARE::initializer::PHAREDict const&);
+PHARE::restarts::make_h5_restarts_manager<PHARE::amr::Hierarchy,
+                                          HybridModel_t::resources_manager_type>(
+    PHARE::amr::Hierarchy&, HybridModel_t::resources_manager_type&,
+    PHARE::initializer::PHAREDict const&);
 
 #endif // PHARE_HAS_HIGHFIVE

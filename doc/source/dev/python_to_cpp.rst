@@ -130,6 +130,12 @@ a coupled module both plus ``cpp_mhd_hybrid_messenger.cpp``. An edit in, say,
 the MHD numerics recompiles only ``cpp_mhd_solver.cpp`` of each module with
 MHD, and the files of a module compile in parallel.
 
+Each file instantiates the types shared with the others again, so a full build
+takes more CPU time than with one file per module. ``-DunityModules=ON`` compiles
+each module as a single translation unit, for builds made once on few cores
+(continuous integration, an installation); any edit then recompiles the whole
+module.
+
 The definition of each factory is in the header of the same name ending in
 ``_impl.hpp``. Any other C++ code that builds a ``Simulator`` must include
 ``simulator/simulator_impl.hpp``, which includes them all (the test fixture

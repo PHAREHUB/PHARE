@@ -93,6 +93,9 @@ while(THIS_FILE)
     if(_HAS_HYBRID AND _HAS_MHD)
         target_sources(${MOD_STR} PRIVATE ${PHARE_COUPLED_UNITS})
     endif()
+    if(unityModules)
+        set_target_properties(${MOD_STR} PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 0)
+    endif()
     target_link_libraries(${MOD_STR} PUBLIC phare_simulator)
     target_compile_options(${MOD_STR} PRIVATE
         ${PHARE_WERROR_FLAGS}

@@ -13,12 +13,12 @@
 namespace
 {
 using Types_t = PHARE::solver::PHARE_Types<PHARE::pydata::resolve_simulator_options()>;
-using Model_t = Types_t::MHD::Model_t;
+using MHDModel_t = Types_t::MHD::Model_t;
 } // namespace
 
 template std::unique_ptr<PHARE::solver::LevelInitializer<PHARE::amr::SAMRAI_Types>>
-PHARE::solver::try_make_level_initializer<PHARE::solver::MHDLevelInitializer<Model_t>,
+PHARE::solver::try_make_level_initializer<PHARE::solver::MHDLevelInitializer<MHDModel_t>,
                                           PHARE::amr::SAMRAI_Types>(
     std::string const&, PHARE::initializer::PHAREDict const&);
 
-template class PHARE::amr::TaggerFactory<Model_t>;
+template class PHARE::amr::TaggerFactory<MHDModel_t>;
