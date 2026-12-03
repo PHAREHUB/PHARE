@@ -17,7 +17,7 @@ using namespace PHARE::core;
 
 
 // the electric field seen by the ions of each population (IonFriction), against the friction
-// force of the derivation: F_s = eta q_s^2 n_e^2 / S (Ve - V_s), S = sum_k q_k^2 n_k,
+// force of ion_friction.hpp: F_s = eta q_s^2 n_e^2 / S (Ve - V_s), S = sum_k q_k^2 n_k,
 // Ve = (sum_k q_k F_k - J) / n_e, n_e = sum_k q_k n_k
 template<typename TypeInfo>
 struct IonFrictionTest : public ::testing::Test
@@ -253,8 +253,8 @@ TYPED_TEST(IonFrictionTest, OnePopulationFeelsLocalEta)
 
 
 
-// uniform moments, two or three populations: the force on one ion is the friction of the
-// derivation, and with equal charges the total friction is - n_e eta J (no D term in Ohm's law)
+// uniform moments, two or three populations: the force on one ion is the friction F_s above,
+// and with equal charges the total friction is - n_e eta J (no D term in Ohm's law)
 TYPED_TEST(IonFrictionTest, UniformPopulationsFeelTheirOwnDrag)
 {
     struct Case
