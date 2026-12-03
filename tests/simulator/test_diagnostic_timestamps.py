@@ -102,8 +102,9 @@ class DiagnosticsTest(unittest.TestCase):
     def test_dumps_carry_the_requested_time_not_the_time_reached(self, format):
         """The time reached is the sum of the steps: from the 9th step of 0.001 on it is
         0.009000000000000001, not the 0.009 the user asked for. A dump must carry the requested
-        time. VTKHDF keeps the full double, so the drift would show at once; phareh5 keeps 10
-        decimals, which hide it here, so for phareh5 this checks the labels reach the file."""
+        time. VTKHDF keeps the full double (PHARE_DIAG_DOUBLES builds), so the drift would show
+        at once; phareh5 keeps 10 decimals, which hide it here, so for phareh5 this checks the
+        labels reach the file."""
         import h5py  # see doc/conventions.md section 2.1.1
 
         nbr = simArgs["time_step_nbr"]
@@ -136,8 +137,12 @@ class DiagnosticsTest(unittest.TestCase):
 
         if format == "pharevtkhdf":
             with h5py.File(f"{diag_out}/EM_B.vtkhdf", "r") as h5_file:
-                written = [float(t) for t in h5_file["VTKHDF/Steps/Values"][:]]
-            self.assertEqual(written, requested)
+                values = h5_file["VTKHDF/Steps/Values"]
+                # float diagnostic builds store float32, which hides the drift: there only the
+                # wiring is checked
+                np.testing.assert_array_equal(
+                    values[:], np.array(requested, dtype=values.dtype)
+                )
         else:
             diagInfo = next(iter(simulation.diagnostics.values()))
             with h5py.File(
