@@ -52,18 +52,16 @@ struct SimOpts
 
     MHDOpts::ReconstructionType reconstruction_type = MHDOpts::ReconstructionType::MHDOff;
     MHDOpts::SlopeLimiterType slope_limiter_type    = MHDOpts::SlopeLimiterType::MHDOff;
-    MHDOpts::RiemannSolverType riemann_solver_type  = MHDOpts::RiemannSolverType::MHDOff;
 
     // derived — two independent axes, never one as the other's negation
     bool hybrid_enabled = interp_order > 0;
     bool mhd_enabled    = reconstruction_type != MHDOpts::ReconstructionType::MHDOff;
 
-    // all four MHD axes must agree on off-ness; a member fn keeps SimOpts an aggregate
+    // both MHD axes must agree on off-ness; a member fn keeps SimOpts an aggregate
     constexpr bool mhd_axes_consistent() const
     {
         bool const mhd_is_off = !mhd_enabled;
-        return mhd_is_off == (slope_limiter_type == MHDOpts::SlopeLimiterType::MHDOff)
-               && mhd_is_off == (riemann_solver_type == MHDOpts::RiemannSolverType::MHDOff);
+        return mhd_is_off == (slope_limiter_type == MHDOpts::SlopeLimiterType::MHDOff);
     }
 
     static SimOpts FROM(initializer::PHAREDict const& dict);
@@ -89,7 +87,6 @@ SimOpts inline SimOpts::FROM(initializer::PHAREDict const& dict)
         interp_order,
         enum_from("reconstruction", defaults.reconstruction_type),
         enum_from("limiter", defaults.slope_limiter_type),
-        enum_from("riemann", defaults.riemann_solver_type),
     };
 }
 
@@ -99,8 +96,7 @@ constexpr bool operator==(SimOpts const& lhs, SimOpts const& rhs)
     return lhs.dimension == rhs.dimension                         //
            and lhs.interp_order == rhs.interp_order               //
            and lhs.reconstruction_type == rhs.reconstruction_type //
-           and lhs.slope_limiter_type == rhs.slope_limiter_type   //
-           and lhs.riemann_solver_type == rhs.riemann_solver_type;
+           and lhs.slope_limiter_type == rhs.slope_limiter_type;
 }
 
 

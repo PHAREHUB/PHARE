@@ -19,19 +19,15 @@ namespace MHDOpts = PHARE::MHDOpts;
 
 static_assert(has_hybrid_v<SimOpts{}> && !has_mhd_v<SimOpts{}>); // 2-field
 
+static_assert(has_hybrid_v<SimOpts{2, 1, MHDOpts::ReconstructionType::WENOZ,
+                                   MHDOpts::SlopeLimiterType::None}>); // 4-field
 static_assert(
-    has_hybrid_v<SimOpts{2, 1, MHDOpts::ReconstructionType::WENOZ, MHDOpts::SlopeLimiterType::None,
-                         MHDOpts::RiemannSolverType::Rusanov}>); // 5-field
-static_assert(
-    has_mhd_v<SimOpts{2, 1, MHDOpts::ReconstructionType::WENOZ, MHDOpts::SlopeLimiterType::None,
-                      MHDOpts::RiemannSolverType::Rusanov}>);
+    has_mhd_v<SimOpts{2, 1, MHDOpts::ReconstructionType::WENOZ, MHDOpts::SlopeLimiterType::None}>);
 
+static_assert(!has_hybrid_v<SimOpts{2, 0, MHDOpts::ReconstructionType::WENOZ,
+                                    MHDOpts::SlopeLimiterType::None}>); // 4-field
 static_assert(
-    !has_hybrid_v<SimOpts{2, 0, MHDOpts::ReconstructionType::WENOZ, MHDOpts::SlopeLimiterType::None,
-                          MHDOpts::RiemannSolverType::Rusanov}>); // 5-field
-static_assert(
-    has_mhd_v<SimOpts{2, 0, MHDOpts::ReconstructionType::WENOZ, MHDOpts::SlopeLimiterType::None,
-                      MHDOpts::RiemannSolverType::Rusanov}>);
+    has_mhd_v<SimOpts{2, 0, MHDOpts::ReconstructionType::WENOZ, MHDOpts::SlopeLimiterType::None}>);
 
 static_assert(SimOpts{}.mhd_axes_consistent());
 } // namespace

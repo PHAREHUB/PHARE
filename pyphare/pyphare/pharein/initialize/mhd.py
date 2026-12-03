@@ -21,6 +21,9 @@ def _populate_algo(dp, sim):
     dp.add_double("simulation/algo/fv_method/heat_capacity_ratio", sim.gamma)
     dp.add_enum_int("simulation/algo/fv_method/hyper_mode", "HyperMode", sim.hyper_mode)
     dp.add_enum_int(
+        "simulation/algo/fv_method/riemann", "RiemannSolverType", sim.riemann
+    )
+    dp.add_enum_int(
         "simulation/algo/time_integrator_type",
         "TimeIntegratorType",
         sim.mhd_timestepper,

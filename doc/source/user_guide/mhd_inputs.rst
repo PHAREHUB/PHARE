@@ -115,9 +115,10 @@ consequences: :doc:`/numerics/mhd_finite_volume`):
 * ``eta``, ``nu``: resistivity and hyper-resistivity (default 0; ``nu`` needs ``hall=True``),
   with ``hyper_mode``: ``"constant"`` (default) or ``"spatial"``.
 
-``reconstruction``, ``limiter``, ``riemann`` and the dimension are fixed when PHARE is
-compiled: not every combination is built by default (:doc:`/numerics/mhd_finite_volume`).
-``hall`` is chosen at run time: every build runs with or without the Hall term.
+``reconstruction``, ``limiter`` and the dimension are fixed when PHARE is compiled: not
+every combination is built by default (:doc:`/numerics/mhd_finite_volume`). ``riemann``
+and ``hall`` are chosen at run time: every build runs each Riemann solver, with or without
+the Hall term.
 
 What it does
 ------------
@@ -221,18 +222,19 @@ More on the scheme options
 --------------------------
 
 * ``reconstruction``, ``limiter`` and ``riemann`` have no default (an empty
-  name) and are **case-sensitive**: write them exactly as in the list above.
-  ``mhd_timestepper`` accepts any letter case.
+  name). ``reconstruction`` and ``limiter`` are **case-sensitive**: write them
+  exactly as in the list above. ``riemann`` and ``mhd_timestepper`` accept any
+  letter case.
 * In an MHD run the hyper-resistivity is ``nu`` and the resistivity ``eta``. The
   hybrid options ``resistivity`` and ``hyper_resistivity`` are accepted in an
   MHD run and have no effect.
 * ``max_mhd_level`` is meant for a future run mixing MHD and hybrid
   :term:`levels <level>`, which does not work yet: leave it at its default.
-* Which combinations of ``reconstruction``, ``limiter``, ``riemann`` and
-  dimension are built by default: :ref:`which-combinations`. To see what
-  your own build contains, run
+* Which combinations of ``reconstruction``, ``limiter`` and dimension are
+  built by default: :ref:`which-combinations`. To see what your own build
+  contains, run
   ``python3 -c "from pyphare import cpp; print(cpp.built_simulator_ids())"``
-  (MHD entries read ``<dim>_<reconstruction>_<limiter>_<riemann>``).
+  (MHD entries read ``<dim>_<reconstruction>_<limiter>``).
 
 
 Domain boundaries
@@ -266,20 +268,23 @@ Common mistakes
 
   .. code-block:: text
 
-     ModuleNotFoundError: No module named 'pybindlibs.cpp_1_linear_VanLeer_Rusanov'.
+     ModuleNotFoundError: No module named 'pybindlibs.cpp_1_linear_VanLeer'.
      This run needs the build permutation
-         1,linear,VanLeer,Rusanov
+         1,linear,VanLeer
      Add it to a res/sim permutation file (res/sim/all.txt) and rebuild.
      Permutations currently built:
          ...
 
   Fix: use the exact names above, and a combination that is built. The Python
-  side does not check the names, so the same message appears for
-  ``riemann="rusanov"``, or for a limiter with a non-Linear reconstruction such
-  as ``reconstruction="WENOZ", limiter="VanLeer"``
-  (``1,WENOZ,VanLeer,Rusanov``). Leaving ``limiter`` out gives the same
-  message with an empty name: write ``limiter="None"`` for the schemes that
-  take no limiter.
+  side does not check these two names, so the same message appears for a
+  limiter with a non-Linear reconstruction such as
+  ``reconstruction="WENOZ", limiter="VanLeer"`` (``1,WENOZ,VanLeer``). Leaving
+  ``limiter`` out gives the same message with an empty name: write
+  ``limiter="None"`` for the schemes that take no limiter.
+
+* **Unknown Riemann solver**, for instance ``riemann="Roe"``: ``ValueError:
+  Error: invalid riemann 'Roe', valid values (case-insensitive) are ['Rusanov',
+  'HLL', 'HLLD']`` from ``ph.Simulation(...)``.
 
 * **No** ``ph.MHDModel(...)`` **block**: ``AttributeError: 'NoneType' object has
   no attribute 'model_dict'`` from ``Simulator.setup()``. Add the block after
@@ -345,7 +350,7 @@ Common mistakes
 
 * **Hybrid options in an MHD run.** ``interp_order`` is accepted by Python, but
   it asks for a hybrid+MHD module that is not built: the run stops with
-  ``No module named 'pybindlibs.cpp_1_1_Linear_VanLeer_Rusanov'``.
+  ``No module named 'pybindlibs.cpp_1_1_Linear_VanLeer'``.
   ``refined_particle_nbr`` alone is rejected at once: ``Error:
   refined_particle_nbr is meaningless without a hybrid model (no interp_order
   given), it should be omitted``. Leave both out.

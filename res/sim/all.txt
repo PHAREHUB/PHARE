@@ -8,33 +8,32 @@
 3,1
 3,2
 3,3
-# --- MHD-only builds (dim,reconstruction,limiter,riemann) ---
-# hall is a runtime option: each line serves Hall and non-Hall runs
+# --- MHD-only builds (dim,reconstruction,limiter) ---
+# riemann and hall are runtime options: each line serves every Riemann solver, Hall or not
 # --- one line per single-run functional test ---
 # mhd_harris, mhd_harris_3d (Hall), hall_null_mode
 # amr_convergence alfven2d (ideal) and whistler2d (Hall)
-2,WENOZ,None,Rusanov
-3,WENOZ,None,Rusanov
+2,WENOZ,None
+3,WENOZ,None
 # mhd_alfven2d, mhd_rotor, mhd_orszagtang (ideal), hall_null_mode (Linear)
-2,Linear,VanLeer,Rusanov
+2,Linear,VanLeer
 # mhd_shock (also covers 1D convergence @ Linear), mhd_dispersion whistler1d (Hall)
-1,Linear,VanLeer,Rusanov
+1,Linear,VanLeer
 # mhd_orszagtang_3d (also covers 3D convergence @ Linear)
-3,Linear,VanLeer,Rusanov
+3,Linear,VanLeer
 # --- mhd_convergence (1D): remaining reconstructions ---
-1,Constant,None,Rusanov
-1,WENO3,None,Rusanov
-1,WENOZ,None,Rusanov
-1,MP5,None,Rusanov
+1,Constant,None
+1,WENO3,None
+1,WENOZ,None
+1,MP5,None
 # --- mhd_multidimensional_convergence (3D): remaining order-2 reconstructions ---
-3,WENO3,None,Rusanov
-3,MP5,None,Rusanov
+3,WENO3,None
+3,MP5,None
 # (no semicolons in comments -- CMake file(STRINGS) splits lines on them)
-# --- coverage-only: gaps not hit by any test ---
-1,Linear,MinMod,Rusanov
-1,Constant,None,HLL
-1,Constant,None,HLLD
-# --- coupled build (dim,interp,reconstruction,limiter,riemann) ---
+# --- coverage-only: gaps not hit by any functional test ---
+# mhd_only_api runs every 1D line above and this one with each Riemann solver
+1,Linear,MinMod
+# --- coupled build (dim,interp,reconstruction,limiter) ---
 # proven by a one-timestep gate: mhd_harris/harris.py's config with interp_order
-# forced explicit (its own default is 4-field MHD-only)
-2,1,WENOZ,None,Rusanov
+# forced explicit (its own default is 3-field MHD-only)
+2,1,WENOZ,None

@@ -158,8 +158,8 @@ Options
   fastest) and is the most diffusive. ``HLL`` (a two-wave approximate solver) uses the
   fastest left- and right-going speeds. ``HLLD`` (HLL with intermediate discontinuities) also
   resolves the Alfvén and contact waves, so it is the least diffusive. The wave speeds are
-  fast-magnetosonic only, without the whistler speed. No default: must be given. Details:
-  :doc:`mhd_riemann_solvers`.
+  fast-magnetosonic only, without the whistler speed. No default: must be given. Chosen at
+  run time: any build runs each of the three. Details: :doc:`mhd_riemann_solvers`.
 * ``hall``: ``True`` or ``False``. Adds the Hall term :math:`\mathbf{J}\times\mathbf{B}/\rho` to
   the electric field (Hall MHD; :math:`\rho = n` in PHARE units). Its whistler waves make the
   time step scale like :math:`\Delta x^2`. Chosen at run time: any build runs with or without it.
@@ -170,8 +170,9 @@ Options
   :math:`\nu\,\Delta x^2\,(|\mathbf{B}|/\rho + 1)` with :math:`\Delta x` the smallest cell
   size, so the dissipation follows the grid. Default ``"constant"``.
 
-``reconstruction``, ``limiter`` and ``riemann`` are written exactly as above
-(case-sensitive). ``mhd_timestepper`` is described on :doc:`mhd_time_integration`.
+``reconstruction`` and ``limiter`` are written exactly as above (case-sensitive);
+``riemann`` accepts any letter case. ``mhd_timestepper`` is described on
+:doc:`mhd_time_integration`.
 
 Order of the scheme
 -------------------
@@ -179,7 +180,7 @@ Order of the scheme
 **PHARE's MHD scheme is second order at best, in 1D, 2D and 3D.** The reason, in one line:
 the stored cell values are used as if they were point values, and each face gets one flux
 value, so the scheme cannot be better than second order whatever the reconstruction
-(:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L66`,
+(:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L84-L88`,
 :src:`src/core/numerics/godunov_fluxes/godunov_fluxes.hpp#L106-L146`). This is an argument from the
 code. The only measurement above one dimension is the 2D AMR convergence tests, which accept
 orders between 1.70 and 2.25 (:doc:`/validation/mhd`).
@@ -208,8 +209,8 @@ Only what the tests and measurements of this documentation support:
   ``Linear`` + ``VanLeer`` smears the contact over 7 cells, ``Constant`` + ``Rusanov`` over
   45 (:doc:`mhd_riemann_solvers`).
 * **Less diffusion for the same reconstruction.** ``HLLD`` smears the contact about half as
-  much as ``Rusanov`` on that test; it is built in 1D with ``Constant`` only in the default
-  list (:ref:`below <which-combinations>`).
+  much as ``Rusanov`` on that test; every built reconstruction runs it
+  (:ref:`below <which-combinations>`).
 * **Smooth flows.** ``WENOZ`` or ``MP5`` give the smallest left–right difference on a
   smooth profile (:doc:`mhd_reconstruction`); pair them with ``TVDRK3`` or ``SSPRK4_5``
   (a recommendation of the literature for WENO-Z; PHARE does not enforce it; the tests that use ``WENOZ``
@@ -255,19 +256,18 @@ Extra terms
 Which combinations exist
 ------------------------
 
-``reconstruction``, ``limiter``, ``riemann`` and the dimension are fixed when PHARE is
-compiled: each combination is a separate compiled module. ``hall``, ``eta``, ``nu`` and the
-integrator are chosen at run time: every module runs with or without the Hall term. The
-list built by default is in :src:`res/sim/all.txt`; among others it contains, in 1D, 2D and 3D,
-``Linear`` + ``VanLeer`` + ``Rusanov`` and ``WENOZ`` + ``None`` + ``Rusanov``. ``HLL`` and
-``HLLD`` are built in 1D only, with ``Constant``.
+``reconstruction``, ``limiter`` and the dimension are fixed when PHARE is compiled: each
+combination is a separate compiled module. ``riemann``, ``hall``, ``eta``, ``nu`` and the
+integrator are chosen at run time: every module runs each Riemann solver, with or without
+the Hall term. The list built by default is in :src:`res/sim/all.txt`; among others it
+contains, in 1D, 2D and 3D, ``Linear`` + ``VanLeer`` and ``WENOZ`` + ``None``.
 
 If you ask for a combination that was not built, the run stops at start-up with a
 message like::
 
-   No module named 'pybindlibs.cpp_2_MP5_None_HLLD'.
+   No module named 'pybindlibs.cpp_2_MP5_None'.
    This run needs the build permutation
-       2,MP5,None,HLLD
+       2,MP5,None
    Add it to a res/sim permutation file (res/sim/all.txt) and rebuild.
 
 followed by the list of combinations that are built. Add the printed line to the file

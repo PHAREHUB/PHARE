@@ -304,8 +304,7 @@ using HybridLayout = PHARE::core::PHARE_Types<PHARE::SimOpts{dim, interp}>::Hybr
 constexpr PHARE::SimOpts mhdOpts(std::size_t dim)
 {
     return PHARE::SimOpts{dim, 0, PHARE::MHDOpts::ReconstructionType::Linear,
-                          PHARE::MHDOpts::SlopeLimiterType::VanLeer,
-                          PHARE::MHDOpts::RiemannSolverType::Rusanov};
+                          PHARE::MHDOpts::SlopeLimiterType::VanLeer};
 }
 
 template<std::size_t dim>

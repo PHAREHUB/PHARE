@@ -7,11 +7,11 @@
 
 namespace PHARE::solver
 {
-template<typename FVMethodStrategy, typename MHDModel>
+template<typename FVMethodStrategies, typename MHDModel>
 class Euler
 {
     using level_t                  = MHDModel::level_t;
-    using ComputeFluxes_t          = ComputeFluxes<FVMethodStrategy, MHDModel>;
+    using ComputeFluxes_t          = ComputeFluxes<FVMethodStrategies, MHDModel>;
     using EulerUsingComputedFlux_t = EulerUsingComputedFlux<MHDModel>;
 
 public:

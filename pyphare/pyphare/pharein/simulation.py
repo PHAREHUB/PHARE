@@ -658,11 +658,32 @@ def check_mhd_terms(**kwargs):
     return hall
 
 
+_riemann_solvers = {"rusanov": "Rusanov", "hll": "HLL", "hlld": "HLLD"}
+
+
+def check_riemann_solver(riemann):
+    if not riemann:
+        raise ValueError(
+            "Error: riemann is required for an MHD simulation,"
+            f" valid values (case-insensitive) are {list(_riemann_solvers.values())}"
+        )
+    name = str(riemann).lower()
+    if name not in _riemann_solvers:
+        raise ValueError(
+            f"Error: invalid riemann {riemann!r},"
+            f" valid values (case-insensitive) are {list(_riemann_solvers.values())}"
+        )
+    return _riemann_solvers[name]
+
+
 def check_mhd_parameters(**kwargs):
     reconstruction = kwargs.get("reconstruction", "")
     limiter = kwargs.get("limiter", "")
     riemann = kwargs.get("riemann", "")
     mhd_timestepper = kwargs.get("mhd_timestepper", "")
+
+    if mhd_timestepper:
+        riemann = check_riemann_solver(riemann)
 
     return reconstruction, limiter, riemann, mhd_timestepper
 
@@ -1149,12 +1170,13 @@ class Simulation:
         * **hall** (``bool``), default=False, whether the Hall term is included in the MHD Ohm's law.
         * **reconstruction** (``str``), spatial reconstruction scheme used by the MHD finite-volume solver (e.g. "WENOZ").
         * **limiter** (``str``), slope limiter used with the reconstruction scheme (e.g. "None").
-        * **riemann** (``str``), Riemann solver used at cell interfaces (e.g. "Rusanov").
+        * **riemann** (``str``), Riemann solver used at cell interfaces, one of "Rusanov", "HLL", "HLLD" (case-insensitive).
         * **mhd_timestepper** (``str``), mandatory for an MHD simulation, time integration scheme for the MHD solver (e.g. "TVDRK3").
 
-        `reconstruction`, `limiter` and `riemann` select which pre-compiled MHD module is
-        loaded, so their combination must be one that was built (see ``res/sim/all.txt``).
-        `hall` is a runtime option: any MHD module runs with or without the Hall term.
+        `reconstruction` and `limiter` select which pre-compiled MHD module is loaded, so
+        their combination must be one that was built (see ``res/sim/all.txt``).
+        `riemann` and `hall` are runtime options: any MHD module runs every Riemann solver,
+        with or without the Hall term.
 
     Misc:
 

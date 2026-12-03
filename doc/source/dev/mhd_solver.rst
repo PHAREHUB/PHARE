@@ -74,7 +74,7 @@ One Euler stage
   on the edges (``NonIdealElectricField``) if Hall, η or ν; ``Godunov`` per direction, then
   the non-ideal E added to the face fluxes of B and energy; back to conservative;
   ``UpwindConstrainedTransport``, which adds the non-ideal E to the edge E;
-  fill E ghosts (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L63-L90`).
+  fill E ghosts (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L71-L99`).
 * ``EulerUsingComputedFlux`` does panel 5 and fills the new state's ghosts
   (:src:`src/amr/solvers/time_integrator/euler_using_computed_flux.hpp#L24-L35`).
 * Panel 2: the normal B is not reconstructed, only the transverse ones
@@ -120,8 +120,11 @@ The tricks
 
 Compile-time scheme, run-time integrator
    **Problem.** Reconstruction, limiter and Riemann solver sit in the per-face loop.
-   **Fix.** Template parameters (:src:`src/amr/solvers/mhd_resolver.hpp#L35-L131`); Python
-   loads the compiled module for that combination (:src:`pyphare/pyphare/cpp/__init__.py#L8-L35`).
+   **Fix.** Template parameters (:src:`src/amr/solvers/mhd_resolver.hpp#L26-L140`). Python
+   loads the compiled module for the reconstruction and limiter
+   (:src:`pyphare/pyphare/cpp/__init__.py#L8-L35`); every module holds the flux kernel of the
+   three Riemann solvers, and ``ComputeFluxes`` picks one once per flux computation of a level
+   with ``Constexprifier``, outside the loops.
    Integrator, η, ν and Hall stay run-time: the Hall, resistive and hyper-resistive fields
    are computed outside the per-face loop, on the edges, by ``NonIdealElectricField``, which
    runs one loop per active term and tests the flags outside the loops. :pr:`1233` (runtime
@@ -148,7 +151,7 @@ What the solver does not do
    No density or pressure floor (clamp commented out,
    :src:`src/core/numerics/primite_conservative_converter/to_primitive_converter.hpp#L24-L32`);
    no whistler speed in the Riemann solvers (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L123-L130`);
-   ``nu > 0`` needs ``hall=True`` (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L56-L60`).
+   ``nu > 0`` needs ``hall=True`` (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L65-L68`).
 
 Go deeper
 ---------
