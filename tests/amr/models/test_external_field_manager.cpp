@@ -19,8 +19,7 @@ namespace
 constexpr SimOpts mhd_opts{.dimension           = 2,
                            .interp_order        = 1,
                            .reconstruction_type = MHDOpts::ReconstructionType::Constant,
-                           .slope_limiter_type  = MHDOpts::SlopeLimiterType::None,
-                           .riemann_solver_type = MHDOpts::RiemannSolverType::Rusanov};
+                           .slope_limiter_type  = MHDOpts::SlopeLimiterType::None};
 
 using MHDTypes  = PHARE_Types<mhd_opts>::MHD;
 using Manager_t = solver::ExternalFieldManager<MHDTypes::VecField_t, MHDTypes::GridLayout_t>;

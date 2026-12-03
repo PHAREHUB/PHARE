@@ -227,6 +227,11 @@ PYBIND11_MODULE(cpp_etc, m)
         .value("tvdrk3", MHDOpts::TimeIntegratorType::TVDRK3)
         .value("ssprk4_5", MHDOpts::TimeIntegratorType::SSPRK4_5);
 
+    py::enum_<MHDOpts::RiemannSolverType>(m, "RiemannSolverType")
+        .value("rusanov", MHDOpts::RiemannSolverType::Rusanov)
+        .value("hll", MHDOpts::RiemannSolverType::HLL)
+        .value("hlld", MHDOpts::RiemannSolverType::HLLD);
+
     py::enum_<core::HyperMode>(m, "HyperMode")
         .value("constant", core::HyperMode::constant)
         .value("spatial", core::HyperMode::spatial);

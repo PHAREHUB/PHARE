@@ -16,12 +16,7 @@ namespace PHARE::core::bench
 
 constexpr SimOpts mhdOpts(std::size_t dim)
 {
-    return SimOpts{dim,
-                   0,
-                   0,
-                   MHDOpts::ReconstructionType::Constant,
-                   MHDOpts::SlopeLimiterType::None,
-                   MHDOpts::RiemannSolverType::Rusanov};
+    return SimOpts{dim, 0, MHDOpts::ReconstructionType::Constant, MHDOpts::SlopeLimiterType::None};
 }
 
 template<std::size_t dim>

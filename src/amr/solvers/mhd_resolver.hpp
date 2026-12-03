@@ -128,6 +128,18 @@ struct RiemannSolverSelector<MHDOpts::RiemannSolverType::HLLD>
 };
 
 
+template<typename GridLayout, template<typename> typename Reconstruction, typename Equations>
+struct GodunovStrategies
+{
+    template<typename Layout>
+    using Rec = Reconstruction<Layout>;
+
+    template<MHDOpts::RiemannSolverType riemann>
+    using strategy = core::Godunov<GridLayout, Reconstruction,
+                                   typename RiemannSolverSelector<riemann>::type, Equations>;
+};
+
+
 template<auto opts, typename MHDModel>
 struct MHDResolver
 {
@@ -135,8 +147,6 @@ struct MHDResolver
 
     using SlopeLimiter
         = SlopeLimiterSelector<opts.reconstruction_type, opts.slope_limiter_type>::type;
-
-    using RiemannSolver = RiemannSolverSelector<opts.riemann_solver_type>::type;
 
     template<typename Layout, typename Limiter>
     using Reconstruction
@@ -148,18 +158,15 @@ struct MHDResolver
 
     using Equations_t = core::MHDEquations;
 
-    using RiemannSolver_t = RiemannSolver;
-
     template<typename Layout>
     using Reconstruction_t = Reconstruction<Layout, SlopeLimiter>;
 
-    using FVMethodStrategy
-        = core::Godunov<GridLayout, Reconstruction_t, RiemannSolver_t, Equations_t>;
+    using FVMethodStrategies = GodunovStrategies<GridLayout, Reconstruction_t, Equations_t>;
 
     static constexpr bool is_mhd
         = (opts.reconstruction_type != MHDOpts::ReconstructionType::MHDOff);
 
-    using MHDTimeStepper_t = solver::TimeIntegrator<FVMethodStrategy, MHDModel>;
+    using MHDTimeStepper_t = solver::TimeIntegrator<FVMethodStrategies, MHDModel>;
 };
 
 } // namespace PHARE::solver

@@ -22,8 +22,7 @@ template<std::size_t dim>
 struct MHDParam
 {
     static constexpr SimOpts opts{dim, 0, MHDOpts::ReconstructionType::Constant,
-                                  MHDOpts::SlopeLimiterType::None,
-                                  MHDOpts::RiemannSolverType::Rusanov};
+                                  MHDOpts::SlopeLimiterType::None};
     using Model = PHARE_Types<opts>::MHD;
 };
 

@@ -18,8 +18,7 @@
  */
 
 using MHDSimulator = SimulatorTestParam<SimOpts{2, 0, MHDOpts::ReconstructionType::WENOZ,
-                                                MHDOpts::SlopeLimiterType::None,
-                                                MHDOpts::RiemannSolverType::Rusanov}>;
+                                                MHDOpts::SlopeLimiterType::None}>;
 
 // every value of B, rho, rhoV and Etot on a patch, ghosts included, keyed by the patch box
 using LevelValues = std::map<std::string, std::vector<double>>;

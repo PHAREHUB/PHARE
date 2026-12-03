@@ -13,7 +13,7 @@ def _simulator_id_parts(sim):
         parts.append(str(sim.interp_order))
 
     if sim.mhd_timestepper:
-        parts += [sim.reconstruction, sim.limiter, sim.riemann]
+        parts += [sim.reconstruction, sim.limiter]
 
     return parts
 

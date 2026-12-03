@@ -14,8 +14,7 @@
 
 #if PHARE_TEST_MHD
 using Simulator    = SimulatorTestParam<SimOpts{2, 0, MHDOpts::ReconstructionType::WENOZ,
-                                             MHDOpts::SlopeLimiterType::None,
-                                             MHDOpts::RiemannSolverType::Rusanov}>;
+                                             MHDOpts::SlopeLimiterType::None}>;
 auto constexpr job = "job_mhd";
 #else
 using Simulator    = SimulatorTestParam<SimOpts{1, 1}>;

@@ -58,9 +58,9 @@ What the build makes
 For speed, PHARE compiles a separate version of its core for each combination
 of a few settings that must be known at compile time: the number of dimensions,
 and, for hybrid runs, the interpolation order; for :term:`MHD`
-runs, the numerical scheme (reconstruction, slope limiter, Riemann solver).
+runs, the reconstruction and its slope limiter.
 The number of particles a particle is split into when it enters a finer mesh
-level, and the Hall term, are chosen at run time.
+level, the Riemann solver and the Hall term are chosen at run time.
 Each combination is one line of ``PHARE/res/sim/all.txt`` and one Python
 module in ``build/pybindlibs``. When you run a script, PHARE reads your
 ``Simulation`` settings and loads the matching module:
@@ -78,9 +78,9 @@ module in ``build/pybindlibs``. When you run a script, PHARE reads your
    * - ``2,1``
      - ``cpp_2_1``
      - 2D hybrid, ``interp_order=1``, any allowed ``refined_particle_nbr``
-   * - ``1,Linear,VanLeer,Rusanov``
-     - ``cpp_1_Linear_VanLeer_Rusanov``
-     - 1D MHD with that scheme, with or without the Hall term
+   * - ``1,Linear,VanLeer``
+     - ``cpp_1_Linear_VanLeer``
+     - 1D MHD with that scheme, any Riemann solver, with or without the Hall term
 
 The default list covers 1D, 2D and 3D, and every combination used by PHARE's
 tests.
@@ -153,11 +153,11 @@ A debug build, to run PHARE in a debugger:
 Common mistakes
 ---------------
 
-* ``ModuleNotFoundError: No module named 'pybindlibs.cpp_1_Linear_VanLeer_Rusanov'``, followed by
-  ``This run needs the build permutation``, the line ``1,Linear,VanLeer,Rusanov`` and the list of
+* ``ModuleNotFoundError: No module named 'pybindlibs.cpp_1_Linear_VanLeer'``, followed by
+  ``This run needs the build permutation``, the line ``1,Linear,VanLeer`` and the list of
   what is built
   — your script asks for a combination your build does not have. Either change
-  your settings to one in the list, or add the line (here ``1,Linear,VanLeer,Rusanov``) to your
+  your settings to one in the list, or add the line (here ``1,Linear,VanLeer``) to your
   combinations file and rebuild.
 * ``ModuleNotFoundError: No module named 'pybindlibs'`` — Python does not find
   the build folder. Add it to ``PYTHONPATH``.

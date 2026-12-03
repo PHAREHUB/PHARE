@@ -19,8 +19,7 @@ namespace PHARE::core
 
 constexpr SimOpts mhdOpts(std::size_t dim, MHDOpts::ReconstructionType reconstruction)
 {
-    return SimOpts{dim, 0, reconstruction, MHDOpts::SlopeLimiterType::None,
-                   MHDOpts::RiemannSolverType::Rusanov};
+    return SimOpts{dim, 0, reconstruction, MHDOpts::SlopeLimiterType::None};
 }
 
 constexpr auto Constant = MHDOpts::ReconstructionType::Constant;

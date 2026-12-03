@@ -29,8 +29,7 @@ using MHDLayout = PHARE_Types<PHARE::SimOpts{
     .dimension           = dim,
     .interp_order        = 1,
     .reconstruction_type = PHARE::MHDOpts::ReconstructionType::Constant,
-    .slope_limiter_type  = PHARE::MHDOpts::SlopeLimiterType::None,
-    .riemann_solver_type = PHARE::MHDOpts::RiemannSolverType::Rusanov}>::MHD::GridLayout_t;
+    .slope_limiter_type  = PHARE::MHDOpts::SlopeLimiterType::None}>::MHD::GridLayout_t;
 
 template<std::size_t dim>
 using MHDGrid_t = Grid<NdArrayVector<dim>, MHDQuantity::Scalar>;

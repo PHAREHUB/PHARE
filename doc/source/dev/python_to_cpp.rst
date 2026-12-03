@@ -76,13 +76,13 @@ object, so the compiler can produce fast loops. They cannot be chosen at run
 time.
 
 **Fix.** Each line of :src:`res/sim/all.txt` is one :term:`build
-permutation`. At build time, :src:`src/python3/CMakeLists.txt#L9-L58` turns
+permutation`. At build time, :src:`src/python3/CMakeLists.txt#L9-L66` turns
 each line into its own module, compiled from the same source file with the
 line as a macro (``PHARE_SIM_STR``). In that module,
 ``resolve_simulator_options()`` turns the macro into the ``SimOpts`` of the
 module (:src:`src/python3/cpp_simulator.hpp#L34-L38`). A line has 2 fields
-for a hybrid build (``dim,interp``), 4 for an MHD build
-(``dim,reconstruction,limiter,riemann``), 5 when it carries both. ``hall`` and
+for a hybrid build (``dim,interp``), 3 for an MHD build
+(``dim,reconstruction,limiter``), 4 when it carries both. ``riemann``, ``hall`` and
 ``refined_particle_nbr`` are not part of the line: they are read at run time.
 
 **What you see when it is missing.** If the run needs a combination that was
