@@ -9,9 +9,7 @@
 
 #include "restarts_manager.hpp"
 
-#if PHARE_HAS_HIGHFIVE
-#include "restarts/detail/h5writer.hpp"
-#endif
+#include "initializer/data_provider.hpp"
 
 #include <memory>
 
@@ -25,6 +23,11 @@ struct NullOpRestartsManager : public IRestartsManager
     }
 };
 
+template<typename Hierarchy, typename ResourceManager_t>
+std::unique_ptr<IRestartsManager> make_h5_restarts_manager(Hierarchy& hier,
+                                                           ResourceManager_t& resman,
+                                                           initializer::PHAREDict const& dict);
+
 struct RestartsManagerResolver
 {
     template<typename Hierarchy, typename ResourceManager_t>
@@ -32,8 +35,7 @@ struct RestartsManagerResolver
     make_unique(Hierarchy& hier, ResourceManager_t& resman, initializer::PHAREDict const& dict)
     {
 #if PHARE_HAS_HIGHFIVE
-        using Writer_t = h5::Writer<Hierarchy, ResourceManager_t>;
-        return RestartsManager<Writer_t>::make_unique(hier, resman, dict);
+        return make_h5_restarts_manager(hier, resman, dict);
 #else
         return std::make_unique<NullOpRestartsManager>();
 #endif

@@ -3,8 +3,11 @@ project(phare_simulator)
 
 set( SOURCES_INC
     simulator.hpp
+    simulator_impl.hpp
     solver_mhd_factory.hpp
     solver_mhd_factory_impl.hpp
+    solver_ppc_factory.hpp
+    solver_ppc_factory_impl.hpp
     phare_types.hpp
    )
 

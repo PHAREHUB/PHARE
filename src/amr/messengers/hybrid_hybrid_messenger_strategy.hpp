@@ -12,6 +12,7 @@
 #include "refiner_pool.hpp"
 #include "synchronizer_pool.hpp"
 
+#include "amr/data/particles/refine/particles_data_split.hpp"
 #include "amr/data/particles/refine/refined_particle_counts.hpp"
 #include "amr/data/field/coarsening/moments_coarsener.hpp"
 #include "amr/types/amr_types.hpp"

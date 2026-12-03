@@ -94,15 +94,48 @@ Python validates the (``reconstruction``, ``limiter``) pair and writes it as one
 once per call (``Constexprifier``). A module compiles only the reconstructions
 of its ghost width, and refuses any other one with the list of those it has.
 
-A module with MHD fields is built from two source files. ``cpp_simulator.cpp``
-holds the simulator and the Python bindings. ``cpp_mhd_solver.cpp`` holds the
-MHD solver alone, so an edit in the MHD numerics recompiles only that file.
-``Simulator`` reaches the solver through ``make_mhd_solver<opts>``, declared
-without a definition in ``src/simulator/solver_mhd_factory.hpp``. Any other
-C++ code that builds a ``Simulator`` with MHD options must include
-``simulator/solver_mhd_factory_impl.hpp``, which holds the definition (the
-test fixture ``tests/simulator/per_test.hpp`` does). Without it the link fails
-with an undefined reference to ``make_mhd_solver``.
+A module is built from several source files, one per part that the simulator
+only reaches through a virtual interface. ``cpp_simulator.cpp`` holds the
+simulator, the models, the multi-physics integrator and the Python bindings of
+``Simulator``. Each other file holds the explicit instantiation of one factory
+for the options of the module, and is the only file that includes the headers
+behind it:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Source file (``src/python3``)
+     - What it builds
+     - Factory, declared without a definition in
+   * - ``cpp_hybrid_solver.cpp``, ``cpp_mhd_solver.cpp``
+     - ``SolverPPC``, ``SolverMHD`` and their numerics
+     - ``simulator/solver_ppc_factory.hpp``, ``simulator/solver_mhd_factory.hpp``
+   * - ``cpp_hybrid_messenger.cpp``, ``cpp_mhd_messenger.cpp``,
+       ``cpp_mhd_hybrid_messenger.cpp``
+     - the messengers, refinement and coarsening operators
+     - ``amr/messengers/messenger_maker.hpp``
+   * - ``cpp_hybrid_level_setup.cpp``, ``cpp_mhd_level_setup.cpp``
+     - the level initializers and the taggers
+     - ``amr/level_initializer/level_initializer_maker.hpp``,
+       ``amr/tagging/tagger_factory.hpp``
+   * - ``cpp_hybrid_diagnostics.cpp``, ``cpp_mhd_diagnostics.cpp``
+     - the diagnostics writers (``phareh5``, ``pharevtkhdf``) and the restarts
+     - ``diagnostic/diagnostics.hpp``, ``restarts/restarts.hpp``
+   * - ``cpp_hybrid_bindings.cpp``
+     - the Python access to patch data and the particle splitter
+     - ``python3/cpp_simulator.hpp``
+
+A hybrid module compiles the ``hybrid`` files, an MHD module the ``mhd`` files,
+a coupled module both plus ``cpp_mhd_hybrid_messenger.cpp``. An edit in, say,
+the MHD numerics recompiles only ``cpp_mhd_solver.cpp`` of each module with
+MHD, and the files of a module compile in parallel.
+
+The definition of each factory is in the header of the same name ending in
+``_impl.hpp``. Any other C++ code that builds a ``Simulator`` must include
+``simulator/simulator_impl.hpp``, which includes them all (the test fixture
+``tests/simulator/per_test.hpp`` does). Without it the link fails with an
+undefined reference to the factory. A module missing one of its files links
+but fails at import, which the test ``py3_import_all_modules`` catches.
 
 **What you see when it is missing.** If the run needs a combination that was
 not built, ``cpp_lib`` raises ``ModuleNotFoundError`` with the exact line to
