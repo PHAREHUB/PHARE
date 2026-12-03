@@ -37,6 +37,7 @@ exactly these choices):
        gamma=5.0 / 3.0,
        eta=0.0,                   # resistivity
        nu=0.0,                    # hyper-resistivity (needs hall=True)
+       Te=0.0,                    # isothermal electron temperature (needs hall=True)
        # ... grid, time and diagnostics options
    )
 
@@ -166,6 +167,8 @@ Options
 * ``gamma``: number > 1. Adiabatic index. Default 5/3.
 * ``eta``: number ≥ 0. Resistivity :math:`\eta`. Default 0.
 * ``nu``: number ≥ 0. Hyper-resistivity :math:`\nu`. Default 0. Requires ``hall=True``.
+* ``Te``: number ≥ 0. Temperature :math:`T_e` of isothermal electrons, :math:`P_e=T_e\,\rho`.
+  Default 0 (cold electrons). Requires ``hall=True``.
 * ``hyper_mode``: ``"constant"`` or ``"spatial"``. ``"spatial"`` uses
   :math:`\nu\,\Delta x^2\,(|\mathbf{B}|/\rho + 1)` with :math:`\Delta x` the smallest cell
   size, so the dissipation follows the grid. Default ``"constant"``.
@@ -247,6 +250,15 @@ Extra terms
   vanish exactly: with :math:`\mathbf k\perp\mathbf B` the discrete curl of the Hall field is
   then a truncation error, of order :math:`(k\Delta x)^2` relative to its size for
   :math:`\mathbf k\parallel\mathbf B`.
+* **Isothermal electron pressure** (``Te > 0``): :math:`P_e=T_e\,\rho` adds to the pressure in the
+  momentum and energy fluxes, :math:`T_e\,\rho\ln\rho` adds to the total energy, and the fast
+  speed uses :math:`(\gamma P+T_e\,\rho)/\rho`. The stored pressure :math:`P` is the ion pressure.
+  The electric field gains :math:`-T_e\nabla\ln\rho`, written on each cell edge as the difference
+  of :math:`T_e\ln\rho` between its two nodes (:math:`\rho` at a node is the mean of the cells
+  around it), so its discrete curl vanishes and density noise does not create magnetic field
+  through it. This holds on one level: with refinement, the correction of E at a coarse–fine
+  boundary breaks it and creates a spurious B next to that boundary, as in the hybrid model
+  (:issue:`1654`).
 * There is no density or pressure floor: the line that would apply one is commented out
   (:src:`src/core/numerics/primite_conservative_converter/to_primitive_converter.hpp#L26-L28`).
 

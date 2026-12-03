@@ -33,6 +33,8 @@ class ComputeFluxes
     using NonIdealElectricField_t = Dispatchers_t::NonIdealElectricField_t;
     using NonIdealInfo_t          = NonIdealElectricField_t::info_type;
 
+    using IsothermalMHDPressureTerm_t = Dispatchers_t::IsothermalMHDPressureTerm_t;
+
     using ToPrimitiveConverter_t    = Dispatchers_t::ToPrimitiveConverter_t;
     using ToConservativeConverter_t = Dispatchers_t::ToConservativeConverter_t;
 
@@ -66,6 +68,8 @@ public:
             Ampere_t{level, model}(state.B, state.J);
             TimeSetter{level, model, newTime}(state.B, state.J);
             NonIdealElectricField_t{level, model, nonIdealInfo_}(non_ideal_electric_state_, state);
+            IsothermalMHDPressureTerm_t{level, model, fVMethodInfo_.te}(non_ideal_electric_state_,
+                                                                        state);
         }
 
         FVMethod_t{level, model, fVMethodInfo_}(ct_, non_ideal_electric_state_, state, fluxes);
@@ -99,7 +103,9 @@ private:
     ConstrainedTransportInfo_t constrainedTransportInfo_;
 
     core::UpwindConstrainedTransportState<VecField> ct_{};
-    core::NonIdealElectricFieldState<VecField> non_ideal_electric_state_{nonIdealInfo_.isNonIdeal};
+    // the state also holds the isothermal electron pressure field (E_pressure) when te > 0
+    core::NonIdealElectricFieldState<VecField> non_ideal_electric_state_{nonIdealInfo_.isNonIdeal,
+                                                                         fVMethodInfo_.te};
     double to_primitive_gamma_;
     double const to_primitive_te_;
     double to_conservative_gamma_;
