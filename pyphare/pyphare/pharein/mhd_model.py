@@ -6,7 +6,11 @@ from pyphare import cpp
 
 from . import global_vars
 from .boundary import SuperMagnetofastInflowBoundary
-from .vector_potential import magnetic_model_dict, magnetic_non_periodic
+from .vector_potential import (
+    magnetic_component,
+    magnetic_model_dict,
+    magnetic_non_periodic,
+)
 
 
 class MHDModel:
@@ -143,8 +147,6 @@ class MHDModel:
 
     def validate_inflow_normal_b(self, sim, rtol=1e-6):
         domain = sim.simulation_domain()
-        b_functions = [self.model_dict[name] for name in ("bx", "by", "bz")]
-
         for location, bc in sim.domain_boundaries.items():
             if not isinstance(bc, SuperMagnetofastInflowBoundary):
                 continue
@@ -161,7 +163,13 @@ class MHDModel:
             ]
             coords = [c.ravel() for c in np.meshgrid(*axes, indexing="ij")]
             bn = np.broadcast_to(
-                np.asarray(b_functions[normal](*coords), dtype=float), coords[0].shape
+                np.asarray(
+                    magnetic_component(sim.ndim, sim.dl, self.model_dict, normal)(
+                        *coords
+                    ),
+                    dtype=float,
+                ),
+                coords[0].shape,
             )
 
             expected = bc.B[normal]
