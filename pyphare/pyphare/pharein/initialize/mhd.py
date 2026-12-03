@@ -58,7 +58,7 @@ def _populate_state(dp, sim):
         sim.ndim,
         "simulation/mhd_state/magnetic/initializer/",
         modelDict,
-        sim.max_nbr_levels - 1,
+        min(sim.max_mhd_level, sim.max_nbr_levels) - 1,
     )
 
     dp.add_init_function(

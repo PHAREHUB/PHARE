@@ -170,8 +170,6 @@ namespace amr
         }
 
 
-
-
         /**
          * @brief this method is used by the MultiPhysicsIntegrator at the first step of a
          * substepping cycle because some concrete IMessenger object may need to perform some
@@ -226,9 +224,10 @@ namespace amr
 
         virtual void postSynchronize(IPhysicalModel& model, level_t& level, double const time) = 0;
 
-        virtual void synchronizeInitialData(hierarchy_ptr const&, level_t&, IPhysicalModel&,
+        virtual bool synchronizeInitialData(hierarchy_ptr const&, level_t&, IPhysicalModel&,
                                             level_t&, double const)
         {
+            return false;
         }
 
         virtual void refreshInitialLevel(hierarchy_ptr const&, IPhysicalModel&, level_t&,

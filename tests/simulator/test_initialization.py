@@ -64,12 +64,12 @@ def _yee_coords(patch):
     return primal, dual
 
 
-def _curl_of_edge_sampled(patch, vecpot, m=1):
+def _curl_of_edge_sampled(patch, vecpot, m=1, given="xyz"):
     """
     numpy discrete curl of A on the Yee edge lattice of the patch (ghosts
-    included), with the solver's two-point stencil, each in-plane component being
-    the mean of m points spread along its edge. Returns
-    {"Bx", "By", "Bz"} on the B ghost boxes.
+    included), with the solver's two-point stencil, each in-plane component in
+    ``given`` being the mean of m points spread along its edge, the others sampled
+    at the edge midpoint. Returns {"Bx", "By", "Bz"} on the B ghost boxes.
     """
     primal, dual = _yee_coords(patch)
     ndim = len(primal)
@@ -79,7 +79,7 @@ def _curl_of_edge_sampled(patch, vecpot, m=1):
         coords = [dual[d] if d == comp else primal[d] for d in range(ndim)]
         mesh = np.meshgrid(*coords, indexing="ij")
         fn = vecpot["a" + "xyz"[comp]]
-        if comp >= ndim:
+        if comp >= ndim or "xyz"[comp] not in given:
             return np.zeros(mesh[0].shape) + fn(*mesh)
         total = np.zeros(mesh[0].shape)
         for k in range(m):
@@ -258,11 +258,14 @@ class InitializationTest(SimulatorTest):
         eps = np.finfo(levels[0].patches[0].patch_datas["Bx"].dataset.dtype).eps
         a_max, b_max = 0.0, 0.0
         for ilvl in checked:
-            m = 2 ** (sim.max_nbr_levels - 1 - ilvl) if is_mhd else 1
+            finest = min(sim.max_mhd_level, sim.max_nbr_levels) - 1
+            m = 2 ** (finest - ilvl) if is_mhd else 1
             finer = levels[ilvl + 1].patches if is_mhd and ilvl + 1 in levels else []
             curl_err = 0.0
             for patch in levels[ilvl].patches:
-                curl = _curl_of_edge_sampled(patch, vecpot, m)
+                curl = _curl_of_edge_sampled(
+                    patch, vecpot, m, model.model_dict["vector_potential_given"]
+                )
                 primal, dual = _yee_coords(patch)
                 a_max = max(
                     a_max,

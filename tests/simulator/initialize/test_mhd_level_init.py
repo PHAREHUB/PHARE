@@ -180,7 +180,7 @@ class MHDLevelInitTest(MHDInitializationTest):
 
         for ilvl, level in b_levels.items():
             finer = b_levels[ilvl + 1].patches if ilvl + 1 in b_levels else []
-            m = 2 ** (sim.max_nbr_levels - 1 - ilvl)
+            m = 2 ** (min(sim.max_mhd_level, sim.max_nbr_levels) - 1 - ilvl)
             for ip, patch in enumerate(level.patches):
                 covered = covered_cells(patch.box, finer)
                 if vecpot:
@@ -216,7 +216,7 @@ class MHDLevelInitTest(MHDInitializationTest):
             dl=dl,
             max_mhd_level=nbr_levels,
             magnetic=magnetic,
-            mhd_quantities=("rho", "rhoV", "Etot"),
+            mhd_quantities=("rho", "rhoV", "Etot", "P"),
             diag_outputs=f"mhd_level_init/{ndim}/{self.ddt_test_id()}",
             **kwargs,
         )
@@ -254,6 +254,19 @@ class MHDLevelInitTest(MHDInitializationTest):
                     compared[(ilvl, name)] = keep
         return compared
 
+    def _assert_positive_pressure(self):
+        diag_dir = ph.global_vars.sim.diag_options["options"]["dir"]
+        levels = hierarchy_from(h5_filename=f"{diag_dir}/mhd_P.h5").levels()
+        self.assertEqual(sorted(levels.keys()), list(range(nbr_levels)))
+        for ilvl, level in levels.items():
+            p_min = min(
+                np.min(_domain(pd))
+                for p in level.patches
+                for pd in p.patch_datas.values()
+            )
+            print(f"L{ilvl} min P {p_min:.6e}")
+            self.assertGreater(p_min, 0.0, f"L{ilvl}")
+
     def _assert_divB_round_off(self, b_hier, ndim):
         for ilvl, level in b_hier.levels().items():
             dtype = level.patches[0].patch_datas["Bx"].dataset.dtype
@@ -287,6 +300,7 @@ class MHDLevelInitTest(MHDInitializationTest):
         print(f"\n{self._testMethodName} {ndim}d {mode}")
         hiers = self._run(ndim, magnetic_init(ndim, mode))
         self._assert_coarse_is_mean_of_fine(hiers, ndim, curl_components(mode))
+        self._assert_positive_pressure()
 
     @data(*vecpot_cases)
     @unpack
@@ -354,7 +368,12 @@ class MHDLevelInitTest(MHDInitializationTest):
         self._assert_shared_faces_agree(hiers["B"], non_periodic=(0,))
 
     def _vecpot_B(self, patch, model, m):
-        curl = _curl_of_edge_sampled(patch, model.model_dict["vector_potential"], m)
+        curl = _curl_of_edge_sampled(
+            patch,
+            model.model_dict["vector_potential"],
+            m,
+            model.model_dict["vector_potential_given"],
+        )
         direct = model.model_dict["direct_b"]
         if "z" in direct:
             curl["Bz"] = direct["z"](*patch.patch_datas["Bz"].meshgrid())
