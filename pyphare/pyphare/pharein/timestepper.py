@@ -137,12 +137,15 @@ def _resolve_constant_time_step(start_time, time_step, time_step_nbr, final_time
         return ConstantTimeStepper(start_time, final_time, 1.0, 0)
 
     if final_and_dt:
-        # keep dt bit-exact, round to the nearest whole step count, and derive final_time
-        # from it (identical to C++ finalTime_ = start + dt*nbr). Flooring instead would
+        # keep dt bit-exact and round to the nearest whole step count. Flooring instead would
         # leave the user's raw final_time slightly above nbr*dt, so a dump grid built at
         # multiples of dt up to final_time overshoots it. See master check_time().
         time_step_nbr = round(total_time / time_step)
-        final_time = start_time + time_step_nbr * time_step
+        # A final_time on the step grid is kept as given: a restarted run starts from a time that
+        # carries the rounding of the sum of the steps before it, and start + nbr * dt would move
+        # the final time the requested dump times are checked against.
+        if not phare_utilities.on_step_grid([final_time], start_time, time_step):
+            final_time = start_time + time_step_nbr * time_step
     elif final_and_nsteps:
         time_step = total_time / time_step_nbr
     # else nsteps_and_dt: time_step and time_step_nbr are already both given

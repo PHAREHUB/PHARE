@@ -107,12 +107,10 @@ class RecordingTest(SimulatorTest):
         try:
             self.simulator = Simulator(ph.global_vars.sim).initialize()
             times = [self.simulator.currentTime()]
-            end_time = self.simulator.cpp_sim.endTime()
-            while self.simulator.currentTime() < end_time:
+            while not self.simulator.cpp_sim.finished():
                 self.simulator.advance()
                 times.append(self.simulator.currentTime())
             if advance_past_end:
-                self.assertEqual(self.simulator.currentTime(), end_time)
                 with self.assertRaisesRegex(RuntimeError, "already at its final time"):
                     self.simulator.advance()
         finally:
@@ -146,7 +144,19 @@ class RestartTimeTest(RecordingTest):
         )
         self.assertEqual(tB[0], tA[3])
         self.assertEqual(len(tB), 4)
-        self.assert_ulp_close(tB, tA[3:])
+        # the restarted run takes the very times the run it continues took
+        self.assertEqual(list(tB), list(tA[3:]))
+
+    def test_restart_folder_is_named_after_the_requested_time(self):
+        # three steps of 0.1 reach 0.30000000000000004: the folder is named after the requested
+        # 0.3, the file keeps the time reached, which a restarted run starts from. 5 decimals
+        # hide this drift in the name: what the name check catches is a wrong time reaching it
+        tA = self.run_recording(dict(timestamps=[0.3]), **CONSTANT)
+        self.assertNotEqual(tA[3], 0.3)
+        etc = cpp.cpp_etc_lib()
+        folder = etc.restart_path_for_time(f"{self.out()}/restarts", 0.3)
+        self.assertTrue(Path(folder).is_dir())
+        self.assertEqual(etc.restored_time(folder), tA[3])
 
     def test_constant_restart_with_new_dt(self):
         tA = self.run_recording(dict(timestamps=[0.3]), **CONSTANT)
@@ -160,7 +170,8 @@ class RestartTimeTest(RecordingTest):
         tB = self.run_recording(dict(restart_time="auto"), **ADAPTIVE)
         self.assertIn(tB[0], tA)
         self.assertEqual(tB[-1], 1.0)
-        self.assert_ulp_close(tB, tA[tA.index(tB[0]) :])
+        # the restarted run takes the very times the run it continues took
+        self.assertEqual(list(tB), list(tA[tA.index(tB[0]) :]))
 
     def test_adaptive_to_constant_restart(self):
         tA = self.run_recording(dict(timestamps=[0.5]), **ADAPTIVE)
@@ -391,7 +402,9 @@ class RestartTimeTest(RecordingTest):
 
         tA = self.run_recording(dict(timestamps=[0.3]), **CONSTANT)
         written = self.stored_integrator_inputs(0.3)
-        self.assertEqual(written["end_time"], [tA[-1]])
+        # SAMRAI keeps the requested final time, start + dt * nbr; with a constant dt the run
+        # stops after nbr steps, at the sum of the steps, which may differ in the last bit
+        self.assertEqual(written["end_time"], [0.0 + 0.1 * 6])
         self.assertEqual(written["tag_buffer"], [1])
 
         cpp.mpi_barrier()
@@ -421,7 +434,7 @@ class RestartTimeTest(RecordingTest):
         self.assertEqual(
             restarted["max_integrator_steps"], written["max_integrator_steps"]
         )
-        self.assertEqual(restarted["end_time"], [tB[-1]])
+        self.assertEqual(restarted["end_time"], [tA[3] + 0.1 * 5])
         self.assertEqual(restarted["tag_buffer"], [2])
 
     def test_restored_time_without_mpi_layout_match(self):

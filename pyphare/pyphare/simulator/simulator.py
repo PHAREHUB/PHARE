@@ -204,7 +204,7 @@ class Simulator:
         tot = 0
         print_rank0("Starting at ", datetime.datetime.now().astimezone())
         print_rank0("Simulation start time/end time ", t, end_time)
-        while t < end_time:
+        while not self.cpp_sim.finished():
             tick = timem.time()
             self.advance()
             tock = timem.time()
@@ -315,7 +315,7 @@ class Simulator:
     def _finished(self):
         if self.cpp_sim is None or self.simulation.dry_run:
             return True
-        return self.cpp_sim.currentTime() >= self.cpp_sim.endTime()
+        return self.cpp_sim.finished()
 
     def _check_init(self):
         if not self.initialized:

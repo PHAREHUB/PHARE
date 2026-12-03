@@ -4,6 +4,7 @@
 
 #include "core/def.hpp"
 #include "core/logger.hpp"
+#include "core/utilities/timestamps.hpp"
 
 #include "initializer/data_provider.hpp"
 
@@ -12,6 +13,7 @@
 #include "restarts/restarts_props.hpp"
 
 #include <memory>
+#include <optional>
 #include <utility>
 
 
@@ -21,6 +23,8 @@ class IRestartsManager
 {
 public:
     virtual bool dump(double timeStamp, double timeStep) = 0;
+    // whether the requested times are on the step grid (constant dt), see core::is_due
+    virtual void requests_on_step_grid(bool) {}
     inline virtual ~IRestartsManager();
 };
 IRestartsManager::~IRestartsManager() {}
@@ -32,6 +36,8 @@ class RestartsManager : public IRestartsManager
 {
 public:
     bool dump(double timeStamp, double timeStep) override;
+
+    void requests_on_step_grid(bool const on_grid) override { onStepGrid_ = on_grid; }
 
 
 
@@ -71,29 +77,6 @@ public:
     RestartsManager& operator=(RestartsManager&&)      = delete;
 
 private:
-    // Returns true if nextTime < timeStamp + timeStep
-    NO_DISCARD bool needsCadenceAction_(double const nextTime, double const timeStamp,
-                                        double const timeStep) const
-    {
-        // casting to float to truncate double to avoid trailing imprecision
-        return static_cast<float>(nextTime - timeStamp) < static_cast<float>(timeStep);
-    }
-
-    // Advances id such as times[id] is past timeStamp + timeStep. If there is no such time, id =
-    // times.size() on return; returns true if any encountered id needs action.
-    NO_DISCARD bool needsCadenceActionAndAdvance_(std::vector<double> const& times, std::size_t& id,
-                                                  double const timeStamp,
-                                                  double const timeStep) const
-    {
-        bool acted = false;
-        while (id < times.size() and needsCadenceAction_(times[id], timeStamp, timeStep))
-        {
-            acted = true;
-            ++id;
-        }
-        return acted;
-    }
-
     NO_DISCARD bool needsElapsedAction_(double const nextTime) const
     {
         return mpi::unix_timestamp_now() > nextTime;
@@ -101,10 +84,10 @@ private:
 
 
     NO_DISCARD bool needsWrite_(RestartsProperties const& rest, double const timeStamp,
-                                double const timeStep)
+                                double const timeStep, std::optional<double>& requested)
     {
-        auto const simUnit = needsCadenceActionAndAdvance_(rest.writeTimestamps, nextWriteSimUnit_,
-                                                           timeStamp, timeStep);
+        auto const simUnit = core::advance_past_due(rest.writeTimestamps, nextWriteSimUnit_,
+                                                    timeStamp, timeStep, onStepGrid_, &requested);
 
         auto const elapsed = nextWriteElapsed_ < rest.elapsedTimestamps.size()
                              and needsElapsedAction_(rest.elapsedTimestamps[nextWriteElapsed_]);
@@ -119,6 +102,7 @@ private:
     std::unique_ptr<Writer> writer_;
     std::size_t nextWriteSimUnit_ = 0;
     std::size_t nextWriteElapsed_ = 0;
+    bool onStepGrid_              = false;
 
     std::time_t const start_time_{mpi::unix_timestamp_now()};
 };
@@ -163,11 +147,16 @@ bool RestartsManager<Writer>::dump(double timeStamp, double timeStep)
     if (!restarts_properties_)
         return false; // not active
 
-    if (!needsWrite_(*restarts_properties_, timeStamp, timeStep))
+    std::optional<double> requested;
+    if (!needsWrite_(*restarts_properties_, timeStamp, timeStep, requested))
         return false; // not needed now
 
     PHARE_LOG_SCOPE(3, "RestartsManager::dump");
-    writer_->dump(*restarts_properties_, timeStamp);
+    // the folder is named after the requested time, not timeStamp: timeStamp is the sum of the
+    // steps and drifts from it by their rounding, so restart_time=<requested time> finds it. The
+    // file keeps timeStamp, the exact time the restarted run starts from.
+    auto const label = onStepGrid_ and requested ? *requested : timeStamp;
+    writer_->dump(*restarts_properties_, timeStamp, label);
     return true;
 }
 

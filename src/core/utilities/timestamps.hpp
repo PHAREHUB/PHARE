@@ -4,8 +4,6 @@
 #include "core/def.hpp"
 #include "core/utilities/strings.hpp"
 
-#include "initializer/data_provider.hpp"
-
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -13,6 +11,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 
 namespace PHARE::core
@@ -67,106 +66,43 @@ inline double dt_between(double const start, double const end)
 }
 
 
+// Whether a requested time is due at a step that ended at time, after a step of dt.
+// on_step_grid: the requested times are on the step grid (constant dt) while time, the sum of
+// the steps, drifts from it by their rounding: due at the step end nearest to it. Otherwise
+// (adaptive dt): due at the last step end before it, compared in float to absorb rounding.
+inline bool is_due(double const requested, double const time, double const dt,
+                   bool const on_step_grid)
+{
+    if (on_step_grid)
+        return requested - time < dt / 2;
+    return static_cast<float>(requested - time) < static_cast<float>(dt);
+}
+
+
+// Moves id past the requested times due at this step (see is_due); returns whether any was.
+// nearest, if given, gets the due time nearest to time: the one this step stands for, even if a
+// caller's dt spans several requested times.
+inline bool advance_past_due(std::vector<double> const& times, std::size_t& id, double const time,
+                             double const dt, bool const on_step_grid,
+                             std::optional<double>* nearest = nullptr)
+{
+    bool due = false;
+    while (id < times.size() and is_due(times[id], time, dt, on_step_grid))
+    {
+        due = true;
+        if (nearest and (!*nearest or std::abs(times[id] - time) < std::abs(**nearest - time)))
+            *nearest = times[id];
+        ++id;
+    }
+    return due;
+}
+
+
 inline bool reaches_target(double const time, double const target)
 {
     return time == target
            or time == std::nextafter(target, std::numeric_limits<double>::infinity());
 }
-
-
-struct ITimeStamper
-{
-    virtual double operator+=(double const& new_dt) noexcept = 0;
-
-    NO_DISCARD virtual std::size_t steps() const noexcept = 0;
-
-    virtual ~ITimeStamper() {}
-};
-
-
-class ConstantTimeStamper : public ITimeStamper
-{
-public:
-    ConstantTimeStamper(double const& dt, double const& init_time = 0)
-        : dt_{dt}
-        , last_time_{init_time}
-    {
-    }
-
-    double operator+=([[maybe_unused]] double const& new_dt) noexcept override
-    {
-        assert(dt_ == new_dt);
-        return last_time_ + dt_ * ++idx_;
-    }
-
-    NO_DISCARD std::size_t steps() const noexcept override { return idx_; }
-
-private:
-    double dt_        = 0;
-    double last_time_ = 0;
-    std::size_t idx_  = 0;
-};
-
-class KahanTimeStamper : public ITimeStamper
-{
-public:
-    KahanTimeStamper(double const& dt, double const& init_time = 0)
-        : dt_{dt}
-        , last_time_(init_time)
-        , error_compensation_(0.0)
-    {
-    }
-
-    double operator+=(double const& new_dt) noexcept override
-    {
-        assert(new_dt > 0);
-        dt_ = new_dt;
-        ++steps_;
-
-        // Kahan Summation Algorithm
-        // 1. Subtract the accumulated floating-point error from the new increment
-        double y = dt_ - error_compensation_;
-
-        // 2. Add the corrected increment to the running total.
-        // High-order bits are updated; low-order bits of 'y' may be lost here.
-        double temp = last_time_ + y;
-
-        // 3. Recover the exact low-order bits that were dropped in the addition
-        error_compensation_ = (temp - last_time_) - y;
-
-        // 4. Update the state
-        return (last_time_ = temp);
-    }
-
-    NO_DISCARD std::size_t steps() const noexcept override { return steps_; }
-
-private:
-    double dt_                 = 0;
-    double last_time_          = 0;
-    double error_compensation_ = 0; // Tracks the lost bits
-    std::size_t steps_         = 0;
-};
-
-
-struct TimeStamperFactory
-{
-    NO_DISCARD static std::unique_ptr<ITimeStamper> create(initializer::PHAREDict const& dict)
-    {
-        auto const& time_step_dict = dict["time_step"];
-        if (cppdict::get_value(time_step_dict, "mode", TimeStepType::constant)
-            == TimeStepType::adaptive)
-            // dt_ vlaue at init is not important here: will be reset before the first step
-            return std::make_unique<KahanTimeStamper>(0.);
-
-        assert(time_step_dict.contains("value"));
-        if (!dict.contains("time_step_nbr"))
-            throw std::runtime_error(
-                "TimeStamperFactory: a constant time_step needs time_step_nbr");
-        auto time_step = time_step_dict["value"].template to<double>();
-
-        return std::make_unique<ConstantTimeStamper>(time_step);
-    }
-};
 
 
 } // namespace PHARE::core

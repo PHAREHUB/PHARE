@@ -6,72 +6,19 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <vector>
 
 using namespace PHARE::core;
-
-TEST(TimeStampers, countTheirSteps)
-{
-    ConstantTimeStamper constant{0.1};
-    KahanTimeStamper kahan{0.1};
-    constant += 0.1;
-    constant += 0.1;
-    kahan += 0.1;
-    EXPECT_EQ(constant.steps(), 2u);
-    EXPECT_EQ(kahan.steps(), 1u);
-}
-
-TEST(TimeStamperFactory, constantModeNeedsTheStepCount)
-{
-    PHARE::initializer::PHAREDict dict;
-    dict["time_step"]["value"] = 0.1;
-    EXPECT_THROW(std::ignore = TimeStamperFactory::create(dict), std::runtime_error);
-    dict["time_step_nbr"] = 3;
-    EXPECT_NO_THROW(std::ignore = TimeStamperFactory::create(dict));
-}
 
 TEST(ToStringExact, roundTrips)
 {
     for (double const x : {0.1, 0.009000000000000001, std::nextafter(1.0, 2.0), 1e-300})
         EXPECT_EQ(std::stod(to_string_exact(x)), x);
-}
-
-TEST(KahanTimeStamper, accumulatesConstantDt)
-{
-    KahanTimeStamper stamper{0.1};
-
-    EXPECT_DOUBLE_EQ(stamper += 0.1, 0.1);
-    EXPECT_DOUBLE_EQ(stamper += 0.1, 0.2);
-    EXPECT_DOUBLE_EQ(stamper += 0.1, 0.3);
-}
-
-TEST(KahanTimeStamper, staysContinuousWhenDtChanges)
-{
-    KahanTimeStamper stamper{0.1};
-
-    EXPECT_DOUBLE_EQ(stamper += 0.1, 0.1);
-    EXPECT_DOUBLE_EQ(stamper += 0.1, 0.2);
-
-    // dt grows: the accumulated time must keep advancing from where it left off, not reset
-    EXPECT_DOUBLE_EQ(stamper += 0.2, 0.4);
-    EXPECT_DOUBLE_EQ(stamper += 0.2, 0.6);
-
-    // dt shrinks again
-    EXPECT_DOUBLE_EQ(stamper += 0.05, 0.65);
-    EXPECT_DOUBLE_EQ(stamper += 0.05, 0.7);
-}
-
-TEST(KahanTimeStamper, seedsFromANonZeroInitTime)
-{
-    // this is the restart case: TimeStamperFactory always seeds init_time at 0 and relies on the
-    // first call resetting dt_, but the class itself supports a nonzero seed
-    KahanTimeStamper stamper{0.1, /*init_time=*/5.0};
-
-    EXPECT_DOUBLE_EQ(stamper += 0.1, 5.1);
-    EXPECT_DOUBLE_EQ(stamper += 0.1, 5.2);
 }
 
 TEST(DtBetween, fromZero)
@@ -164,6 +111,34 @@ TEST(ReachesTarget, rejectsBelowOrFurtherAbove)
     auto constexpr inf = std::numeric_limits<double>::infinity();
     EXPECT_FALSE(reaches_target(std::nextafter(0.4, 0.0), 0.4));
     EXPECT_FALSE(reaches_target(std::nextafter(std::nextafter(0.4, inf), inf), 0.4));
+}
+
+
+// The time reached is the sum of the steps and drifts from the requested times (from the 9th step
+// of 0.001 on); with them on the step grid, each is due at its own step and is the one kept.
+TEST(AdvancePastDue, eachRequestedTimeIsDueAtItsStepDespiteTheDrift)
+{
+    double constexpr dt         = 0.001;
+    std::size_t constexpr steps = 100000;
+    std::vector<double> requested(steps + 1);
+    for (std::size_t i = 0; i <= steps; ++i)
+        requested[i] = static_cast<double>(i) / 1000; // as typed: 0.009, not 9 * 0.001
+
+    double time    = 0;
+    std::size_t id = 0;
+    bool drifted   = false;
+    for (std::size_t step = 0; step <= steps; ++step)
+    {
+        if (step > 0)
+            time += dt;
+        drifted = drifted or time != requested[step];
+        std::optional<double> nearest;
+        ASSERT_TRUE(advance_past_due(requested, id, time, dt, /*on_step_grid=*/true, &nearest))
+            << "step " << step;
+        ASSERT_EQ(id, step + 1) << "step " << step;
+        ASSERT_EQ(*nearest, requested[step]) << "step " << step;
+    }
+    EXPECT_TRUE(drifted);
 }
 
 

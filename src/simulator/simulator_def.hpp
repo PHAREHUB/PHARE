@@ -21,6 +21,7 @@ public:
     virtual double endTime()     = 0;
     virtual double currentTime() = 0;
     virtual double timeStep()    = 0;
+    virtual bool finished()      = 0;
 
     virtual void initialize() = 0;
     virtual double advance()  = 0;

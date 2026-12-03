@@ -44,15 +44,23 @@ When a dump happens
   step; restarts first, then diagnostics
   (:src:`pyphare/pyphare/simulator/simulator.py#L130-L165`,
   :src:`pyphare/pyphare/simulator/simulator.py#L230-L238`).
-* A requested time ``t_req`` is due when ``t_req − t < dt``; all passed
-  times are consumed at once (``needsAction_``,
-  :src:`src/diagnostic/diagnostic_manager.hpp#L124-L144`; restarts:
-  :src:`src/restarts/restarts_manager.hpp#L74-L94`).
-* Data are labelled with the step time ``t``, not ``t_req``.
-* ``t`` is ``start + dt × step`` (constant ``dt``) or a compensated sum
-  (adaptive ``dt``) (:src:`src/simulator/simulator.hpp#L577`,
-  :src:`src/core/utilities/timestamps.hpp#L30-L100`): a dump is never
-  missed or doubled, but could fire one step early (panel 2).
+* ``t`` is SAMRAI's: the sum of the steps, so it drifts from ``n × dt`` by
+  their rounding (~1e-11 relative after 1e6 steps). Constant ``dt``: every
+  step is ``dt`` and the run stops after ``time_step_nbr`` steps, not when
+  ``t`` reaches the final time (:src:`src/simulator/simulator.hpp#L79-L88`);
+  adaptive ``dt``: the last step is cut to land on the final time exactly
+  (:src:`src/simulator/simulator.hpp#L587-L604`).
+* Constant ``dt``: requested times are on the step grid; ``t_req`` is due at
+  the nearest step end, ``t_req − t < dt / 2``, and the data are labelled
+  ``t_req``, not ``t``, which shows the drift: ``0.009000000000000001`` for
+  ``0.009`` (``is_due``, :src:`src/core/utilities/timestamps.hpp#L69-L79`;
+  :src:`src/diagnostic/diagnostic_manager.hpp#L252-L254`).
+* Adaptive ``dt``: ``t_req`` is due when ``t_req − t < dt`` compared in
+  float, at the last step end before it, and the data are labelled ``t``;
+  a dump is never missed or doubled, panel 2 shows why the float.
+* All passed times are consumed at once (``advance_past_due``,
+  :src:`src/core/utilities/timestamps.hpp#L82-L98`); restarts use the same rule
+  (:src:`src/restarts/restarts_manager.hpp#L144-L161`).
 
 Writing in parallel (``phareh5``)
 ---------------------------------
@@ -100,8 +108,11 @@ Restarts
            11 chars, 5 decimals        of ranks
 
 * Written by SAMRAI's ``RestartManager``, one file per rank; PHARE adds the
-  patch data ids and the serialized simulation
-  (:src:`src/restarts/detail/h5writer.hpp#L42-L60`).
+  patch data ids, the serialized simulation and ``t``
+  (:src:`src/restarts/detail/h5writer.hpp#L42-L63`).
+* Constant ``dt``: the folder is named after the requested time, like the
+  diagnostics, so ``restart_time=<requested time>`` finds it; the file keeps
+  ``t``, the exact time the restarted run starts from.
 * Path built in ``getRestartFileFullPath``
   (:src:`src/amr/wrappers/hierarchy.hpp#L75-L85`); on load, Python and
   SAMRAI open ``nodes.<current number of ranks>``: restart with the same
@@ -133,13 +144,33 @@ Open the restart file before the hierarchy exists
    **Fix.** ``amr::Hierarchy`` inherits first from ``HierarchyRestarter``, which opens the file
    (:src:`src/amr/wrappers/hierarchy.hpp#L36-L73`, :src:`src/amr/wrappers/hierarchy.hpp#L112`).
 
+A restarted run takes the times of the run it continues
+   **Problem.** PHARE computed each step end itself (``dt × n``, or a compensated sum) and
+   nudged SAMRAI onto it. A restarted run computed ``restored time + dt × k`` instead, or lost
+   the compensation: steps differed in the last bit, and PIC noise made the runs part.
+
+   **Fix.** SAMRAI's ``t += dt`` is the only clock. Its whole state is ``t``, which restart files
+   already keep exactly, so a restarted run adds the same steps to the same time. The labels the
+   PHARE clock kept clean come from the requested times instead (see above).
+
+A restarted run regrids like the run it continues
+   **Problem.** With refinement boxes, SAMRAI rebuilds the refined levels at a regrid only if the
+   boxes changed, and tells by comparing the tagging method in use with the one of the previous
+   regrid. Restart files do not keep that: a restarted run rebuilt the refined levels at its first
+   regrid (particles reordered, ghost fields refilled), and parted from the run it continues.
+
+   **Fix.** After a restart the integrator asks SAMRAI for the boxes twice, at another step and at
+   the restored step: SAMRAI records the method in use, then finds it unchanged at the restored
+   step, which the regrids of the first step after the restart are given
+   (:src:`src/amr/wrappers/integrator.hpp#L232-L258`).
+
 Fine-level and emergency dumps
    **Problem.** Normal dumps happen only at level 0 step ends; a crash loses the state that caused it.
 
    **Fix.** ``fine_dump_lvl_max``: a refined level dumps all its diagnostics at its own sub-step ends,
    ignoring write timestamps (:src:`src/amr/multiphysics_integrator.hpp#L464-L480`,
-   :src:`src/diagnostic/diagnostic_manager.hpp#L222-L231`). ``allow_emergency_dumps``: some errors
-   dump all levels first (:src:`src/simulator/simulator.hpp#L607-L618`), only in builds where errors
+   :src:`src/diagnostic/diagnostic_manager.hpp#L224-L233`). ``allow_emergency_dumps``: some errors
+   dump all levels first (:src:`src/simulator/simulator.hpp#L636-L647`), only in builds where errors
    are exceptions (``devMode``, :doc:`/dev/hpc_internals`).
 
 .. note:: Known issues

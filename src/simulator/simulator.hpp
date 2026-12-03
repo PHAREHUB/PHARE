@@ -76,6 +76,15 @@ public:
     NO_DISCARD double endTime() override { return finalTime_; }
     NO_DISCARD double timeStep() override { return dt_; }
     NO_DISCARD double currentTime() override { return currentTime_; }
+    // constant dt: after time_step_nbr steps, t is final_time give or take the rounding of the
+    // sum of the steps, so steps are counted rather than t compared. Adaptive dt: the last step
+    // lands on final_time exactly.
+    NO_DISCARD bool finished() override
+    {
+        if (timeStepType_ == core::TimeStepType::adaptive)
+            return !(currentTime_ < finalTime_);
+        return stepsTaken_ >= timeStepNbr_;
+    }
 
     void initialize() override;
     double advance() override;
@@ -170,6 +179,7 @@ private:
     double startTime_                = 0;
     double finalTime_                = 0;
     double currentTime_              = 0;
+    int stepsTaken_                  = 0; // by this job, for a constant dt
     std::size_t fineDumpLvlMax       = 0;
     bool isInitialized               = false;
 
@@ -179,7 +189,6 @@ private:
     solver::HybridSimState<opts> hyb_;
     solver::MHDSimState<opts> mhd_;
 
-    std::unique_ptr<PHARE::core::ITimeStamper> timeStamper;
     std::unique_ptr<PHARE::diagnostic::IDiagnosticsManager> dMan;
     std::unique_ptr<PHARE::restarts::IRestartsManager> rMan;
 
@@ -227,6 +236,7 @@ template<auto opts>
 void Simulator<opts>::diagnostics_init(initializer::PHAREDict const& dict, auto& model)
 {
     dMan = PHARE::diagnostic::DiagnosticsManagerResolver::make_unique(*hierarchy_, model, dict);
+    dMan->requests_on_step_grid(timeStepType_ == core::TimeStepType::constant);
 
     if (dict.contains("fine_dump_lvl_max"))
     {
@@ -295,8 +305,6 @@ void Simulator<opts>::finalize_init(initializer::PHAREDict const& dict)
 
     integrator_ = std::make_unique<Integrator>(dict, hierarchy_, multiphysInteg_, multiphysInteg_,
                                                loadBalancer, finalTime_, lb_info, lbm_id);
-    timeStamper = core::TimeStamperFactory::create(dict["simulation"]);
-
     startTime_   = integrator_->currentTime();
     currentTime_ = startTime_;
 
@@ -455,6 +463,9 @@ void Simulator<opts>::setup(PHARE::initializer::PHAREDict const& dict)
             throw std::runtime_error("MHDModel requested but this build has no MHD support");
     }
 
+    if (rMan)
+        rMan->requests_on_step_grid(timeStepType_ == core::TimeStepType::constant);
+
     if (!anyModel)
     {
         std::string names;
@@ -568,11 +579,15 @@ double Simulator<opts>::advance()
         if (!integrator_)
             throw std::runtime_error("Error - no valid integrator in the simulator");
 
-        if (!(currentTime_ < finalTime_))
+        if (finished())
             throw std::runtime_error(
                 "Simulator::advance: the simulation is already at its final time "
                 + core::to_string_exact(finalTime_));
 
+        // SAMRAI keeps the time: it adds dt each step, so the time is all a restart needs to go
+        // on exactly as the run it continues. With a constant dt every step is dt, the last one
+        // too: a run that goes further takes the very same steps. Adaptive dt: the last step is
+        // cut to the time remaining and lands on the final time exactly.
         bool last = false;
         if (timeStepType_ == core::TimeStepType::adaptive)
         {
@@ -583,13 +598,11 @@ double Simulator<opts>::advance()
             dt_                     = last ? remaining : stable;
         }
 
-        auto const stamped = startTime_ + ((*timeStamper) += dt_);
-        if (timeStepType_ == core::TimeStepType::constant)
-            last = timeStamper->steps() == static_cast<std::size_t>(timeStepNbr_);
-
-        auto const next = last ? finalTime_ : std::min(stamped, finalTime_);
-
-        integrator_->advanceTo(next);
+        if (last)
+            integrator_->advanceTo(finalTime_);
+        else
+            integrator_->advance(dt_);
+        ++stepsTaken_;
         currentTime_ = integrator_->currentTime();
     }
     catch (core::DictionaryException const& ex)

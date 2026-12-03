@@ -111,11 +111,7 @@ def setup_model(sim, ppc=100):
 timestep = 0.001
 out = "phare_outputs/restarts"
 simArgs = dict(
-    # we are saving at timestep 4, and we have seen that restarted simulations with refinement boxes
-    #  have regridding in places that don't exist in the original simulation
-    #   we compare the immediate next timestep of both simulations with refinement boxes, as we have seen
-    #   in this way neither simulations have any regrids, so are still comparable
-    time_step_nbr=5,  # avoid regrid for refinement boxes https://github.com/LLNL/SAMRAI/issues/199
+    time_step_nbr=5,
     time_step=timestep,
     cells=200,
     dl=0.3,
@@ -191,12 +187,11 @@ class RestartsTest(SimulatorTest):
                         self.assertNotEqual(id(pd0), id(pd1))
                         self.assertEqual(type(pd0), type(pd1))
                         if isinstance(pd1, ParticleData):
-                            try:
-                                self.assertEqual(pd0.dataset, pd1.dataset)
-                            except AssertionError:
-                                print(
-                                    f"FAILED domain particles at time {time} {ilvl} {patch1.box} {patch0.box}"
-                                )
+                            self.assertEqual(
+                                pd0.dataset,
+                                pd1.dataset,
+                                f"particles differ at time {time} level {ilvl} {patch0.box}",
+                            )
                         else:
                             np.testing.assert_equal(pd0.dataset[:], pd1.dataset[:])
                         checks += 1
@@ -229,14 +224,12 @@ class RestartsTest(SimulatorTest):
             simput[key] = [simput[key]] * ndim
 
         if "refinement" not in simput:
-            # three levels has issues with refinementboxes and possibly regridding
             b0 = [[10] * ndim, [19] * ndim]
             simput["refinement_boxes"] = {"L0": {"B0": b0}}
-        else:  # https://github.com/LLNL/SAMRAI/issues/199
-            # tagging can handle more than one timestep as it does not
-            #  appear subject to regridding issues, so we make more timesteps
-            #  to confirm simulations are still equivalent
-            simput["time_step_nbr"] = 10
+
+        # restarted at step 4, the runs go through regrids (every second coarse step)
+        # before they are compared at step 10
+        simput["time_step_nbr"] = 10
 
         # if restart time exists it "loads" from restart file
         #  otherwise just saves restart files based on timestamps
@@ -277,6 +270,92 @@ class RestartsTest(SimulatorTest):
         self.check_diags(
             diag_dir0, diag_dir1, model.populations, timestamps, expected_num_levels
         )
+
+    def check_h5_bitwise(self, diag_dir0, diag_dir1, timestamps):
+        """every dataset of every diagnostic file, byte for byte, at every timestamp"""
+        if cpp.mpi_rank() > 0:
+            return
+
+        import h5py
+
+        def datasets(group, prefix=""):
+            for key, item in group.items():
+                if isinstance(item, h5py.Dataset):
+                    yield prefix + key, item[()]
+                else:
+                    yield from datasets(item, prefix + key + "/")
+
+        files = sorted(p.name for p in Path(diag_dir0).glob("*.h5"))
+        self.assertGreater(len(files), 0)
+        for name in files:
+            with (
+                h5py.File(f"{diag_dir0}/{name}") as h0,
+                h5py.File(f"{diag_dir1}/{name}") as h1,
+            ):
+                for time in timestamps:
+                    key = f"{time:.10f}"
+                    d0, d1 = dict(datasets(h0["t"][key])), dict(datasets(h1["t"][key]))
+                    self.assertEqual(set(d0), set(d1), f"{name} t={key}")
+                    for path, data0 in d0.items():
+                        data1 = d1[path]
+                        self.assertTrue(
+                            data0.shape == data1.shape
+                            and data0.tobytes() == data1.tobytes(),
+                            f"{name} t={key} {path} differs",
+                        )
+
+    @data(
+        ({"L0": {"B0": [[10], [19]]}},),  # 2 levels
+        ({"L0": {"B0": [[10], [29]]}, "L1": {"B0": [[26], [45]]}},),  # 3 levels
+    )
+    @unpack
+    def test_restart_is_bitwise_past_regrids(self, refinement_boxes):
+        """
+        A restart must continue the run it restarts from bit for bit, not only up to the
+        first regrid: refinement boxes regrid every second coarse step, and a restarted
+        run used to rebuild the refined levels at its first regrids (SAMRAI forgets which
+        tagging method it used, it is not in restart files). With 3 levels, level 1 regrids
+        level 2 within the first step after the restart. The time is the sum of the steps
+        (0.001 nine times is 0.009000000000000001): the restarted run goes on from that sum,
+        and both runs end exactly at the final time they are given.
+        """
+        ndim, time_step, restart_idx, time_step_nbr = 1, 0.001, 9, 21
+
+        simput = dup(dict(final_time=time_step * time_step_nbr, time_step=time_step))
+        del simput["time_step_nbr"]
+        for key in ["cells", "dl"]:
+            simput[key] = [simput[key]] * ndim
+        simput["refinement_boxes"] = refinement_boxes
+        simput["interp_order"] = 1
+        sub = f"{out}/bitwise_past_regrids/{len(refinement_boxes) + 1}_levels"
+        simput["restart_options"]["dir"] = sub
+        simput["diag_options"]["options"]["dir"] = sub
+
+        restart_time = time_step * restart_idx
+        timestamps = time_step * np.arange(restart_idx, time_step_nbr + 1)
+
+        # continuous run, saves a restart at step 9
+        simput["restart_options"]["timestamps"] = [restart_time]
+        sim = self.simulation(**simput)
+        model = setup_model(sim)
+        dump_all_diags(model.populations, timestamps=timestamps)
+        Simulator(sim).run().reset()
+        diag_dir0 = sim.diag_options["options"]["dir"]
+        diag_dir1 = diag_dir0 + "_n2"
+
+        # restarted run, from step 9 to the same final time
+        simput["restart_options"]["dir"] = diag_dir0
+        simput["restart_options"]["restart_time"] = restart_time
+        del simput["restart_options"]["timestamps"]
+        simput["diag_options"]["options"]["dir"] = diag_dir1
+        ph.global_vars.sim = None
+        sim = ph.Simulation(**simput)
+        model = setup_model(sim)
+        dump_all_diags(model.populations, timestamps=timestamps)
+        Simulator(sim).run().reset()
+        self.register_diag_dir_for_cleanup(diag_dir1)
+
+        self.check_h5_bitwise(diag_dir0, diag_dir1, timestamps)
 
     @data(
         *permute(
