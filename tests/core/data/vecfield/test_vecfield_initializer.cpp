@@ -1,10 +1,11 @@
 #include "phare_core.hpp"
 #include "initializer/data_provider.hpp"
+#include "simulator/simulator_def.hpp"
 
 #include "core/data/grid/grid.hpp"
 #include "core/data/vecfield/vecfield.hpp"
 #include "core/data/vecfield/magnetic_field_initializer.hpp"
-#include "core/numerics/curl/edge_to_face_curl.hpp"
+#include "core/numerics/differential_operators.hpp"
 #include "core/data/field/initializers/field_user_initializer.hpp"
 #include "core/utilities/span.hpp"
 
@@ -133,11 +134,15 @@ struct MagneticFieldInitializerTest : public ::testing::Test
     std::array<Grid_t, 3> agrids{Grid_t{"Ax", layout, Scalar::Ex, 0.},
                                  Grid_t{"Ay", layout, Scalar::Ey, 0.},
                                  Grid_t{"Az", layout, Scalar::Ez, 0.}};
+    VecField_t A{"A", Quantity::Vector::E};
 
     MagneticFieldInitializerTest()
     {
         for (std::size_t i = 0; i < 3; ++i)
+        {
             B[i].setBuffer(&bgrids[i]);
+            A[i].setBuffer(&agrids[i]);
+        }
     }
 
     void sample_A(bool with_in_plane = true)
@@ -170,7 +175,7 @@ struct MagneticFieldInitializerTest : public ::testing::Test
         return std::array<std::uint32_t, 2>{s, e};
     }
 
-    // hand-written edge -> face two-point curl, independent of GridLayout::deriv
+    // hand-written edge -> face two-point curl, independent of the curl operator
     double ref_B(std::size_t c, std::uint32_t i, std::uint32_t j, std::uint32_t k = 0) const
     {
         auto const& Ax  = *&agrids[0];
@@ -306,8 +311,7 @@ TYPED_TEST_SUITE(MagneticFieldInitializerTest, Cases);
 TYPED_TEST(MagneticFieldInitializerTest, curlOfEdgeFieldMatchesStencilOverGhostBox)
 {
     this->sample_A();
-    curl_edges_to_faces(
-        this->layout, std::array{*&this->agrids[0], *&this->agrids[1], *&this->agrids[2]}, this->B);
+    curlOnGhostBox(this->layout, this->A, this->B);
 
     for (std::size_t c = 0; c < 3; ++c)
     {
@@ -318,8 +322,7 @@ TYPED_TEST(MagneticFieldInitializerTest, curlOfEdgeFieldMatchesStencilOverGhostB
 TYPED_TEST(MagneticFieldInitializerTest, curlOfEdgeFieldIsDivergenceFreeOverGhostBox)
 {
     this->sample_A();
-    curl_edges_to_faces(
-        this->layout, std::array{*&this->agrids[0], *&this->agrids[1], *&this->agrids[2]}, this->B);
+    curlOnGhostBox(this->layout, this->A, this->B);
 
     EXPECT_GT(this->A_scale(), 1.); // non-trivial A, so the bound is meaningful
     EXPECT_LE(this->max_divB(), this->divB_tolerance());
