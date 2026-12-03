@@ -9,6 +9,9 @@
 #include <SAMRAI/hier/Patch.h>
 #include <SAMRAI/hier/PatchHierarchy.h>
 
+#include <stdexcept>
+#include <string>
+
 #include "messenger_info.hpp"
 
 
@@ -164,6 +167,13 @@ namespace amr
         virtual void initLevel(hierarchy_ptr const& hierarchy, IPhysicalModel& model,
                                level_t& level, double const initDataTime)
             = 0;
+
+
+        virtual void initLevelGhosts(IPhysicalModel&, level_t&, double const)
+        {
+            throw std::runtime_error("IMessenger::initLevelGhosts: not implemented by "
+                                     + fineModelName() + " messenger");
+        }
 
 
 

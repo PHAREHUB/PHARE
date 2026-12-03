@@ -218,8 +218,8 @@ class InitializationTest(SimulatorTest):
         self, dim, interp_order, refinement_boxes, **kwargs
     ):
         """
-        A mode: level 0 B is the discrete curl of A sampled on the Yee edges, and the
-        discrete div B is at round-off on level 0 and on the refined level 1.
+        A mode: B is the discrete curl of A sampled on the Yee edges, on level 0 (every
+        level in MHD), and the discrete div B is at round-off on every level.
         """
         print(f"test_B_from_vector_potential : dim {dim} interp_order : {interp_order}")
         hier = self.getHierarchy(
@@ -242,37 +242,41 @@ class InitializationTest(SimulatorTest):
         self.assertTrue(len(levels) > 1)
 
         sim = ph.global_vars.sim
-        m = 2 ** (sim.max_nbr_levels - 1) if isinstance(model, ph.MHDModel) else 1
-        a_max, b_max, curl_err = 0.0, 0.0, 0.0
-        for patch in levels[0].patches:
-            curl = _curl_of_edge_sampled(patch, vecpot, m)
-            primal, dual = _yee_coords(patch)
-            a_max = max(
-                a_max,
-                *[
-                    np.max(np.abs(fn(*np.meshgrid(*primal, indexing="ij"))))
-                    for fn in vecpot.values()
-                ],
-            )
-
-            for name, expected in curl.items():
-                pd = patch.patch_datas[name]
-                actual = pd.dataset[:].astype(np.float64)
-                self.assertEqual(actual.shape, tuple(pd.size))
-                if name == "Bz" and "z" in direct:
-                    expected = np.zeros(actual.shape) + direct["z"](*pd.meshgrid())
-                self.assertEqual(actual.shape, expected.shape)
-                b_max = max(b_max, np.max(np.abs(actual)))
-                curl_err = max(
-                    curl_err, np.max(np.abs(_domain(pd) - _domain(pd, expected)))
+        is_mhd = isinstance(model, ph.MHDModel)
+        checked = list(levels.keys()) if is_mhd else [0]
+        eps = np.finfo(levels[0].patches[0].patch_datas["Bx"].dataset.dtype).eps
+        a_max, b_max = 0.0, 0.0
+        for ilvl in checked:
+            m = 2 ** (sim.max_nbr_levels - 1 - ilvl) if is_mhd else 1
+            curl_err = 0.0
+            for patch in levels[ilvl].patches:
+                curl = _curl_of_edge_sampled(patch, vecpot, m)
+                primal, dual = _yee_coords(patch)
+                a_max = max(
+                    a_max,
+                    *[
+                        np.max(np.abs(fn(*np.meshgrid(*primal, indexing="ij"))))
+                        for fn in vecpot.values()
+                    ],
                 )
 
-        # fp32 diagnostics (no PHARE_DIAG_DOUBLES) are bounded by the dump rounding of B
-        eps = np.finfo(levels[0].patches[0].patch_datas["Bx"].dataset.dtype).eps
-        dl0 = min(levels[0].patches[0].patch_datas["Bx"].dl)
-        curl_atol = max(1e-13 * a_max / dl0, 4 * eps * b_max)
-        print(f"L0 max|B - curlA| = {curl_err:.3e} (atol {curl_atol:.3e})")
-        self.assertLess(curl_err, curl_atol)
+                for name, expected in curl.items():
+                    pd = patch.patch_datas[name]
+                    actual = pd.dataset[:].astype(np.float64)
+                    self.assertEqual(actual.shape, tuple(pd.size))
+                    if name == "Bz" and "z" in direct:
+                        expected = np.zeros(actual.shape) + direct["z"](*pd.meshgrid())
+                    self.assertEqual(actual.shape, expected.shape)
+                    b_max = max(b_max, np.max(np.abs(actual)))
+                    curl_err = max(
+                        curl_err, np.max(np.abs(_domain(pd) - _domain(pd, expected)))
+                    )
+
+            # fp32 diagnostics (no PHARE_DIAG_DOUBLES) are bounded by the dump rounding of B
+            dl = min(levels[ilvl].patches[0].patch_datas["Bx"].dl)
+            curl_atol = max(1e-13 * a_max / dl, 4 * eps * b_max)
+            print(f"L{ilvl} max|B - curlA| = {curl_err:.3e} (atol {curl_atol:.3e})")
+            self.assertLess(curl_err, curl_atol)
 
         for ilvl, level in levels.items():
             dl = min(level.patches[0].patch_datas["Bx"].dl)
