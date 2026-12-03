@@ -138,6 +138,30 @@ PHARE's rule is **second order** (the only order available: ``refinement_order``
 
 In 2D and 3D the rule is the product of the 1D rules.
 
+This rule is not limited: next to a steep gradient a fine value can overshoot
+its coarse neighbours, and in MHD a new fine cell can get a negative density or
+pressure. ``refinement_limiter`` selects a limited rule instead. Along a
+direction where values sit at cell centres, the two fine values become
+:math:`c_I \mp s/4` with a slope :math:`s` chosen from the neighbours:
+
+* ``"mc_gate"``: the unlimited slope :math:`(c_{I+1}-c_{I-1})/2` as long as
+  :math:`|s|/4 \le d\,|c_I|` (``refinement_limiter_param``, :math:`d = 0.06` by
+  default), the monotonized-central slope otherwise;
+* ``"ao5z"``: a weighted combination of the unlimited slope and of three
+  3-point slopes, with WENO-AO(5,3) weights. It reads two coarse cells on each
+  side and has no parameter. It needs more than two field ghost layers, hence
+  is rejected by the hybrid model at interpolation order 1 and by the MHD model
+  with constant reconstruction.
+
+With a limiter, the directions are refined one after the other and the result
+is averaged over the possible orders of the directions. In MHD the total energy
+is then refined through :math:`q = E - |\rho v|^2/(2\rho)` (internal plus magnetic
+energy), to which the kinetic energy of the refined density and momentum is
+added: the non-kinetic energy of the fine cells follows a limited profile
+instead of being a difference of independently refined quantities. In hybrid runs the limiter applies
+to the magnetic field only. Fine values still average to the coarse one, and
+the magnetic field stays divergence-free.
+
 .. plot::
    :include-source: False
    :alt: One dimension. Cell-centred values: three coarse values give two fine values. Node-centred values: a fine node copies a coarse node or averages two.
