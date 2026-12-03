@@ -4,8 +4,8 @@
 #include "core/utilities/strings.hpp"
 
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <stdexcept>

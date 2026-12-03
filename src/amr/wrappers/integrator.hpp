@@ -15,6 +15,7 @@
 
 #include <SAMRAI/algs/TimeRefinementIntegrator.h>
 #include <SAMRAI/algs/TimeRefinementLevelStrategy.h>
+#include <SAMRAI/hier/BoxContainer.h>
 #include <SAMRAI/hier/Patch.h>
 #include <SAMRAI/hier/PatchHierarchy.h>
 #include <SAMRAI/hier/PatchLevel.h>
@@ -36,6 +37,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <memory>
