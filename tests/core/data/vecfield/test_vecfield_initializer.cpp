@@ -131,9 +131,9 @@ struct MagneticFieldInitializerTest : public ::testing::Test
     VecField_t B{"B", Quantity::Vector::B};
 
     // A sampled independently of the code under test, for the reference stencil
-    std::array<Grid_t, 3> agrids{Grid_t{"Ax", layout, Scalar::Ex, 0.},
-                                 Grid_t{"Ay", layout, Scalar::Ey, 0.},
-                                 Grid_t{"Az", layout, Scalar::Ez, 0.}};
+    std::array<Grid_t, 3> agrids{Grid_t{"A_x", layout, Scalar::Ex, 0.},
+                                 Grid_t{"A_y", layout, Scalar::Ey, 0.},
+                                 Grid_t{"A_z", layout, Scalar::Ez, 0.}};
     VecField_t A{"A", Quantity::Vector::E};
 
     MagneticFieldInitializerTest()
