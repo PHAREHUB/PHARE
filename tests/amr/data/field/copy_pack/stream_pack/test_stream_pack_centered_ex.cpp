@@ -1,4 +1,4 @@
-#include "test_stream_pack_centered_ex.hpp"
+#include "tests/amr/data/field/copy_pack/stream_pack/test_stream_pack_centered_ex.hpp"
 
 using testing::Eq;
 

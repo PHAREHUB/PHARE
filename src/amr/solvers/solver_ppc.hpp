@@ -17,7 +17,6 @@
 #include "core/utilities/index/index.hpp"
 
 #include "mpi/mpi_utils.hpp"
-#include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "amr/messengers/hybrid_messenger.hpp"
 #include "amr/messengers/hybrid_messenger_info.hpp"

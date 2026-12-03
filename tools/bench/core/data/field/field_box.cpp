@@ -1,5 +1,4 @@
 #include "core/data/field/field_box.hpp"
-
 #include "core/data/field/field_traits.hpp"
 #include "core/data/ndarray/ndarray_vector.hpp"
 #include "core/utilities/array.hpp"

@@ -6,6 +6,8 @@
 #include "core/logger.hpp"
 #include "core/utilities/meta/for_N.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/data/field/field_geometry.hpp"
 #include "amr/data/field/field_overlap.hpp"
 #include "amr/data/tensorfield/tensor_field_geometry.hpp"

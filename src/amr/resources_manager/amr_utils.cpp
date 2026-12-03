@@ -1,6 +1,7 @@
 
-#include "amr/resources_manager/amr_utils.hpp"
+#include "phare_mpi.hpp" // IWYU pragma: keep
 
+#include "amr/resources_manager/amr_utils.hpp"
 #include "amr/resources_manager/resources_manager.hpp"
 
 #include <SAMRAI/hier/BlockId.h>

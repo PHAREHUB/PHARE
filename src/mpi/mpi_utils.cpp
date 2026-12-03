@@ -1,8 +1,8 @@
 //
 
-#include "mpi/mpi_utils.hpp"
-
 #include "core/errors.hpp" // IWYU pragma: keep // core::Errors, PHARE_ERRORS_USE_MPI_ABORT == 0 (devMode)
+
+#include "mpi/mpi_utils.hpp"
 
 #include <algorithm>
 #include <cstdlib>

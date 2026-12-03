@@ -1,14 +1,13 @@
 
 
-#include "gridlayout_laplacian.hpp"
-
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/numerics/differential_operators.hpp"
 #include "core/utilities/index/index.hpp"
 
 #include "simulator/simulator_def.hpp"
 
-#include "gridlayout_params.hpp"
+#include "tests/core/data/gridlayout/gridlayout_laplacian.hpp"
+#include "tests/core/data/gridlayout/gridlayout_params.hpp"
 
 #include <gmock/gmock.h>
 

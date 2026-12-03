@@ -3,6 +3,8 @@
 
 #include "initializer/data_provider.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/load_balancing/load_balancer_estimator.hpp"
 #include "amr/physical_models/physical_model.hpp"
 #include "amr/samrai.hpp"

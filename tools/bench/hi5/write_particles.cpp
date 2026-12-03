@@ -4,6 +4,8 @@
 #include "core/data/particles/particle_packer.hpp"
 #include "core/utilities/tuple.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "hdf5/detail/h5/h5_file.hpp"
 #include "hdf5/detail/hdf5_utils.hpp"
 

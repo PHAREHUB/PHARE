@@ -6,6 +6,8 @@
 #include "core/def.hpp"
 #include "core/utilities/tuple.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "hdf5/detail/hdf5_utils.hpp"
 
 #include <cstddef>

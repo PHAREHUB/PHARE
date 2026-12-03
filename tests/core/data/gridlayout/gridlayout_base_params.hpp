@@ -10,7 +10,7 @@
 #include "core/utilities/meta/for_N.hpp"
 #include "core/utilities/point/point.hpp"
 
-#include "gridlayout_utilities.hpp"
+#include "tests/core/data/gridlayout/gridlayout_utilities.hpp"
 
 #include <array>
 #include <cstddef>

@@ -14,9 +14,15 @@ unit and its own header. So when the translation unit is --headers_with, every h
 --only directory of --headers_with take its flags, it has every include path. Other headers (tests,
 benches) take the flags, from --compile_commands, of a translation unit that includes them,
 directly or through other headers: their targets add include paths (gtest, benchmark, pybind11,
-the test's own directories). A header that doesn't compile on its own, or that no compiled
-translation unit includes (e.g. tests of a disabled directory), is listed in <build>/iwyu.errors,
-absent if there are none.
+the test's own directories). Any other translation unit checks again the headers changed since
+their report, not those whose own includes changed: --headers_with recompiling checks them all.
+
+A translation unit or header iwyu fails on (its report has errors, and no suggestions), or a
+header no compiled translation unit includes (e.g. tests of a disabled directory), is listed in
+<build>/iwyu.errors, absent if there are none: an absent iwyu.diff with an iwyu.errors is no pass.
+Reports of translation units no longer in --compile_commands, or of headers no longer there, are
+dropped before the diff.
+
 With --ninja, translation units the default build compiles are preferred: targets skipped at this
 test level (EXCLUDE_FROM_ALL) are still in --compile_commands, without their test flags (e.g.
 -DPHARE_HAS_HIGHFIVE).
@@ -27,8 +33,9 @@ the build has them: the project and build roots and the --only directories as -I
 get src/ through -isystem), anything else (subprojects, highfive's -I) as -isystem.
 
 fix_include doesn't order what it adds as the project does. --clang_format formats the #include
-runs of each changed copy with the project's .clang-format (only those lines), so there is no
-diff exactly when the files both include what they use and have their includes formatted.
+runs of each copy fix_include changed with the project's .clang-format (only those lines). Files
+iwyu has nothing to say about are not formatted here: an unsorted but complete include list is
+for the clang-format check, not this diff.
 """
 
 import argparse
@@ -63,45 +70,61 @@ def main():
     reports = Path(args.build) / "iwyu"
     reports.mkdir(parents=True, exist_ok=True)
 
-    # the object file is unique per target, a source can be compiled for several
-    report = reports / (output.replace("/", "__") + ".out")
+    report = reports / _tu_report_name(output)
     # non-zero exit when it has suggestions
     proc = subprocess.run([args.iwyu, *rest], check=False, capture_output=True, text=True)
-    _write(report, proc.stdout + proc.stderr)
+    _write_report(report, proc.stdout + proc.stderr, str(source.relative_to(project)))
 
-    if args.headers_with and source == (project / args.headers_with).resolve():
-        headers(args, project, reports, rest)
+    if args.headers_with:
+        if source == (project / args.headers_with).resolve():
+            headers(args, project, reports, rest)
+        else:
+            stale = _stale_headers(project, args.only, reports)
+            if stale:
+                headers(args, project, reports, rest, stale)
 
     # parallel builds: each translation unit wrote its report before taking the lock,
     # so the last one to take it sees every report
     with open(reports / ".lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        _prune(args, project, reports, output)
+        errors = "".join(sorted(e.read_text() for e in reports.glob("*.err")))
+        _write_or_remove(Path(args.build) / "iwyu.errors", errors)
         _write_or_remove(Path(args.build) / "iwyu.diff", diff(args, project, reports))
     return 0  # never fail the compile, the diff is the result
 
 
-def headers(args, project, reports, rest):
-    """every header in the --only directories through iwyu on its own, with the flags of
-    --headers_with or of the nearest translation unit (module docstring)"""
-    iwyu_args, own = _split_iwyu_args(rest)
-    own_root = _only_root(project / args.headers_with, project, args.only)
+def headers(args, project, reports, rest, files=None):
+    """the headers through iwyu on their own, with the flags of --headers_with or of the nearest
+    translation unit (module docstring): every header in the --only directories when run for
+    --headers_with (files None, rest its flags), else the files given"""
+    iwyu_args, compile_args = _split_iwyu_args(rest)
+    headers_with = (project / args.headers_with).resolve()
+    own_root = _only_root(headers_with, project, args.only)
     by_source = _flags_by_source(project, args)
+    if files is None:
+        own = (None, compile_args)
+    else:  # None if not in --compile_commands: its headers wait for it
+        own = by_source[headers_with][:2] if headers_with in by_source else None
     built = _built_sources(args, by_source)
     includers = _includers(project, args.only)
-    files = sorted(
-        f for o in args.only for f in (project / o).rglob("*") if f.suffix in (".h", ".hpp")
-    )
+    files = sorted(files if files is not None else _headers(project, args.only))
 
     def check(header):
         rel = header.relative_to(project)
+        report = reports / _header_report_name(rel)
         if header.is_relative_to(own_root):
-            cwd, flags = None, own
+            if own is None:
+                return
+            cwd, flags = own
         else:
             found = _includer_flags(header, built, includers) or _includer_flags(
                 header, by_source, includers
             )
             if not found:
-                return f"{rel} (no compiled translation unit includes it)"
+                report.unlink(missing_ok=True)
+                _write(_err(report), f"{rel} (no compiled translation unit includes it)\n")
+                return
             cwd, flags, _ = found
         proc = subprocess.run(  # non-zero exit when it has suggestions
             [args.iwyu, *iwyu_args, *flags, "-x", "c++-header", str(header)],
@@ -110,13 +133,63 @@ def headers(args, project, reports, rest):
             text=True,
             cwd=cwd,
         )
-        out = proc.stdout + proc.stderr
-        _write(reports / ("header__" + str(rel).replace("/", "__") + ".out"), out)
-        return str(rel) if "error:" in out else None
+        _write_report(report, proc.stdout + proc.stderr, str(rel))
 
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        errors = [e for e in pool.map(check, files) if e]
-    _write_or_remove(Path(args.build) / "iwyu.errors", "".join(e + "\n" for e in errors))
+        list(pool.map(check, files))
+
+
+def _headers(project, only):
+    return [f for o in only for f in (project / o).rglob("*") if f.suffix in (".h", ".hpp")]
+
+
+def _header_report_name(rel):
+    return "header__" + str(rel).replace("/", "__") + ".out"
+
+
+def _stale_headers(project, only, reports):
+    """headers changed since their report, those without one wait for --headers_with"""
+    stale = []
+    for f in _headers(project, only):
+        report = reports / _header_report_name(f.relative_to(project))
+        if report.exists() and f.stat().st_mtime > report.stat().st_mtime:
+            stale.append(f)
+    return stale
+
+
+def _prune(args, project, reports, output):
+    """drop the reports (and error markers) of translation units no longer in --compile_commands
+    and of headers no longer there; nothing is dropped if this translation unit's own report
+    name isn't found among them (the names would not match)"""
+    try:
+        entries = json.loads(Path(args.compile_commands).read_text())
+    except (OSError, ValueError):
+        return
+    keep = {_tu_report_name(e["output"]) for e in entries if "output" in e}
+    if _tu_report_name(output) not in keep:
+        return
+    keep |= {_header_report_name(f.relative_to(project)) for f in _headers(project, args.only)}
+    for f in [*reports.glob("*.out"), *reports.glob("*.err")]:
+        if f.with_suffix(".out").name not in keep:
+            f.unlink(missing_ok=True)
+
+
+def _tu_report_name(output):
+    """the object file is unique per target, a source can be compiled for several"""
+    return output.replace("/", "__") + ".out"
+
+
+def _err(report):
+    return report.with_suffix(".err")
+
+
+def _write_report(report, out, name):
+    """the report, and next to it an error marker naming the file if iwyu failed on it"""
+    _write(report, out)
+    if "error:" in out:
+        _write(_err(report), name + "\n")
+    else:
+        _err(report).unlink(missing_ok=True)
 
 
 def diff(args, project, reports):

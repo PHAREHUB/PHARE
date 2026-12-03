@@ -9,6 +9,7 @@
 #include "core/utilities/point/point.hpp"
 
 #include "mpi/mpi_utils.hpp"
+#include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "amr/amr_constants.hpp"
 #include "amr/data/field/field_variable_fill_pattern.hpp"

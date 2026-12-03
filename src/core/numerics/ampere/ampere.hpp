@@ -5,8 +5,8 @@
 #include "core/numerics/differential_operators.hpp"
 #include "core/utilities/point/point.hpp"
 
+#include <cstddef>
 #include <cstdint>
-#include <stddef.h>
 
 namespace PHARE::core
 {

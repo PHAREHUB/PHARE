@@ -1,10 +1,9 @@
 
 
-#include "gridlayout_field_centered_coord.hpp"
-
 #include "simulator/simulator_def.hpp"
 
-#include "gridlayout_test.hpp"
+#include "tests/core/data/gridlayout/gridlayout_field_centered_coord.hpp"
+#include "tests/core/data/gridlayout/gridlayout_test.hpp"
 
 #include <gtest/gtest.h>
 

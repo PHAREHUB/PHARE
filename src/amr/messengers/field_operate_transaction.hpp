@@ -3,6 +3,8 @@
 
 #include "core/logger.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include <SAMRAI/hier/Box.h>
 #include <SAMRAI/hier/BoxLevel.h>
 #include <SAMRAI/hier/BoxOverlap.h>
@@ -15,9 +17,9 @@
 #include <SAMRAI/xfer/RefineClasses.h>
 #include <SAMRAI/xfer/RefineTransactionFactory.h>
 
+#include <cstddef>
 #include <iosfwd>
 #include <memory>
-#include <stddef.h>
 #include <stdexcept>
 
 namespace PHARE::amr

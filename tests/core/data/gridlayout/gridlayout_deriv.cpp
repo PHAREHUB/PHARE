@@ -1,15 +1,14 @@
 
 
 
-#include "gridlayout_deriv.hpp"
-
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/numerics/differential_operators.hpp"
 #include "core/utilities/box/box_spans.hpp"
 
 #include "simulator/simulator_def.hpp"
 
-#include "gridlayout_params.hpp"
+#include "tests/core/data/gridlayout/gridlayout_deriv.hpp"
+#include "tests/core/data/gridlayout/gridlayout_params.hpp"
 
 #include <gmock/gmock.h>
 

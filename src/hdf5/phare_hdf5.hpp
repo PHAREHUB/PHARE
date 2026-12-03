@@ -4,6 +4,8 @@
 
 #if PHARE_HAS_HIGHFIVE
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include <highfive/H5Version.hpp>
 
 #ifndef HIGHFIVE_VERSION_STRING

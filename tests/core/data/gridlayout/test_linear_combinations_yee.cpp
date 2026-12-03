@@ -1,7 +1,5 @@
 
 
-#include "test_linear_combinations_yee.hpp"
-
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/models/quantities/hybrid_quantities.hpp"
 #include "core/utilities/constants.hpp"
@@ -9,6 +7,8 @@
 #include "phare_core.hpp"
 
 #include "simulator/simulator_def.hpp"
+
+#include "tests/core/data/gridlayout/test_linear_combinations_yee.hpp"
 
 #include <gtest/gtest.h>
 

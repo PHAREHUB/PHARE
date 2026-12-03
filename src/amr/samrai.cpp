@@ -1,12 +1,13 @@
 
-#include "amr/samrai.hpp"
-
 #include "initializer/data_provider.hpp"
 
 #include "core/def/phlop.hpp" // IWYU pragma: keep // scope timing
 #include "core/utilities/env.hpp"
 
 #include "mpi/mpi_utils.hpp"
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
+#include "amr/samrai.hpp"
 
 #include <SAMRAI/hier/PatchDataRestartManager.h>
 #include <SAMRAI/hier/VariableDatabase.h>

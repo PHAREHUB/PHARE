@@ -5,6 +5,8 @@
 #include "core/utilities/constants.hpp"
 #include "core/utilities/point/point.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/amr_constants.hpp"
 #include "amr/resources_manager/amr_utils.hpp"
 

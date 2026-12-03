@@ -6,6 +6,8 @@
 
 #include "core/utilities/numeric.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/load_balancing/load_balancer_strategy.hpp"
 #include "amr/physical_models/physical_model.hpp"
 #include "amr/resources_manager/amr_utils.hpp"

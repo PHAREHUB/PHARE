@@ -7,6 +7,8 @@
 #include "core/utilities/constants.hpp"
 #include "core/utilities/meta/for_N.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/data/field/field_overlap.hpp"
 #include "amr/data/field/refine/coarse_cell_round_out.hpp"
 

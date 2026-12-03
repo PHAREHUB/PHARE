@@ -2,8 +2,6 @@
 #define PHARE_AMR_INCLUDE_HPP
 
 
-#include "phare_mpi.hpp" // IWYU pragma: keep
-
 #include "amr/wrappers/hierarchy.hpp"
 
 

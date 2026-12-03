@@ -1,6 +1,6 @@
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
-#include "test_weighter_coarsen.hpp" // IWYU pragma: keep // its TESTs are this binary's
+#include "tests/amr/data/field/coarsening/test_weighter_coarsen.hpp" // IWYU pragma: keep // its TESTs are this binary's
 
 #include <SAMRAI/tbox/SAMRAIManager.h>
 #include <SAMRAI/tbox/SAMRAI_MPI.h>

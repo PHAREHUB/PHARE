@@ -30,8 +30,13 @@ Includes
 --------
 
 * Include what you use: each file includes the headers of what it names, not what happens to come
-  in through another include. PHARE headers are spelled ``"..."`` from ``src/``, third-party and
-  standard headers ``<...>``; ``.clang-format`` sorts them into groups.
+  in through another include. PHARE headers are spelled ``"..."`` from ``src/`` (test and bench
+  headers from the repository root, e.g. ``"tests/..."``; only headers generated into the build
+  directory keep a bare name), third-party and standard headers ``<...>``; ``.clang-format``
+  sorts them into groups.
+* A file that includes SAMRAI, HighFive/HDF5 or MPI directly also includes
+  ``#include "phare_mpi.hpp" // IWYU pragma: keep``, which the group order puts before them; no
+  other file includes it.
 * Check with include-what-you-use (needs ``include-what-you-use`` and clang-format 20):
 
   .. code-block:: bash

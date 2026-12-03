@@ -1,5 +1,7 @@
 #include "core/boundary/boundary_defs.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include <SAMRAI/appu/CartesianBoundaryDefines.h>
 
 #include <gtest/gtest.h>

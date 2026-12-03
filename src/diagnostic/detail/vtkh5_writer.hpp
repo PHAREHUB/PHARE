@@ -7,6 +7,7 @@
 #include "core/logger.hpp"
 
 #include "mpi/mpi_utils.hpp"
+#include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "hdf5/detail/h5/h5_file.hpp"
 

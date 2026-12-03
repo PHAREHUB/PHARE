@@ -6,12 +6,14 @@
 #include "core/models/quantities/hybrid_quantities.hpp"
 #include "phare_core.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/resources_manager/resources_manager.hpp"
 
 #include "simulator/simulator_def.hpp"
 
 #include "input_config.h"
-#include "test_resources_manager_basic_hierarchy.hpp"
+#include "tests/amr/resources_manager/test_resources_manager_basic_hierarchy.hpp"
 
 #include <SAMRAI/hier/PatchHierarchy.h>
 #include <SAMRAI/hier/PatchLevel.h>

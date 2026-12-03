@@ -5,8 +5,6 @@
 #include "core/utilities/constants.hpp"
 #include "phare_core.hpp"
 
-#include "phare_mpi.hpp" // IWYU pragma: keep
-
 #include "amr/data/particles/refine/particles_data_split.hpp"
 #include "amr/data/particles/refine/splitter.hpp"
 #include "amr/level_initializer/hybrid_level_initializer.hpp"

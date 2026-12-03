@@ -6,6 +6,8 @@
 #include "core/numerics/boundary_condition/field_boundary_condition.hpp"
 #include "core/utilities/meta/for_N.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/data/field/field_data_traits.hpp"
 #include "amr/data/tensorfield/tensor_field_data_traits.hpp"
 
