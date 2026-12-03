@@ -218,7 +218,9 @@ The number of ghost layers a run uses is the stencil width rounded up to an even
 ``Constant``, ``Linear`` and ``WENO3``, 4 for ``WENOZ`` and ``MP5``
 (:src:`src/core/utilities/ghost_width_calculator.hpp#L63-L67`). Ghost cells are exchanged
 between patches and refined levels (:doc:`/numerics/amr`): reconstructions with the same width
-exchange the same number of layers; they differ in the arithmetic done per face.
+exchange the same number of layers; they differ in the arithmetic done per face. The number of
+ghost layers is fixed when PHARE is compiled (one module per width, :doc:`mhd_finite_volume`); the
+reconstruction is chosen at run time among those of the module's width.
 
 Order of each reconstruction, on a small linear wave
 -----------------------------------------------------

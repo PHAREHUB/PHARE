@@ -98,11 +98,11 @@ contact discontinuity of the shock tube, 45, 35 and 21 cells for ``Rusanov``, ``
 Not tested
 ----------
 
-* The result of ``HLL``, ``HLLD`` and of the ``MinMod`` limiter. The ``MinMod`` limiter
-  is compiled (:src:`res/sim/all.txt#L33-L35`, "coverage-only") and
-  :src:`tests/simulator/test_mhd_only_api.py` runs every built 1D scheme with each Riemann
-  solver for a few steps, checking only that the fields stay finite; all the other test
-  decks use ``Rusanov``.
+* The result of ``HLL``, ``HLLD`` and of the ``MinMod`` limiter. Every MHD module of
+  width 2 contains the ``MinMod`` limiter (:src:`res/sim/all.txt`) and
+  :src:`tests/simulator/test_mhd_only_api.py` runs every 1D reconstruction with each Riemann
+  solver for a few steps, checking only that the fields stay finite and the ghost width;
+  all the other test decks use ``Rusanov``.
 * There is no unit test of a reconstruction, a limiter, a Riemann solver or a time
   integrator.
 * The order of the scheme in 3D.
@@ -145,10 +145,10 @@ It takes about 40 seconds on a workstation (33 serial runs, four at a time by de
 relative tolerance for each quantity; errors at the precision floor of the single-precision
 output are not compared, so a build that writes double precision, or another compiler, can
 be checked. The exit status is non-zero on any drift. ``--list-modules`` prints the PHARE
-modules the runs need: in 1D, ``Constant``, ``Linear`` + ``VanLeer``, ``Linear`` +
-``MinMod``, ``WENO3``, ``WENOZ``, ``MP5``; in 2D, ``Linear`` + ``VanLeer`` (the divergence
-runs). The Riemann solver is chosen at run time, so each module serves ``Rusanov``, ``HLL``
-and ``HLLD``.
+modules the runs need: in 1D, ``mhd2`` (``Constant``, ``Linear``, ``WENO3``) and ``mhd4``
+(``WENOZ``, ``MP5``); in 2D, ``mhd2`` (the divergence runs, ``Linear``). The reconstruction,
+the limiter and the Riemann solver are chosen at run time, so each module serves every
+reconstruction of its ghost width with ``Rusanov``, ``HLL`` and ``HLLD``.
 
 .. literalinclude:: scripts/run_doc_runs.py
    :language: python

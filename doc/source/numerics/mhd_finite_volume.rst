@@ -149,11 +149,13 @@ Options
   WENO: weighted essentially non-oscillatory; MP5: fifth-order monotonicity-preserving. The
   scheme is second order at best whatever the reconstruction (see `Order of the scheme`_): a
   wider reconstruction lowers the numerical diffusion, not the order. Ghost layers: 2 for
-  ``Constant``, ``Linear`` and ``WENO3``, 4 for ``WENOZ`` and ``MP5``. No default: must be given. Details:
-  :doc:`mhd_reconstruction`.
+  ``Constant``, ``Linear`` and ``WENO3``, 4 for ``WENOZ`` and ``MP5``. Chosen at run time among
+  the reconstructions of the build's ghost width (:ref:`below <which-combinations>`). No default:
+  must be given. Details: :doc:`mhd_reconstruction`.
 * ``limiter``: ``"None"``, ``"VanLeer"``, ``"MinMod"``. Only ``Linear`` uses a limiter, and it
   needs one: ``VanLeer`` or ``MinMod``. All other reconstructions need ``"None"``. No default:
-  must be given. ``MinMod`` is more diffusive than ``VanLeer``.
+  must be given, any other pair stops ``Simulation(...)``. Chosen at run time. ``MinMod`` is
+  more diffusive than ``VanLeer``.
 * ``riemann``: ``"Rusanov"``, ``"HLL"``, ``"HLLD"``. ``Rusanov`` uses one wave speed (the
   fastest) and is the most diffusive. ``HLL`` (a two-wave approximate solver) uses the
   fastest left- and right-going speeds. ``HLLD`` (HLL with intermediate discontinuities) also
@@ -170,9 +172,8 @@ Options
   :math:`\nu\,\Delta x^2\,(|\mathbf{B}|/\rho + 1)` with :math:`\Delta x` the smallest cell
   size, so the dissipation follows the grid. Default ``"constant"``.
 
-``reconstruction`` and ``limiter`` are written exactly as above (case-sensitive);
-``riemann`` accepts any letter case. ``mhd_timestepper`` is described on
-:doc:`mhd_time_integration`.
+``reconstruction``, ``limiter`` and ``riemann`` accept any letter case.
+``mhd_timestepper`` is described on :doc:`mhd_time_integration`.
 
 Order of the scheme
 -------------------
@@ -180,7 +181,7 @@ Order of the scheme
 **PHARE's MHD scheme is second order at best, in 1D, 2D and 3D.** The reason, in one line:
 the stored cell values are used as if they were point values, and each face gets one flux
 value, so the scheme cannot be better than second order whatever the reconstruction
-(:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L84-L88`,
+(:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L91-L97`,
 :src:`src/core/numerics/godunov_fluxes/godunov_fluxes.hpp#L106-L146`). This is an argument from the
 code. The only measurement above one dimension is the 2D AMR convergence tests, which accept
 orders between 1.70 and 2.25 (:doc:`/validation/mhd`).
@@ -256,18 +257,20 @@ Extra terms
 Which combinations exist
 ------------------------
 
-``reconstruction``, ``limiter`` and the dimension are fixed when PHARE is compiled: each
-combination is a separate compiled module. ``riemann``, ``hall``, ``eta``, ``nu`` and the
-integrator are chosen at run time: every module runs each Riemann solver, with or without
-the Hall term. The list built by default is in :src:`res/sim/all.txt`; among others it
-contains, in 1D, 2D and 3D, ``Linear`` + ``VanLeer`` and ``WENOZ`` + ``None``.
+The dimension and the number of ghost layers the reconstruction needs (2 for ``Constant``,
+``Linear`` and ``WENO3``, 4 for ``WENOZ`` and ``MP5``) are fixed when PHARE is compiled: each
+combination is a separate compiled
+module. ``reconstruction``, ``limiter``, ``riemann``, ``hall``, ``eta``, ``nu`` and the
+integrator are chosen at run time: a module runs every reconstruction of its ghost width,
+each Riemann solver, with or without the Hall term. The list built by default is in
+:src:`res/sim/all.txt`: widths 2 and 4 in 1D, 2D and 3D.
 
-If you ask for a combination that was not built, the run stops at start-up with a
-message like::
+If you ask for a combination that was not built (with your own list of combinations), the
+run stops at start-up with a message like::
 
-   No module named 'pybindlibs.cpp_2_MP5_None'.
+   No module named 'pybindlibs.cpp_2_mhd2'.
    This run needs the build permutation
-       2,MP5,None
+       2,mhd2
    Add it to a res/sim permutation file (res/sim/all.txt) and rebuild.
 
 followed by the list of combinations that are built. Add the printed line to the file
@@ -276,10 +279,9 @@ followed by the list of combinations that are built. Add the printed line to the
 Common mistakes
 ---------------
 
-* **A limiter with a non-linear reconstruction, or no limiter with** ``Linear`` — the
-  combination cannot be compiled — use ``"None"`` except with ``Linear``.
-* **Wrong case, for example** ``"weno3"`` — "No module named ..." at start-up — use the
-  exact names above.
+* **A limiter with a non-linear reconstruction, or no limiter with** ``Linear`` — a
+  ``ValueError`` from ``Simulation(...)`` listing the valid pairs — use ``"None"`` except
+  with ``Linear``.
 * **Setting** ``hyper_resistivity`` **in an MHD run** — no effect on MHD — that option is the
   hybrid one; MHD uses ``nu``.
 * ``nu > 0`` **without** ``hall=True`` — the run stops with

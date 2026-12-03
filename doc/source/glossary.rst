@@ -317,7 +317,7 @@ Running and code
    permutation
    build permutation
       One compiled combination of compile-time options (dimension,
-      interpolation order, MHD scheme). Each
+      interpolation order, MHD ghost width). Each
       permutation is a separate Python module, listed in
       :src:`res/sim/all.txt`. See :doc:`/dev/python_to_cpp`.
 

@@ -33,7 +33,6 @@ namespace PHARE::pydata
 
 auto static constexpr resolve_simulator_options()
 {
-    using namespace PHARE::MHDOpts;
     return SimOpts{PHARE_SIM_STR};
 }
 

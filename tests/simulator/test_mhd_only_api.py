@@ -37,6 +37,10 @@ schemes_1d = [
 ]
 
 
+def mhd_width(reconstruction):
+    return 4 if reconstruction in ("WENOZ", "MP5") else 2
+
+
 def mhd_simulation(**kwargs):
     ph.global_vars.sim = None
     return ph.Simulation(
@@ -45,8 +49,8 @@ def mhd_simulation(**kwargs):
         cells=cells,
         dl=dl,
         model_options=["MHDModel"],
-        reconstruction=reconstruction.capitalize(),
-        limiter="VanLeer",
+        reconstruction=kwargs.pop("reconstruction", reconstruction.capitalize()),
+        limiter=kwargs.pop("limiter", "VanLeer"),
         riemann=kwargs.pop("riemann", "Rusanov"),
         mhd_timestepper="TVDRK2",
         **kwargs,
@@ -91,10 +95,60 @@ class MHDOnlyAPITest(unittest.TestCase):
                 mhd_simulation(refined_particle_nbr=nbr)
 
     def test_permutation_line(self):
-        self.assertEqual(permutation_line(mhd_simulation()), "1,Linear,VanLeer")
-        self.assertEqual(
-            permutation_line(mhd_simulation(riemann="hll")), "1,Linear,VanLeer"
+        self.assertEqual(permutation_line(mhd_simulation()), "1,mhd2")
+        self.assertEqual(permutation_line(mhd_simulation(riemann="hll")), "1,mhd2")
+        for reconstruction, limiter in schemes_1d:
+            width = mhd_width(reconstruction)
+            self.assertEqual(
+                permutation_line(
+                    mhd_simulation(reconstruction=reconstruction, limiter=limiter)
+                ),
+                f"1,mhd{width}",
+            )
+
+        ph.global_vars.sim = None
+        coupled = ph.Simulation(
+            time_step=0.001,
+            time_step_nbr=1,
+            cells=(cells, cells),
+            dl=(dl, dl),
+            interp_order=1,
+            model_options=["MHDModel"],
+            reconstruction="WENOZ",
+            limiter="None",
+            riemann="Rusanov",
+            mhd_timestepper="TVDRK2",
         )
+        self.assertEqual(permutation_line(coupled), "2,1,mhd4")
+        self.assertEqual(simulator_id(coupled), "2_1_mhd4")
+
+    def test_scheme_names_are_case_insensitive(self):
+        for reconstruction, limiter, canonical in [
+            ("linear", "vanleer", ("Linear", "VanLeer")),
+            ("LINEAR", "MINMOD", ("Linear", "MinMod")),
+            ("constant", "NONE", ("Constant", "None")),
+            ("Weno3", "none", ("WENO3", "None")),
+            ("wenoz", "None", ("WENOZ", "None")),
+            ("mp5", "none", ("MP5", "None")),
+        ]:
+            sim = mhd_simulation(reconstruction=reconstruction, limiter=limiter)
+            self.assertEqual((sim.reconstruction, sim.limiter), canonical)
+        self.assertEqual(
+            permutation_line(mhd_simulation(reconstruction="constant", limiter="none")),
+            "1,mhd2",
+        )
+
+    def test_invalid_pairs_raise(self):
+        for reconstruction, limiter in [
+            ("Linear", "None"),
+            ("WENOZ", "VanLeer"),
+            ("WENO7", "None"),
+        ]:
+            with self.subTest(reconstruction=reconstruction, limiter=limiter):
+                with self.assertRaisesRegex(
+                    ValueError, "invalid .reconstruction, limiter"
+                ):
+                    mhd_simulation(reconstruction=reconstruction, limiter=limiter)
 
     def test_riemann_names_are_case_insensitive(self):
         for riemann, canonical in [
@@ -168,14 +222,14 @@ class MHDOnlyThroughTestHelperTest(SimulatorTest):
         sim = self.mhd_simulation()
         self.assertEqual(sim.interp_order, 0)  # internal, C++-facing value
         self.assertEqual(sim.refined_particle_nbr, 0)
-        self.assertEqual(simulator_id(sim), "1_Linear_VanLeer")
+        self.assertEqual(simulator_id(sim), "1_mhd2")
 
     def test_hall_is_not_in_the_permutation_line(self):
         self.assertEqual(
             permutation_line(self.mhd_simulation(hall=True)),
             permutation_line(self.mhd_simulation(hall=False)),
         )
-        self.assertEqual(permutation_line(self.mhd_simulation()), "1,Linear,VanLeer")
+        self.assertEqual(permutation_line(self.mhd_simulation()), "1,mhd2")
 
     def test_hyper_resistivity_without_hall_is_rejected(self):
         sim = self.mhd_simulation(hall=False, nu=0.02, hyper_mode="constant")
@@ -282,6 +336,11 @@ class MHDOnlyThroughTestHelperTest(SimulatorTest):
                         for patch in patches:
                             for name, pd in patch.patch_datas.items():
                                 ng = pd.ghosts_nbr[0]
+                                self.assertEqual(
+                                    ng,
+                                    mhd_width(reconstruction),
+                                    f"{h5} {name} ghost width",
+                                )
                                 interior = pd.dataset[ng:-ng]
                                 interiors.append(interior)
                                 self.assertTrue(

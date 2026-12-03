@@ -269,7 +269,7 @@ def mhdGhostNbrFromReconstruction(reconstruction):
         "weno3": 2,
         "wenoz": 4,
         "mp5": 4,
-    }.get(reconstruction)
+    }.get(str(reconstruction).lower())
 
 
 class GridLayout:

@@ -1,3 +1,5 @@
+from pyphare.pharein.simulation import reconstruction_scheme
+
 from .dict_populator import DictPopulator
 
 
@@ -20,6 +22,11 @@ def _populate_algo(dp, sim):
     dp.add_double("simulation/algo/fv_method/hyper_resistivity", sim.nu)
     dp.add_double("simulation/algo/fv_method/heat_capacity_ratio", sim.gamma)
     dp.add_enum_int("simulation/algo/fv_method/hyper_mode", "HyperMode", sim.hyper_mode)
+    dp.add_enum_int(
+        "simulation/algo/fv_method/reconstruction",
+        "ReconstructionScheme",
+        reconstruction_scheme(sim.reconstruction, sim.limiter),
+    )
     dp.add_enum_int(
         "simulation/algo/fv_method/riemann", "RiemannSolverType", sim.riemann
     )

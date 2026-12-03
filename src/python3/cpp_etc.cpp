@@ -227,6 +227,14 @@ PYBIND11_MODULE(cpp_etc, m)
         .value("tvdrk3", MHDOpts::TimeIntegratorType::TVDRK3)
         .value("ssprk4_5", MHDOpts::TimeIntegratorType::SSPRK4_5);
 
+    py::enum_<MHDOpts::ReconstructionScheme>(m, "ReconstructionScheme")
+        .value("constant", MHDOpts::ReconstructionScheme::Constant)
+        .value("linear_vanleer", MHDOpts::ReconstructionScheme::LinearVanLeer)
+        .value("linear_minmod", MHDOpts::ReconstructionScheme::LinearMinMod)
+        .value("weno3", MHDOpts::ReconstructionScheme::WENO3)
+        .value("wenoz", MHDOpts::ReconstructionScheme::WENOZ)
+        .value("mp5", MHDOpts::ReconstructionScheme::MP5);
+
     py::enum_<MHDOpts::RiemannSolverType>(m, "RiemannSolverType")
         .value("rusanov", MHDOpts::RiemannSolverType::Rusanov)
         .value("hll", MHDOpts::RiemannSolverType::HLL)

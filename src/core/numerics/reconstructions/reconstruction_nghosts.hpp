@@ -8,43 +8,49 @@
 namespace PHARE::MHDOpts
 {
 
-// Compile-time mapping from ReconstructionType enum to stencil width (nghosts).
+// Compile-time mapping from ReconstructionScheme enum to stencil width (nghosts).
 // These values correspond to the nghosts member in each reconstruction class.
-template<ReconstructionType R>
+template<ReconstructionScheme S>
 struct ReconstructionNghosts;
 
 template<>
-struct ReconstructionNghosts<ReconstructionType::Constant>
+struct ReconstructionNghosts<ReconstructionScheme::Constant>
 {
     static constexpr std::uint32_t value = 1;
 };
 
 template<>
-struct ReconstructionNghosts<ReconstructionType::Linear>
+struct ReconstructionNghosts<ReconstructionScheme::LinearVanLeer>
 {
     static constexpr std::uint32_t value = 2;
 };
 
 template<>
-struct ReconstructionNghosts<ReconstructionType::WENO3>
+struct ReconstructionNghosts<ReconstructionScheme::LinearMinMod>
 {
     static constexpr std::uint32_t value = 2;
 };
 
 template<>
-struct ReconstructionNghosts<ReconstructionType::WENOZ>
+struct ReconstructionNghosts<ReconstructionScheme::WENO3>
+{
+    static constexpr std::uint32_t value = 2;
+};
+
+template<>
+struct ReconstructionNghosts<ReconstructionScheme::WENOZ>
 {
     static constexpr std::uint32_t value = 3;
 };
 
 template<>
-struct ReconstructionNghosts<ReconstructionType::MP5>
+struct ReconstructionNghosts<ReconstructionScheme::MP5>
 {
     static constexpr std::uint32_t value = 3;
 };
 
-template<ReconstructionType R>
-inline constexpr std::uint32_t reconstruction_nghosts_v = ReconstructionNghosts<R>::value;
+template<ReconstructionScheme S>
+inline constexpr std::uint32_t reconstruction_nghosts_v = ReconstructionNghosts<S>::value;
 
 } // namespace PHARE::MHDOpts
 

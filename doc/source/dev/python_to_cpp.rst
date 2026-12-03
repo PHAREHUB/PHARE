@@ -49,10 +49,11 @@ How it works
    stored as callable objects (``addInitFunction1D/2D/3D``) and called later
    from C++.
 #. **Python picks the compiled module.** The main options (dimension,
-   interpolation order, and the MHD scheme for MHD runs) give a module name
+   interpolation order, and for MHD runs the ghost width the reconstruction
+   needs) give a module name
    such as ``pybindlibs.cpp_1_1``
    (``simulator_id`` and ``cpp_lib``,
-   :src:`pyphare/pyphare/cpp/__init__.py#L8-L81`). Python imports it.
+   :src:`pyphare/pyphare/cpp/__init__.py#L8-L84`). Python imports it.
 #. **C++ builds the mesh hierarchy.** ``cpp_etc.make_hierarchy()`` calls
    ``PHARE::make_hierarchy`` (:src:`src/simulator/simulator_runtime.hpp#L51-L63`),
    which reads the dimension and the grid from the dictionary and creates the
@@ -71,24 +72,32 @@ One compiled module per combination of options
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Problem.** Dimension, interpolation order and the
-MHD scheme are template parameters: they fix the types of almost every C++
+MHD ghost width are template parameters: they fix the types of almost every C++
 object, so the compiler can produce fast loops. They cannot be chosen at run
 time.
 
 **Fix.** Each line of :src:`res/sim/all.txt` is one :term:`build
-permutation`. At build time, :src:`src/python3/CMakeLists.txt#L9-L66` turns
+permutation`. At build time, :src:`src/python3/CMakeLists.txt#L9-L68` turns
 each line into its own module, compiled from the same source file with the
 line as a macro (``PHARE_SIM_STR``). In that module,
 ``resolve_simulator_options()`` turns the macro into the ``SimOpts`` of the
-module (:src:`src/python3/cpp_simulator.hpp#L34-L38`). A line has 2 fields
-for a hybrid build (``dim,interp``), 3 for an MHD build
-(``dim,reconstruction,limiter``), 4 when it carries both. ``riemann``, ``hall`` and
+module (:src:`src/python3/cpp_simulator.hpp#L34-L37`). A line is
+``dim,interp`` for a hybrid build, ``dim,mhd<g>`` for an MHD build and
+``dim,interp,mhd<g>`` when it carries both, where ``g`` is the MHD field ghost
+width: 2 for the ``Constant``, ``Linear`` and ``WENO3`` reconstructions, 4 for ``WENOZ``
+and ``MP5``.
+``reconstruction``, ``limiter``, ``riemann``, ``hall`` and
 ``refined_particle_nbr`` are not part of the line: they are read at run time.
+Python validates the (``reconstruction``, ``limiter``) pair and writes it as one
+``ReconstructionScheme`` value under ``simulation/algo/fv_method/reconstruction``;
+``ComputeFluxes`` turns it and the Riemann solver into compile-time constants
+once per call (``Constexprifier``). A module compiles only the reconstructions
+of its ghost width, and refuses any other one with the list of those it has.
 
 **What you see when it is missing.** If the run needs a combination that was
 not built, ``cpp_lib`` raises ``ModuleNotFoundError`` with the exact line to
 add to ``res/sim/all.txt`` and the list of modules that exist
-(:src:`pyphare/pyphare/cpp/__init__.py#L55-L69`). Add the line, rebuild.
+(:src:`pyphare/pyphare/cpp/__init__.py#L64-L78`). Add the line, rebuild.
 
 The dictionary is a singleton
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -115,7 +124,7 @@ hierarchy and finds the simulator with ``makeSimulatorAtRuntime``
 (:src:`src/simulator/simulator_runtime.hpp#L19-L32`). That function loops
 over a fixed, short list of combinations compiled into the executable,
 ``phare_exe_default_simulators()``
-(:src:`src/simulator/simulator_def.hpp#L169-L184`): 1D, 2D and 3D, orders 1
+(:src:`src/simulator/simulator_def.hpp#L106-L117`): 1D, 2D and 3D, orders 1
 to 3, the default refined particle number, hybrid only. Use the Python
 ``Simulator`` for any other combination: for a run outside this list,
 ``makeSimulatorAtRuntime`` finds no simulator and returns an empty pointer.

@@ -49,19 +49,17 @@ struct SimOpts
 {
     std::size_t dimension    = 1;
     std::size_t interp_order = 1;
-
-    MHDOpts::ReconstructionType reconstruction_type = MHDOpts::ReconstructionType::MHDOff;
-    MHDOpts::SlopeLimiterType slope_limiter_type    = MHDOpts::SlopeLimiterType::MHDOff;
+    std::size_t mhd_ghosts   = 0;
 
     // derived — two independent axes, never one as the other's negation
     bool hybrid_enabled = interp_order > 0;
-    bool mhd_enabled    = reconstruction_type != MHDOpts::ReconstructionType::MHDOff;
+    bool mhd_enabled    = mhd_ghosts > 0;
 
-    // both MHD axes must agree on off-ness; a member fn keeps SimOpts an aggregate
-    constexpr bool mhd_axes_consistent() const
+    // MHD is off (0) or on with a field ghost width of 2 or 4; a member fn keeps SimOpts an
+    // aggregate
+    constexpr bool mhd_ghosts_valid() const
     {
-        bool const mhd_is_off = !mhd_enabled;
-        return mhd_is_off == (slope_limiter_type == MHDOpts::SlopeLimiterType::MHDOff);
+        return mhd_ghosts == 0 or mhd_ghosts == 2 or mhd_ghosts == 4;
     }
 
     static SimOpts FROM(initializer::PHAREDict const& dict);
@@ -72,31 +70,24 @@ SimOpts inline SimOpts::FROM(initializer::PHAREDict const& dict)
 {
     SimOpts static const defaults{};
 
-    auto const enum_from = [&](std::string const& key, auto const default_value) {
-        using Enum = decltype(default_value);
-        return static_cast<Enum>(cppdict::get_value(dict, key, static_cast<int>(default_value)));
+    auto const size_from = [&](std::string const& key, std::size_t const default_value) {
+        return static_cast<std::size_t>(
+            cppdict::get_value(dict, key, static_cast<int>(default_value)));
     };
 
-    auto const dimension = static_cast<std::size_t>(
-        cppdict::get_value(dict, "dimension", static_cast<int>(defaults.dimension)));
-    auto const interp_order = static_cast<std::size_t>(
-        cppdict::get_value(dict, "interp_order", static_cast<int>(defaults.interp_order)));
-
     return {
-        dimension,
-        interp_order,
-        enum_from("reconstruction", defaults.reconstruction_type),
-        enum_from("limiter", defaults.slope_limiter_type),
+        size_from("dimension", defaults.dimension),
+        size_from("interp_order", defaults.interp_order),
+        size_from("mhd_ghosts", defaults.mhd_ghosts),
     };
 }
 
 
 constexpr bool operator==(SimOpts const& lhs, SimOpts const& rhs)
 {
-    return lhs.dimension == rhs.dimension                         //
-           and lhs.interp_order == rhs.interp_order               //
-           and lhs.reconstruction_type == rhs.reconstruction_type //
-           and lhs.slope_limiter_type == rhs.slope_limiter_type;
+    return lhs.dimension == rhs.dimension           //
+           and lhs.interp_order == rhs.interp_order //
+           and lhs.mhd_ghosts == rhs.mhd_ghosts;
 }
 
 

@@ -58,9 +58,11 @@ What the build makes
 For speed, PHARE compiles a separate version of its core for each combination
 of a few settings that must be known at compile time: the number of dimensions,
 and, for hybrid runs, the interpolation order; for :term:`MHD`
-runs, the reconstruction and its slope limiter.
+runs, the number of ghost cells the reconstruction needs (2 for ``Constant``,
+``Linear`` and ``WENO3``, 4 for ``WENOZ`` and ``MP5``).
 The number of particles a particle is split into when it enters a finer mesh
-level, the Riemann solver and the Hall term are chosen at run time.
+level, the MHD reconstruction and slope limiter, the Riemann solver and the
+Hall term are chosen at run time.
 Each combination is one line of ``PHARE/res/sim/all.txt`` and one Python
 module in ``build/pybindlibs``. When you run a script, PHARE reads your
 ``Simulation`` settings and loads the matching module:
@@ -78,9 +80,10 @@ module in ``build/pybindlibs``. When you run a script, PHARE reads your
    * - ``2,1``
      - ``cpp_2_1``
      - 2D hybrid, ``interp_order=1``, any allowed ``refined_particle_nbr``
-   * - ``1,Linear,VanLeer``
-     - ``cpp_1_Linear_VanLeer``
-     - 1D MHD with that scheme, any Riemann solver, with or without the Hall term
+   * - ``1,mhd2``
+     - ``cpp_1_mhd2``
+     - 1D MHD with ``Constant``, ``Linear`` or ``WENO3``, any limiter and
+       Riemann solver, with or without the Hall term
 
 The default list covers 1D, 2D and 3D, and every combination used by PHARE's
 tests.
@@ -153,11 +156,13 @@ A debug build, to run PHARE in a debugger:
 Common mistakes
 ---------------
 
-* ``ModuleNotFoundError: No module named 'pybindlibs.cpp_1_Linear_VanLeer'``, followed by
-  ``This run needs the build permutation``, the line ``1,Linear,VanLeer`` and the list of
+* ``ModuleNotFoundError: No module named 'pybindlibs.cpp_2_mhd2'``, followed by
+  ``This run needs the build permutation``, the line ``2,mhd2`` and the list of
   what is built
-  — your script asks for a combination your build does not have. Either change
-  your settings to one in the list, or add the line (here ``1,Linear,VanLeer``) to your
+  — your script asks for a combination your build does not have (here a 2D MHD
+  run with ``Constant``, ``Linear`` or ``WENO3``, with a combinations file that
+  lists only ``2,mhd4``). Either change
+  your settings to one in the list, or add the line (here ``2,mhd2``) to your
   combinations file and rebuild.
 * ``ModuleNotFoundError: No module named 'pybindlibs'`` — Python does not find
   the build folder. Add it to ``PYTHONPATH``.

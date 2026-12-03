@@ -660,6 +660,33 @@ def check_mhd_terms(**kwargs):
 
 _riemann_solvers = {"rusanov": "Rusanov", "hll": "HLL", "hlld": "HLLD"}
 
+_reconstruction_schemes = {
+    ("Constant", "None"): "constant",
+    ("Linear", "VanLeer"): "linear_vanleer",
+    ("Linear", "MinMod"): "linear_minmod",
+    ("WENO3", "None"): "weno3",
+    ("WENOZ", "None"): "wenoz",
+    ("MP5", "None"): "mp5",
+}
+
+
+def reconstruction_scheme(reconstruction, limiter):
+    return _reconstruction_schemes[check_reconstruction(reconstruction, limiter)]
+
+
+def check_reconstruction(reconstruction, limiter):
+    canonical = {
+        (r.lower(), lim.lower()): (r, lim) for r, lim in _reconstruction_schemes
+    }
+    key = (str(reconstruction).lower(), str(limiter).lower())
+    if key not in canonical:
+        valid = ", ".join(f"({r!r}, {lim!r})" for r, lim in _reconstruction_schemes)
+        raise ValueError(
+            f"Error: invalid (reconstruction, limiter) pair ({reconstruction!r}, {limiter!r}),"
+            f" valid pairs (case-insensitive) are {valid}"
+        )
+    return canonical[key]
+
 
 def check_riemann_solver(riemann):
     if not riemann:
@@ -683,6 +710,7 @@ def check_mhd_parameters(**kwargs):
     mhd_timestepper = kwargs.get("mhd_timestepper", "")
 
     if mhd_timestepper:
+        reconstruction, limiter = check_reconstruction(reconstruction, limiter)
         riemann = check_riemann_solver(riemann)
 
     return reconstruction, limiter, riemann, mhd_timestepper
@@ -1168,15 +1196,15 @@ class Simulation:
         * **eta** (``float``), default=0.0, MHD resistivity.
         * **nu** (``float``), default=0.0, MHD hyper-resistivity.
         * **hall** (``bool``), default=False, whether the Hall term is included in the MHD Ohm's law.
-        * **reconstruction** (``str``), spatial reconstruction scheme used by the MHD finite-volume solver (e.g. "WENOZ").
-        * **limiter** (``str``), slope limiter used with the reconstruction scheme (e.g. "None").
+        * **reconstruction** (``str``), spatial reconstruction scheme used by the MHD finite-volume solver, one of "Constant", "Linear", "WENO3", "WENOZ", "MP5" (case-insensitive).
+        * **limiter** (``str``), slope limiter used with the reconstruction scheme: "VanLeer" or "MinMod" with "Linear", "None" with the others (case-insensitive).
         * **riemann** (``str``), Riemann solver used at cell interfaces, one of "Rusanov", "HLL", "HLLD" (case-insensitive).
         * **mhd_timestepper** (``str``), mandatory for an MHD simulation, time integration scheme for the MHD solver (e.g. "TVDRK3").
 
-        `reconstruction` and `limiter` select which pre-compiled MHD module is loaded, so
-        their combination must be one that was built (see ``res/sim/all.txt``).
-        `riemann` and `hall` are runtime options: any MHD module runs every Riemann solver,
-        with or without the Hall term.
+        `reconstruction`, `limiter`, `riemann` and `hall` are runtime options. The ghost width
+        the reconstruction needs (2 for "Constant", "Linear" and "WENO3", 4 for "WENOZ" and
+        "MP5") selects which pre-compiled MHD module is loaded, so a module of that width must be
+        built (see ``res/sim/all.txt``).
 
     Misc:
 

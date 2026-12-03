@@ -17,16 +17,13 @@
 namespace PHARE::core
 {
 
-constexpr SimOpts mhdOpts(std::size_t dim, MHDOpts::ReconstructionType reconstruction)
+constexpr SimOpts mhdOpts(std::size_t dim, std::size_t ghosts)
 {
-    return SimOpts{dim, 0, reconstruction, MHDOpts::SlopeLimiterType::None};
+    return SimOpts{dim, 0, ghosts};
 }
 
-constexpr auto Constant = MHDOpts::ReconstructionType::Constant;
-constexpr auto WENOZ    = MHDOpts::ReconstructionType::WENOZ;
-
-static_assert(mhdOpts(1, Constant).mhd_axes_consistent());
-static_assert(mhdOpts(1, WENOZ).mhd_axes_consistent());
+static_assert(mhdOpts(1, 2).mhd_ghosts_valid());
+static_assert(mhdOpts(1, 4).mhd_ghosts_valid());
 
 
 template<std::size_t dim, std::size_t interp>
@@ -46,10 +43,10 @@ struct HybridParam
     }
 };
 
-template<std::size_t dim, MHDOpts::ReconstructionType reconstruction>
+template<std::size_t dim, std::size_t ghosts>
 struct MHDParam
 {
-    using Model = PHARE_Types<mhdOpts(dim, reconstruction)>::MHD;
+    using Model = PHARE_Types<mhdOpts(dim, ghosts)>::MHD;
 
     static constexpr bool is_mhd      = true;
     static constexpr auto nodalScalar = MHDQuantity::Scalar::ScalarAllPrimal;
@@ -367,16 +364,15 @@ struct DifferentialOperators : public ::testing::Test
 };
 
 using DifferentialOperatorsParams
-    = ::testing::Types<HybridParam<1, 1>, HybridParam<1, 3>, MHDParam<1, Constant>,
-                       MHDParam<1, WENOZ>, HybridParam<2, 1>, HybridParam<2, 3>,
-                       MHDParam<2, Constant>, MHDParam<2, WENOZ>, HybridParam<3, 1>,
-                       HybridParam<3, 3>, MHDParam<3, Constant>, MHDParam<3, WENOZ>>;
+    = ::testing::Types<HybridParam<1, 1>, HybridParam<1, 3>, MHDParam<1, 2>, MHDParam<1, 4>,
+                       HybridParam<2, 1>, HybridParam<2, 3>, MHDParam<2, 2>, MHDParam<2, 4>,
+                       HybridParam<3, 1>, HybridParam<3, 3>, MHDParam<3, 2>, MHDParam<3, 4>>;
 
 TYPED_TEST_SUITE(DifferentialOperators, DifferentialOperatorsParams);
 
-using LowDimParams = ::testing::Types<HybridParam<1, 1>, HybridParam<1, 3>, MHDParam<1, Constant>,
-                                      MHDParam<1, WENOZ>, HybridParam<2, 1>, HybridParam<2, 3>,
-                                      MHDParam<2, Constant>, MHDParam<2, WENOZ>>;
+using LowDimParams
+    = ::testing::Types<HybridParam<1, 1>, HybridParam<1, 3>, MHDParam<1, 2>, MHDParam<1, 4>,
+                       HybridParam<2, 1>, HybridParam<2, 3>, MHDParam<2, 2>, MHDParam<2, 4>>;
 
 template<typename Param>
 struct NonSimulatedDirections : public DifferentialOperators<Param>

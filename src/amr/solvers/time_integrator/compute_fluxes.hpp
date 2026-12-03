@@ -6,6 +6,7 @@
 #include "core/models/options/mhd_options_def.hpp"
 #include "core/numerics/godunov_fluxes/godunov_fluxes.hpp"
 #include "core/numerics/godunov_fluxes/godunov_utils.hpp"
+#include "core/numerics/reconstructions/reconstruction_scheme.hpp"
 #include "core/numerics/constrained_transport/upwind_constrained_transport_utils.hpp"
 #include "core/utilities/meta/enum_meta.hpp"
 
@@ -26,13 +27,10 @@ class ComputeFluxes
 
     using Ampere_t = Dispatchers_t::Ampere_t;
 
-    using FVMethodInfo_t = core::GodunovInfo;
+    using FVMethodInfo_t             = core::GodunovInfo;
+    using ConstrainedTransportInfo_t = core::UpwindConstrainedTransportInfo;
 
-    template<typename T>
-    using Rec = FVMethodStrategies::template Rec<T>;
-
-    using ConstrainedTransport_t     = Dispatchers_t::template ConstrainedTransport_t<Rec>;
-    using ConstrainedTransportInfo_t = ConstrainedTransport_t::info_type;
+    using Scheme_t = FVMethodStrategies::Scheme_t;
 
     using NonIdealElectricField_t = Dispatchers_t::NonIdealElectricField_t;
     using NonIdealInfo_t          = NonIdealElectricField_t::info_type;
@@ -50,12 +48,21 @@ class ComputeFluxes
         return static_cast<MHDOpts::RiemannSolverType>(value);
     }
 
+    static Scheme_t schemeFrom_(PHARE::initializer::PHAREDict const& dict)
+    {
+        Scheme_t const scheme{
+            static_cast<MHDOpts::ReconstructionScheme>(dict["reconstruction"].template to<int>())};
+        core::ConstexprLift<Scheme_t>::lift(scheme);
+        return scheme;
+    }
+
 
 public:
     ComputeFluxes(PHARE::initializer::PHAREDict const& dict)
         : fVMethodInfo_{FVMethodInfo_t::FROM(dict["fv_method"])}
         , nonIdealInfo_{NonIdealInfo_t::FROM(dict["fv_method"])}
         , constrainedTransportInfo_{ConstrainedTransportInfo_t::FROM(dict["constrained_transport"])}
+        , scheme_{schemeFrom_(dict["fv_method"])}
         , riemann_{riemannFrom_(dict["fv_method"])}
         , to_primitive_gamma_{dict["to_primitive"]["heat_capacity_ratio"]}
         , to_conservative_gamma_{dict["to_conservative"]["heat_capacity_ratio"]}
@@ -78,19 +85,25 @@ public:
             NonIdealElectricField_t{level, model, nonIdealInfo_}(non_ideal_electric_state_, state);
         }
 
-        core::Constexprifier{riemann_}([&]<MHDOpts::RiemannSolverType riemann>() {
-            using FVMethod_t = Dispatchers_t::template FVMethod_t<
-                typename FVMethodStrategies::template strategy<riemann>>;
-            FVMethod_t{level, model, fVMethodInfo_}(ct_, non_ideal_electric_state_, state, fluxes);
-        });
+        core::Constexprifier{scheme_, riemann_}(
+            [&]<MHDOpts::ReconstructionScheme scheme, MHDOpts::RiemannSolverType riemann>() {
+                using FVMethod_t = Dispatchers_t::template FVMethod_t<
+                    typename FVMethodStrategies::template strategy<scheme, riemann>>;
+                FVMethod_t{level, model, fVMethodInfo_}(ct_, non_ideal_electric_state_, state,
+                                                        fluxes);
+            });
         TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.J);
 
         // unecessary if we decide to store both primitive and conservative variables
         ToConservativeConverter_t{level, model}(state, to_conservative_gamma_);
         TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.rhoV, state.Etot);
 
-        ConstrainedTransport_t{level, model,
-                               constrainedTransportInfo_}(ct_, non_ideal_electric_state_, state);
+        core::Constexprifier{scheme_}([&]<MHDOpts::ReconstructionScheme scheme>() {
+            using ConstrainedTransport_t = Dispatchers_t::template ConstrainedTransport_t<
+                core::ReconstructionOf<scheme>::template type>;
+            ConstrainedTransport_t{level, model, constrainedTransportInfo_}(
+                ct_, non_ideal_electric_state_, state);
+        });
 
         bc.fillElectricGhosts(state.E, level, newTime);
     }
@@ -111,6 +124,7 @@ private:
     FVMethodInfo_t fVMethodInfo_;
     NonIdealInfo_t nonIdealInfo_;
     ConstrainedTransportInfo_t constrainedTransportInfo_;
+    Scheme_t const scheme_;
     MHDOpts::RiemannSolverType const riemann_;
 
     core::UpwindConstrainedTransportState<VecField> ct_{};
