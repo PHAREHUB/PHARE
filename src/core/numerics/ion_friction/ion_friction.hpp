@@ -25,16 +25,26 @@ namespace PHARE::core
  *     F_s = eta q_s^2 n_e^2 / S (Ve - V_s),     S = sum_k q_k^2 n_k,
  *
  * with n_e = sum_k q_k n_k the charge density, Ve = (sum_k q_k F_k - J) / n_e the electron
- * velocity and V_s = F_s / n_s the bulk velocity of s. The ions of s are pushed with
+ * velocity and V_s = F_s / n_s the bulk velocity of s. Split the drift in a part common to all
+ * populations and the own drift of s relative to the mean ion velocity U = sum_k q_k F_k / n_e:
  *
- *     E_s = E + F_s / q_s = E - eta q_s [ kappa J + kappa (n_e V_s - sum_k q_k F_k) ],
+ *     Ve - V_s = -J / n_e - (V_s - U).
  *
- * kappa = n_e / S. With one population, kappa = 1/q and n_e V_s = q F: E_s = E - eta J.
+ * With the friction weight w = n_e / S, the ions of s are pushed with
+ *
+ *     E_s = E + F_s / q_s = E - eta q_s [ w J + w (n_e V_s - sum_k q_k F_k) ],
+ *                                         common   own drift of s (population term)
+ *
+ * With one population, w = 1/q and n_e V_s = q F: E_s = E - eta J.
  * The hyper-resistive term of Ohm's law is left in E (it stands for an electron viscosity).
  *
- * kappa and the population term are moments, defined on primal nodes; they are projected on the
+ * Notation: w is NOT the kappa of the derivation note (Calcul/Hybrid model derivation,
+ * hybrid_multi_ion), where kappa is the Coulomb constant of nu_es = kappa Z_s^2 n_s. With
+ * eta = m_e nu_tot / (n_e e^2) the two are related by kappa = eta e^2 w / m_e.
+ *
+ * w and the population term are moments, defined on primal nodes; they are projected on the
  * E components. J must be curl(B) at the same time as E (the solver passes curl of B average).
- * Where n_e = 0 there is no friction (kappa = 0); where n_s = 0 the population term is zero
+ * Where n_e = 0 there is no friction (w = 0); where n_s = 0 the population term is zero
  * (V_s taken as the mean ion velocity).
  *
  * J = curl B is not known on the outermost ghost layer of E (it needs B one node further). There
@@ -76,34 +86,35 @@ public:
     }
 
 
-    // kappa = n_e / sum_k q_k^2 n_k on every node, 0 where there is no ion. Not needed (left
-    // untouched) with a single population, see operator()
+    // friction weight w = n_e / sum_k q_k^2 n_k on every node, 0 where there is no ion. Not
+    // needed (left untouched) with a single population, see operator()
     template<typename Ions, typename Field>
-    void kappa(Ions const& ions, Field& kappa) const
+    void frictionWeight(Ions const& ions, Field& weight) const
     {
         if (ions.size() == 1)
             return;
-        kappa.zero();
+        weight.zero();
         for (auto const& pop : ions)
         {
             auto const q2 = pop.charge() * pop.charge();
             auto const& n = pop.particleDensity();
-            std::transform(std::begin(kappa), std::end(kappa), std::begin(n), std::begin(kappa),
+            std::transform(std::begin(weight), std::end(weight), std::begin(n), std::begin(weight),
                            [q2](auto const s, auto const ns) { return s + q2 * ns; });
         }
         auto const& ne = ions.chargeDensity();
-        std::transform(std::begin(ne), std::end(ne), std::begin(kappa), std::begin(kappa),
+        std::transform(std::begin(ne), std::end(ne), std::begin(weight), std::begin(weight),
                        [](auto const n_e, auto const s) { return s > 0 ? n_e / s : 0.; });
     }
 
 
     /* Es = E + F_s / q_s for the population pop, on the whole ghost box of E.
-     * kappa from kappa(), J = curl B on the ghost box of J shrunk by one, popTerm a primal
-     * scratch vector field (overwritten). Reads the moments of pop: call before they are reset.
-     * A single population feels E - eta J exactly: kappa, popTerm and the moments are not read.
+     * weight from frictionWeight(), J = curl B on the ghost box of J shrunk by one, popTerm a
+     * primal scratch vector field (overwritten). Reads the moments of pop: call before they are
+     * reset. A single population feels E - eta J exactly: weight, popTerm and the moments are not
+     * read.
      */
     template<typename Pop, typename Ions, typename Field, typename VecField>
-    void operator()(Pop const& pop, Ions const& ions, Field const& kappa, VecField const& J,
+    void operator()(Pop const& pop, Ions const& ions, Field const& weight, VecField const& J,
                     VecField& popTerm, VecField const& E, VecField& Es) const
     {
         if (ions.size() == 1)
@@ -114,26 +125,26 @@ public:
             return;
         }
 
-        populationTerm_(pop, ions, kappa, popTerm);
+        populationTerm_(pop, ions, weight, popTerm);
 
         auto const q = pop.charge();
-        correct_<Component::X, Scalar::Ex, Scalar::Vx>(q, kappa, J, popTerm, E, Es);
-        correct_<Component::Y, Scalar::Ey, Scalar::Vy>(q, kappa, J, popTerm, E, Es);
-        correct_<Component::Z, Scalar::Ez, Scalar::Vz>(q, kappa, J, popTerm, E, Es);
+        correct_<Component::X, Scalar::Ex, Scalar::Vx>(q, weight, J, popTerm, E, Es);
+        correct_<Component::Y, Scalar::Ey, Scalar::Vy>(q, weight, J, popTerm, E, Es);
+        correct_<Component::Z, Scalar::Ez, Scalar::Vz>(q, weight, J, popTerm, E, Es);
     }
 
 
 private:
-    // kappa (n_e V_s - sum_k q_k F_k) on every node, 0 where n_s = 0
+    // w (n_e V_s - sum_k q_k F_k) on every node, 0 where n_s = 0
     template<typename Pop, typename Ions, typename Field, typename VecField>
-    void populationTerm_(Pop const& pop, Ions const& ions, Field const& kappa,
+    void populationTerm_(Pop const& pop, Ions const& ions, Field const& weight,
                          VecField& popTerm) const
     {
         auto const& ns  = pop.particleDensity();
         auto const& ne  = ions.chargeDensity();
         auto const* nsp = ns.data();
         auto const* nep = ne.data();
-        auto const* kp  = kappa.data();
+        auto const* wp  = weight.data();
 
         for (auto const c : {Component::X, Component::Y, Component::Z})
         {
@@ -141,7 +152,7 @@ private:
             auto const* fq = ions.chargeFlux()(c).data();
             auto* out      = popTerm(c).data();
             for (std::size_t i = 0; i < ns.size(); ++i)
-                out[i] = nsp[i] > 0 ? kp[i] * (nep[i] * fs[i] / nsp[i] - fq[i]) : 0.;
+                out[i] = nsp[i] > 0 ? wp[i] * (nep[i] * fs[i] / nsp[i] - fq[i]) : 0.;
         }
     }
 
@@ -166,7 +177,7 @@ private:
 
 
     template<auto component, auto eQty, auto vQty, typename Field, typename VecField>
-    void correct_(double const q, Field const& kappa, VecField const& J, VecField const& popTerm,
+    void correct_(double const q, Field const& weight, VecField const& J, VecField const& popTerm,
                   VecField const& E, VecField& Es) const
     {
         auto const& Ec = E(component);
@@ -183,11 +194,11 @@ private:
             for (std::size_t d = 0; d < dimension; ++d)
                 clamped[d] = std::clamp(at[d], inner.lower[d], inner.upper[d]);
 
-            auto const kappaOnE = GridLayout::template project<Scalar::rho, eQty>(kappa, clamped);
-            auto const popOnE   = GridLayout::template project<vQty, eQty>(Pc, clamped);
+            auto const weightOnE = GridLayout::template project<Scalar::rho, eQty>(weight, clamped);
+            auto const popOnE    = GridLayout::template project<vQty, eQty>(Pc, clamped);
 
             auto const coef = etaAt_(Esc, ijk...) * q;
-            Esc(ijk...)     = Ec(ijk...) - coef * (kappaOnE * Jc(clamped.toArray()) + popOnE);
+            Esc(ijk...)     = Ec(ijk...) - coef * (weightOnE * Jc(clamped.toArray()) + popOnE);
         });
     }
 
