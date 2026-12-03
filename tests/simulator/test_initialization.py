@@ -290,10 +290,26 @@ class InitializationTest(SimulatorTest):
         else:
             invalid = [dict(az=fn, bx=fn), dict(ax=fn, by=fn), dict(az=fn, bz=fn)]
 
-        for model in (ph.MaxwellianFluidModel, ph.MHDModel):
+        mhd_args = dict(
+            time_step=0.001,
+            time_step_nbr=1,
+            cells=[20] * dim,
+            dl=[0.05] * dim,
+            model_options=["MHDModel"],
+            reconstruction="Linear",
+            limiter="VanLeer",
+            riemann="Rusanov",
+            mhd_timestepper="TVDRK2",
+        )
+        models = (
+            (ph.MaxwellianFluidModel, basicSimulatorArgs(dim, 1)),
+            (ph.MHDModel, mhd_args),
+        )
+
+        for model, simulation_args in models:
             for magnetic in invalid:
                 ph.global_vars.sim = None
-                ph.Simulation(**basicSimulatorArgs(dim, 1))
+                ph.Simulation(**simulation_args)
                 with self.assertRaises(ValueError, msg=f"{model.__name__} {magnetic}"):
                     model(**magnetic)
         ph.global_vars.sim = None
