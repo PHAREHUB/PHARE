@@ -247,6 +247,16 @@ namespace amr
 
 
 
+        void removeLevel(int const levelNumber) override
+        {
+            sameLevelBuiltOn_.erase(levelNumber);
+            interLevelBuiltOn_.erase(levelNumber);
+            removeInterLevelSchedules_(levelNumber);
+            removeSameLevelSchedules_(levelNumber);
+        }
+
+
+
         /**
          * @brief regrid performs the regriding communications for Hybrid to Hybrid messengers
          , all quantities that are in initialization refiners need to be regridded
@@ -753,6 +763,21 @@ namespace amr
             chargeDensitySynchronizers_.removeLevel(levelNumber);
             ionChargeFluxSynchronizers_.removeLevel(levelNumber);
             refluxSchedules.erase(levelNumber);
+        }
+
+        // what buildSameLevelSchedules_ made for a level other than the root
+        void removeSameLevelSchedules_(int const levelNumber)
+        {
+            levelGhostOwnership_.erase(levelNumber);
+            magPatchGhostsRefineSchedules.erase(levelNumber);
+            elecPatchGhostsRefineSchedules.erase(levelNumber);
+            patchGhostRefluxedSchedules.erase(levelNumber);
+            domainGhostPartRefiners_.removeLevel(levelNumber);
+            chargeDensityPatchGhostsRefiners_.removeLevel(levelNumber);
+            for (auto& refiner : popFluxBorderSumRefiners_)
+                refiner.removeLevel(levelNumber);
+            for (auto& refiner : popDensityBorderSumRefiners_)
+                refiner.removeLevel(levelNumber);
         }
 
         // Select the field-refinement operators once at construction. The composite runtime

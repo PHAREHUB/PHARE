@@ -1,2 +1,3 @@
 add_subdirectory(composite_refine_patch_strategy)
 add_subdirectory(mhd_regrid)
+add_subdirectory(level_release)

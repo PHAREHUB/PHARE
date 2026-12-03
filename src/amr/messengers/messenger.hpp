@@ -129,6 +129,12 @@ namespace amr
          */
         virtual void onHierarchyChanged(hierarchy_ptr const& hierarchy, int const levelNumber) = 0;
 
+        /**
+         * @brief removeLevel drops what the messenger holds for levelNumber, a level SAMRAI
+         * removed. Its schedules hold that level, and the coarser levels they read, alive.
+         */
+        virtual void removeLevel(int const levelNumber) = 0;
+
 
 
         /**
