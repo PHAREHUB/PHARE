@@ -7,13 +7,15 @@
 #include <cmath>
 #include <cstdint>
 
-enum class OhmTerms { ideal, hyper_constant, hyper_spatial };
+enum class OhmTerms { ideal, resistive, hyper_constant, hyper_spatial };
 
 PHARE::core::OhmInfo ohm_info(OhmTerms const terms)
 {
     using PHARE::core::HyperMode;
     if (terms == OhmTerms::ideal)
         return {/*eta=*/0., /*nu=*/0., HyperMode::constant};
+    if (terms == OhmTerms::resistive)
+        return {/*eta=*/1., /*nu=*/0., HyperMode::constant};
     if (terms == OhmTerms::hyper_constant)
         return {/*eta=*/1., /*nu=*/0.01, HyperMode::constant};
     return {/*eta=*/1., /*nu=*/0.01, HyperMode::spatial};
@@ -70,6 +72,10 @@ void ohm(benchmark::State& state)
 
 #define PHARE_OHM_CASES(dim, small, large)                                                         \
     BENCHMARK_TEMPLATE(ohm, dim, OhmTerms::ideal)                                                  \
+        ->Arg(small)                                                                               \
+        ->Arg(large)                                                                               \
+        ->Unit(benchmark::kMicrosecond);                                                           \
+    BENCHMARK_TEMPLATE(ohm, dim, OhmTerms::resistive)                                              \
         ->Arg(small)                                                                               \
         ->Arg(large)                                                                               \
         ->Unit(benchmark::kMicrosecond);                                                           \

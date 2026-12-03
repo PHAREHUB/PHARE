@@ -30,6 +30,19 @@ auto fixed_fma(T const v)
     return FixedFma<T>{v};
 }
 
+// a*b + c, fused wherever the target has FMA: same rounding in a vectorized loop and its scalar
+// remainder. For sums of more products, nest it: fixed_fma(e, f, fixed_fma(c, d, a*b))
+template<typename T>
+T fixed_fma(T const a, T const b, T const c)
+{
+#if defined(__FP_FAST_FMA) || defined(FP_FAST_FMA) || defined(__FMA__)
+    return std::fma(a, b, c);
+#else
+    // no FMA hardware: nothing to fuse, and std::fma would be a slow libm call
+    return a * b + c;
+#endif
+}
+
 template<typename T>
 auto operator-(FixedFma<T> const x)
 {
@@ -45,12 +58,7 @@ auto operator*(FixedFma<T> const x, FixedFma<T> const y)
 template<typename T>
 T operator+(FixedProduct<T> const l, FixedProduct<T> const r)
 {
-#if defined(__FP_FAST_FMA) || defined(FP_FAST_FMA) || defined(__FMA__)
-    return std::fma(r.a, r.b, l.a * l.b);
-#else
-    // no FMA hardware: nothing to fuse, and std::fma would be a slow libm call
-    return l.a * l.b + r.a * r.b;
-#endif
+    return fixed_fma(r.a, r.b, l.a * l.b);
 }
 
 } // namespace PHARE::core
