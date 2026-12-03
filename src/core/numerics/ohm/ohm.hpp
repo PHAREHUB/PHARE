@@ -173,6 +173,9 @@ private:
         constexpr auto fluxQty = Quantity::E()[static_cast<std::size_t>(fluxAxis)]; // E nodes
         constexpr auto eQty    = Quantity::E()[static_cast<std::size_t>(eAxis)];
 
+        // no fixed_fma here (#1611): every product that feeds a sum is scaled by an average
+        // weight (1/2, 1/4, 1/8), exact as a power of two, so however the compiler fuses
+        // products into FMAs the result is the same
         auto const& Bcomp          = B(bAxis);
         auto const& fluxComp       = G(fluxAxis);
         auto const fluxTimesBOverN = [&](auto const& bNode) {

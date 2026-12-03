@@ -5,6 +5,7 @@
 #include "core/numerics/interpolator/interpolator.hpp"
 #include "core/numerics/moments/moments.hpp"
 #include "core/numerics/moments/level_ghost_ownership.hpp"
+#include "core/utilities/logic.hpp"
 
 #include "amr/resources_manager/amr_utils.hpp"
 #include "mpi/mpi_utils.hpp"
@@ -227,6 +228,15 @@ private:
         double latest   = std::numeric_limits<double>::lowest();
 
         NO_DISCARD bool empty() const { return earliest > latest; }
+
+        void include(std::vector<double> const& times)
+        {
+            for (auto const time : times)
+            {
+                earliest = std::min(earliest, time);
+                latest   = std::max(latest, time);
+            }
+        }
     };
 
     static TimeRange localTimeRange_(auto& hierarchy, ResourcesManager& rm, Ions& ions)
@@ -234,12 +244,16 @@ private:
         TimeRange times;
         for (int ilvl = 0; ilvl < hierarchy.getNumberOfLevels(); ++ilvl)
             for (auto& patch : *hierarchy.getPatchLevel(ilvl))
-                for (auto const time : rm.getTimes(ions.chargeDensity(), *patch))
-                {
-                    times.earliest = std::min(times.earliest, time);
-                    times.latest   = std::max(times.latest, time);
-                }
+                if (holdsIons_(*patch, rm, ions))
+                    times.include(rm.getTimes(ions.chargeDensity(), *patch));
         return times;
+    }
+
+    // only the hybrid levels hold the ions: the MHD levels of a mixed hierarchy are skipped
+    static bool holdsIons_(SAMRAI::hier::Patch const& patch, ResourcesManager& rm, Ions& ions)
+    {
+        return core::all(rm.getIDs(ions.chargeDensity()),
+                         [&](int const id) { return patch.checkAllocated(id); });
     }
 
     // collective. mpi has no max for doubles: the max is minus the min of the opposites

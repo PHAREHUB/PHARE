@@ -22,12 +22,10 @@ from tests.simulator import SimulatorTest
 
 ph.NO_GUI()
 
-out = "phare_outputs/lazy_outputs"
 
-
-def config():
-    ph.global_vars.sim = None
-    sim = ph.Simulation(
+# test.simulation gives each run its own output folder
+def config(test):
+    sim = test.simulation(
         time_step=0.002,
         time_step_nbr=2,
         cells=[16, 16],
@@ -40,7 +38,7 @@ def config():
         strict=True,
         diag_options={
             "format": "phareh5",
-            "options": {"dir": out, "mode": "overwrite"},
+            "options": {"dir": "phare_outputs/lazy_outputs", "mode": "overwrite"},
         },
     )
 
@@ -81,7 +79,7 @@ class LazyOutputsTest(SimulatorTest):
     def test_elapsed_time_write_computes_the_flux(self):
         import h5py  # see doc/conventions.md section 2.1.1
 
-        sim, diag = config()
+        sim, diag = config(self)
         self.assertEqual(len(diag.write_timestamps), 0)
         self.simulator = Simulator(sim).setup()
         sleep(1)  # so that the wall-clock triggers have elapsed
@@ -102,6 +100,7 @@ class LazyOutputsTest(SimulatorTest):
                     lower = tuple(int(v) for v in patch.lower)
                     expected[(lvl, lower, c)] = np.asarray(patch.data)
 
+        out = sim.diag_options["options"]["dir"]
         h5 = h5py.File(os.path.join(out, h5_filename_from(diag)), "r")
         times = sorted(h5[h5_time_grp_key].keys(), key=float)
         self.assertEqual(len(times), 2, times)  # initial dump, and after the advance

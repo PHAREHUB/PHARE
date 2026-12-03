@@ -196,7 +196,7 @@ private:
     std::map<std::string, std::size_t> nextWrite_;
     std::map<std::string, std::size_t> nextWriteElapsed_;
     std::optional<double> requestedTime_; // by a diagnostic written at this dump
-    bool onStepGrid_ = false;
+    bool onStepGrid_     = false;
     bool lazySkipLogged_ = false;
 
     std::time_t const start_time_{mpi::unix_timestamp_now()};

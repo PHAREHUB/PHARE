@@ -407,9 +407,7 @@ namespace solver
             return std::runtime_error(
                 "Error - restart: the restart file does not contain data this version of PHARE "
                 "needs ("
-                + names
-                + " ). It was probably written by an earlier version; restart "
-                  "files written before #1577 (ion current on the E nodes) cannot be loaded.");
+                + names + " ). It was probably written by an earlier version of PHARE.");
         }
 
 
