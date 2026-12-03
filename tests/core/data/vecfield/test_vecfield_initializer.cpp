@@ -77,6 +77,20 @@ double by_fn(double x, double y, double z)
 }
 
 
+double cax_fn(double x, double y, double z)
+{
+    return std::cos(1.3 * y + 0.4 * z + 1.1 * x) + 0.2 * x * x * y;
+}
+double cay_fn(double x, double y, double z)
+{
+    return std::sin(0.9 * x - 0.5 * z + 1.7 * y) + 0.15 * x * z * y * y;
+}
+double caz_fn(double x, double y, double z)
+{
+    return 2.0 * std::sin(1.7 * x + 0.9 * z) * std::cos(0.8 * y) + 3.0 * x * z * z;
+}
+
+
 template<std::size_t dim, typename F>
 InitFunction<dim> make_fn(F f)
 {
@@ -302,6 +316,263 @@ struct MagneticFieldInitializerTest : public ::testing::Test
         return dict;
     }
 };
+
+
+template<typename Layout_, typename Quantity_, std::size_t dim_>
+struct LevelData
+{
+    using Scalar     = Quantity_::Scalar;
+    using Grid_t     = Grid<NdArrayVector<dim_, double>, Scalar>;
+    using Field_t    = Field<dim_, Scalar>;
+    using VecField_t = VecField<Field_t, Quantity_>;
+
+    LevelData(Layout_ const& l)
+        : layout{l}
+        , grids{Grid_t{"B_x", layout, Scalar::Bx, 0.}, Grid_t{"B_y", layout, Scalar::By, 0.},
+                Grid_t{"B_z", layout, Scalar::Bz, 0.}}
+        , B{"B", Quantity_::Vector::B}
+    {
+        for (std::size_t i = 0; i < 3; ++i)
+            B[i].setBuffer(&grids[i]);
+    }
+
+    LevelData(LevelData const&) = delete;
+
+    Layout_ layout;
+    std::array<Grid_t, 3> grids;
+    VecField_t B;
+};
+
+
+template<typename CaseT>
+struct SubEdgeMeanTest : public ::testing::Test
+{
+    static constexpr auto dim = CaseT::dim;
+    using Layout              = CaseT::Layout;
+    using Quantity            = CaseT::Quantity;
+    using Level               = LevelData<Layout, Quantity, dim>;
+    using Scalar              = Quantity::Scalar;
+
+    static Layout make_layout(int level)
+    {
+        double const f        = level == 0 ? 1. : 0.5;
+        std::uint32_t const n = level == 0 ? 1 : 2;
+        int const lo_f        = level == 0 ? 1 : 2;
+        if constexpr (dim == 2)
+            return {
+                {{0.1 * f, 0.2 * f}},
+                {{20 * n, 16 * n}},
+                {0.5, -0.3},
+                Box<int, 2>{{3 * lo_f, 5 * lo_f}, {22 * lo_f + (lo_f - 1), 20 * lo_f + (lo_f - 1)}},
+                level};
+        else
+            return {{{0.1 * f, 0.2 * f, 0.3 * f}},
+                    {{12 * n, 10 * n, 8 * n}},
+                    {0.5, -0.3, 0.2},
+                    Box<int, 3>{
+                        {3 * lo_f, 5 * lo_f, 1 * lo_f},
+                        {14 * lo_f + (lo_f - 1), 14 * lo_f + (lo_f - 1), 8 * lo_f + (lo_f - 1)}},
+                    level};
+    }
+
+    static PHAREDict dict(int finest_level)
+    {
+        PHAREDict d;
+        d["vector_potential"]["x_component"]  = make_fn<dim>(cax_fn);
+        d["vector_potential"]["y_component"]  = make_fn<dim>(cay_fn);
+        d["vector_potential"]["z_component"]  = make_fn<dim>(caz_fn);
+        d["vector_potential"]["finest_level"] = finest_level;
+        return d;
+    }
+
+    static std::unique_ptr<Level> init(int level, int finest_level)
+    {
+        auto data = std::make_unique<Level>(make_layout(level));
+        MagneticFieldInitializer<dim> initializer{dict(finest_level)};
+        initializer.initialize(data->B, data->layout);
+        return data;
+    }
+
+    static double max_divB(Level const& data)
+    {
+        auto const& layout = data.layout;
+        auto const idx     = layout.inverseMeshSize();
+        auto const range
+            = [&](Scalar qty, Direction dir) { return layout.ghostStartToEnd(qty, dir); };
+        auto const& Bx  = data.grids[0];
+        auto const& By  = data.grids[1];
+        auto const cx   = range(Scalar::Bz, Direction::X);
+        auto const cy   = range(Scalar::Bz, Direction::Y);
+        double max_divB = 0;
+        for (auto i = std::get<0>(cx); i <= std::get<1>(cx); ++i)
+            for (auto j = std::get<0>(cy); j <= std::get<1>(cy); ++j)
+            {
+                if constexpr (dim == 2)
+                {
+                    auto const d
+                        = idx[0] * (Bx(i + 1, j) - Bx(i, j)) + idx[1] * (By(i, j + 1) - By(i, j));
+                    max_divB = std::max(max_divB, std::abs(d));
+                }
+                else
+                {
+                    auto const& Bz = data.grids[2];
+                    auto const cz  = range(Scalar::Bx, Direction::Z);
+                    for (auto k = std::get<0>(cz); k <= std::get<1>(cz); ++k)
+                    {
+                        auto const d = idx[0] * (Bx(i + 1, j, k) - Bx(i, j, k))
+                                       + idx[1] * (By(i, j + 1, k) - By(i, j, k))
+                                       + idx[2] * (Bz(i, j, k + 1) - Bz(i, j, k));
+                        max_divB = std::max(max_divB, std::abs(d));
+                    }
+                }
+            }
+        return max_divB;
+    }
+
+    static double divB_tolerance(Level const& data)
+    {
+        auto const dl = data.layout.meshSize();
+        auto const h  = *std::min_element(dl.begin(), dl.end());
+        return 1e-12 * 60. / (h * h);
+    }
+
+    static double max_abs(Level const& data)
+    {
+        double m = 0;
+        for (auto const& g : data.grids)
+            for (std::size_t i = 0; i < g.size(); ++i)
+                m = std::max(m, std::abs(g.data()[i]));
+        return m;
+    }
+};
+
+using MHDCases = ::testing::Types<MHDCase<2>, MHDCase<3>>;
+TYPED_TEST_SUITE(SubEdgeMeanTest, MHDCases);
+
+
+TYPED_TEST(SubEdgeMeanTest, subEdgeMeansMakeCoarseFacesTheMeanOfFineFaces)
+{
+    constexpr auto dim = TestFixture::dim;
+    using Scalar       = TestFixture::Scalar;
+
+    auto const coarse = TestFixture::init(0, 1);
+    auto const fine   = TestFixture::init(1, 1);
+    auto const bmax   = TestFixture::max_abs(*coarse);
+    ASSERT_GT(bmax, 0.);
+
+    std::size_t checked = 0;
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        auto const qty = std::array{Scalar::Bx, Scalar::By, Scalar::Bz}[c];
+        auto const& Bc = coarse->grids[c];
+        auto const& Bf = fine->grids[c];
+
+        std::array<std::uint32_t, dim> ps{}, pe{}, pf{};
+        for (std::size_t d = 0; d < dim; ++d)
+        {
+            auto const dir = static_cast<Direction>(d);
+            ps[d]          = coarse->layout.physicalStartIndex(qty, dir);
+            pe[d]          = coarse->layout.physicalEndIndex(qty, dir);
+            pf[d]          = fine->layout.physicalStartIndex(qty, dir);
+        }
+
+        std::array<std::uint32_t, dim> lc = ps;
+        while (true)
+        {
+            double sum                    = 0;
+            std::size_t nbr               = 0;
+            std::size_t const nTangential = 1u << (c < dim ? dim - 1 : dim);
+            for (std::size_t sub = 0; sub < nTangential; ++sub)
+            {
+                std::array<std::uint32_t, dim> lf{};
+                std::size_t bit = 0;
+                for (std::size_t d = 0; d < dim; ++d)
+                {
+                    lf[d] = pf[d] + 2 * (lc[d] - ps[d]);
+                    if (d != c)
+                        lf[d] += (sub >> bit++) & 1u;
+                }
+                if constexpr (dim == 2)
+                    sum += Bf(lf[0], lf[1]);
+                else
+                    sum += Bf(lf[0], lf[1], lf[2]);
+                ++nbr;
+            }
+            double const coarseValue = [&] {
+                if constexpr (dim == 2)
+                    return Bc(lc[0], lc[1]);
+                else
+                    return Bc(lc[0], lc[1], lc[2]);
+            }();
+            EXPECT_NEAR(coarseValue, sum / static_cast<double>(nbr), 1e-12 * bmax)
+                << "B" << c << " at coarse local (" << lc[0] << "," << lc[1]
+                << (dim == 3 ? "," + std::to_string(lc[dim - 1]) : std::string{}) << ")";
+            ++checked;
+
+            std::size_t d = 0;
+            while (d < dim && ++lc[d] > pe[d])
+            {
+                lc[d] = ps[d];
+                ++d;
+            }
+            if (d == dim)
+                break;
+        }
+    }
+    EXPECT_GT(checked, 0u);
+}
+
+TYPED_TEST(SubEdgeMeanTest, subEdgeMeansKeepDivergenceFree)
+{
+    auto const coarse = TestFixture::init(0, 1);
+    auto const fine   = TestFixture::init(1, 1);
+    EXPECT_LE(TestFixture::max_divB(*coarse), TestFixture::divB_tolerance(*coarse));
+    EXPECT_LE(TestFixture::max_divB(*fine), TestFixture::divB_tolerance(*fine));
+}
+
+TYPED_TEST(SubEdgeMeanTest, finestLevelSamplesAtMidpoints)
+{
+    constexpr auto dim = TestFixture::dim;
+    using Level        = TestFixture::Level;
+    using Scalar       = TestFixture::Scalar;
+
+    auto const data = TestFixture::init(0, 0);
+
+    Level reference{TestFixture::make_layout(0)};
+    using Grid_t = Level::Grid_t;
+    std::array<Grid_t, 3> a{Grid_t{"Ax", data->layout, Scalar::Ex, 0.},
+                            Grid_t{"Ay", data->layout, Scalar::Ey, 0.},
+                            Grid_t{"Az", data->layout, Scalar::Ez, 0.}};
+    FieldUserFunctionInitializer::initialize(a[0], data->layout, make_fn<dim>(cax_fn));
+    FieldUserFunctionInitializer::initialize(a[1], data->layout, make_fn<dim>(cay_fn));
+    FieldUserFunctionInitializer::initialize(a[2], data->layout, make_fn<dim>(caz_fn));
+
+    using VecField_t = Level::VecField_t;
+    using Quantity   = TypeParam::Quantity;
+    VecField_t A{"A", Quantity::Vector::E};
+    for (std::size_t i = 0; i < 3; ++i)
+        A[i].setBuffer(&a[i]);
+    curlOnGhostBox(data->layout, A, reference.B);
+
+    for (std::size_t c = 0; c < 3; ++c)
+        for (std::size_t i = 0; i < reference.grids[c].size(); ++i)
+            EXPECT_EQ(data->grids[c].data()[i], reference.grids[c].data()[i])
+                << "B" << c << " flat index " << i;
+}
+
+TYPED_TEST(SubEdgeMeanTest, lonelyLevelZeroWithDeepHierarchy)
+{
+    auto const data = TestFixture::init(0, 2);
+    EXPECT_LE(TestFixture::max_divB(*data), TestFixture::divB_tolerance(*data));
+}
+
+TYPED_TEST(SubEdgeMeanTest, levelAboveFinestThrows)
+{
+    constexpr auto dim = TestFixture::dim;
+    typename TestFixture::Level data{TestFixture::make_layout(1)};
+    MagneticFieldInitializer<dim> initializer{TestFixture::dict(0)};
+    EXPECT_THROW(initializer.initialize(data.B, data.layout), std::runtime_error);
+}
 
 
 using Cases = ::testing::Types<HybridCase<2>, HybridCase<3>, MHDCase<2>, MHDCase<3>>;

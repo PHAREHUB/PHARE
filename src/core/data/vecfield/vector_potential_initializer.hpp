@@ -25,6 +25,7 @@ public:
         : potential_{dict["vector_potential"]["x_component"].template to<InitFn>(),
                      dict["vector_potential"]["y_component"].template to<InitFn>(),
                      dict["vector_potential"]["z_component"].template to<InitFn>()}
+        , finestLevel_{read_finest_level_(dict)}
         , direct_{read_optional_(dict, "x_component"), read_optional_(dict, "y_component"),
                   read_optional_(dict, "z_component")}
     {
@@ -35,8 +36,17 @@ public:
     template<typename VecField, typename GridLayout>
     void potential(VecField& A, GridLayout const& layout) const
     {
+        auto const level = layout.levelNumber();
+        if (level > finestLevel_)
+            throw std::runtime_error("VectorPotentialInitializer: level above finest_level");
+
+        std::size_t const m = std::size_t{1} << (finestLevel_ - level);
+
         for (std::size_t c = 0; c < 3; ++c)
-            FieldUserFunctionInitializer::initialize(A[c], layout, potential_[c]);
+            if (c < dimension)
+                FieldUserFunctionInitializer::initializeAsMean(A[c], layout, potential_[c], c, m);
+            else
+                FieldUserFunctionInitializer::initialize(A[c], layout, potential_[c]);
     }
 
     template<typename VecField, typename GridLayout>
@@ -79,7 +89,15 @@ private:
         return dict[key].template to<InitFn>();
     }
 
+    static int read_finest_level_(initializer::PHAREDict const& dict)
+    {
+        if (!dict["vector_potential"].contains("finest_level"))
+            return 0;
+        return dict["vector_potential"]["finest_level"].template to<int>();
+    }
+
     std::array<InitFn, 3> potential_;
+    int finestLevel_;
     std::array<std::optional<InitFn>, 3> direct_;
 };
 
