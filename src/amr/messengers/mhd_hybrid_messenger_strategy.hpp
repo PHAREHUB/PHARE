@@ -61,11 +61,30 @@ namespace PHARE
 {
 namespace amr
 {
+    /**
+     * @brief What the ion part of the mass, momentum and energy fluxes handed back to the MHD
+     * level is built from, on the faces of the border of the first hybrid level:
+     * - moments: the ion moments deposited at the substep ends (core::fluidFluxFromMoments);
+     * - crossingsMass: the mass flux from the particles crossing the border during the substeps
+     *   (core::BoundaryCrossings), momentum and energy as with moments;
+     * - crossings: the mass, the ion momentum (bulk and pressure) and the ion kinetic energy
+     *   (bulk, enthalpy and heat flux) the crossing particles carry.
+     * The field parts (electron pressure, magnetic stress, electron enthalpy flux, Poynting
+     * flux) are those of moments in every case, and so are the faces inside the level.
+     */
+    enum class BoundaryFlux { moments, crossingsMass, crossings };
+
+
     //! what the messenger between the last MHD level and the first hybrid level needs to know of
-    //! the MHD solver
+    //! the MHD solver and of the coupling
     struct MHDHybridConfig
     {
         bool mhdHall = false; //!< the MHD levels solve Hall MHD
+
+        //! simulation/algo/coupling/boundary_flux: "moments", "crossings_mass" or "crossings"
+        BoundaryFlux boundaryFlux = BoundaryFlux::moments;
+        //! simulation/algo/coupling/crossing_velocity: "held" or "centred"
+        core::CrossingVelocity crossingVelocity = core::CrossingVelocity::held;
 
         //! the resistivities of the Ohm's law of the hybrid levels (simulation/algo/ohm)
         double hybridEta             = 0.;
@@ -80,10 +99,36 @@ namespace amr
             bool const hasOhm = simulation.contains("algo") and simulation["algo"].contains("ohm");
             auto const ohm    = hasOhm ? core::OhmInfo::FROM(simulation["algo"]["ohm"])
                                        : core::OhmInfo{0., 0., core::HyperMode::constant};
-            return {.mhdHall   = cppdict::get_value(dict, "simulation/algo/fv_method/hall", false),
-                    .hybridEta = ohm.eta,
-                    .hybridNu  = ohm.nu,
-                    .hybridNuMode = ohm.hyper_mode};
+            auto const boundaryFlux = cppdict::get_value(
+                dict, "simulation/algo/coupling/boundary_flux", std::string{"moments"});
+            auto const crossingVelocity = cppdict::get_value(
+                dict, "simulation/algo/coupling/crossing_velocity", std::string{"held"});
+            return {.mhdHall = cppdict::get_value(dict, "simulation/algo/fv_method/hall", false),
+                    .boundaryFlux     = boundaryFluxFrom(boundaryFlux),
+                    .crossingVelocity = crossingVelocityFrom(crossingVelocity),
+                    .hybridEta        = ohm.eta,
+                    .hybridNu         = ohm.nu,
+                    .hybridNuMode     = ohm.hyper_mode};
+        }
+
+        static BoundaryFlux boundaryFluxFrom(std::string const& name)
+        {
+            if (name == "moments")
+                return BoundaryFlux::moments;
+            if (name == "crossings_mass")
+                return BoundaryFlux::crossingsMass;
+            if (name == "crossings")
+                return BoundaryFlux::crossings;
+            throw std::runtime_error("MHD-hybrid coupling: unknown boundary_flux " + name);
+        }
+
+        static core::CrossingVelocity crossingVelocityFrom(std::string const& name)
+        {
+            if (name == "held")
+                return core::CrossingVelocity::held;
+            if (name == "centred")
+                return core::CrossingVelocity::centred;
+            throw std::runtime_error("MHD-hybrid coupling: unknown crossing_velocity " + name);
         }
     };
 
@@ -170,6 +215,7 @@ namespace amr
         using SpawnStrategy = MHDHybridSpawnPatchStrategy<MHDModel, HybridModel>;
         using MHDStateT     = MHDModel::state_type;
         using MHDFluxes     = core::AllFluxes<MHDField, MHDVecField>;
+        using Crossings     = HybridMessengerStrategy<HybridModel>::Crossings;
 
         static constexpr std::size_t dimension   = GridLayoutT::dimension;
         static constexpr std::size_t interpOrder = GridLayoutT::options.interp_order;
@@ -198,6 +244,8 @@ namespace amr
             , firstLevel_{firstLevel}
             , mhdHall_{config.mhdHall}
             , hybridOhm_{config.hybridOhm()}
+            , boundaryFlux_{config.boundaryFlux}
+            , crossingVelocity_{config.crossingVelocity}
             , electrons_{hybridModel.state.electrons}
             , rho_{mhdModel.state.rho.name(), core::MHDQuantity::Scalar::rho}
             , rhoV_{mhdModel.state.rhoV.name(), core::MHDQuantity::Vector::rhoV}
@@ -555,6 +603,7 @@ namespace amr
             hybridModel_        = &dynamic_cast<HybridModel&>(model);
             levelGhostsSwapped_ = false;
             startOfCoarseStep_  = true;
+            clearCrossings_();
         }
 
 
@@ -665,6 +714,8 @@ namespace amr
             auto& level = *hierarchy_->getPatchLevel(fineLevelNumber);
 
             accumulateFluxes_(model, level, syncTime);
+            if (boundaryFlux_ != BoundaryFlux::moments and !fluxInjection_)
+                addCrossingFluxes_(level);
             copyFaradaySumToMHD_(level);
 
             refluxSchedule_->coarsenData();
@@ -699,12 +750,68 @@ namespace amr
         {
             depositFluidMoments_(model, level, time);
             forEachFacePoint_(model, level,
-                              [&](auto const direction, auto const& face, auto const& /*mhdLocal*/,
+                              [&](auto const& /*patch*/, auto const direction, auto const& face,
+                                  auto const& /*mhdLocal*/,
                                   auto const& point) { fn(direction, face, point); });
         }
 
         //! for tests, see FluxInjection; an empty function restores the fluxes of the moments
         void setFluxInjection(FluxInjection injection) { fluxInjection_ = std::move(injection); }
+
+        //! the particles crossing the border of the level, unless the fluxes are the moments'
+        Crossings* boundaryCrossings(patch_t const& patch) override
+        {
+            if (boundaryFlux_ == BoundaryFlux::moments)
+                return nullptr;
+            auto& crossings    = crossings_[patch.getGlobalId()];
+            crossings.velocity = crossingVelocity_;
+            return &crossings;
+        }
+
+        BoundaryFlux boundaryFlux() const { return boundaryFlux_; }
+
+        //! for tests: fn(crossing) for each core::BoundaryCrossing the patches of this rank
+        //! counted since the start of the MHD step (the last one after its synchronization)
+        template<typename Fn>
+        void forEachBoundaryCrossing(Fn&& fn) const
+        {
+            for (auto const& [_, crossings] : crossings_)
+                for (auto const& crossing : crossings.crossings)
+                    fn(crossing);
+        }
+
+        //! for tests: the mass of the crossings no border face took (core::BoundaryCrossings)
+        double unattributedCrossingMass() const
+        {
+            double mass = 0;
+            for (auto const& [_, crossings] : crossings_)
+                mass += crossings.unattributed;
+            return mass;
+        }
+
+        /**
+         * @brief For tests: fn(direction, face, mass, momentum, energy) at each domain face of
+         * each patch of `level`, the fluxes handed back at the last reflux (the time averages
+         * over the MHD step the MHD level redid its step with), `face` its AMR index.
+         */
+        template<typename Fn>
+        void forEachHandedFlux(level_t& level, Fn&& fn)
+        {
+            for (auto& patch : mhdRM_->enumerate(level, *fluxSum_))
+            {
+                auto const layout = layoutFromPatch<MHDLayout>(*patch);
+                core::for_N<dimension>([&](auto const direction) {
+                    constexpr std::size_t d = direction;
+                    auto f                  = fluxOf_<d>(*fluxSum_);
+                    layout.domain_amr_lcl_idx(f.rho, [&](auto const& amr, auto const& local) {
+                        std::array<double, 3> momentum;
+                        for (std::size_t c = 0; c < 3; ++c)
+                            momentum[c] = f.rhoV(components_[c])(local);
+                        fn(d, amr, f.rho(local), momentum, f.Etot(local));
+                    });
+                });
+            }
+        }
 
         //! for tests: called in synchronize just before the moments of the hybrid level are
         //! deposited again, with the hybrid model and level
@@ -956,6 +1063,13 @@ namespace amr
                 levelGhostOwnership_.emplace(
                     patch->getGlobalId(),
                     makeLevelGhostOwnershipFor<GridLayoutT>(*patch, neighbors));
+
+            inLevelBoxes_.clear();
+            crossings_.clear();
+            auto const sameLevel = makeSameLevelNeighbors(*hierarchy, levelNumber);
+            for (auto const& patch : *level)
+                inLevelBoxes_.emplace(patch->getGlobalId(),
+                                      makeNonLevelGhostBoxFor<GridLayoutT>(*patch, sameLevel));
             PHARE_DEBUG_DO(checkLevelGhostOwnership<GridLayoutT>(
                                *hierarchy, *level, [&](auto const& patch) -> auto const& {
                                    return levelGhostOwnership_.at(patch.getGlobalId());
@@ -1452,6 +1566,7 @@ namespace amr
             afterPushCoarseTime_  = time;
             levelGhostsSwapped_   = true;
             startOfCoarseStep_    = true;
+            clearCrossings_();
         }
 
 
@@ -1676,7 +1791,7 @@ namespace amr
 
 
         /**
-         * @brief fn(direction, face, mhdLocal, point) at each face of each patch of `level`,
+         * @brief fn(patch, direction, face, mhdLocal, point) at each face of each patch of `level`,
          * from the deposited moments (depositFluidMoments_) and B: `direction` an integral
          * constant, `face` the AMR index of the face, mhdLocal its index local to the MHD layout,
          * point the core::HybridFluidPoint there, every quantity linearly interpolated from its
@@ -1712,7 +1827,7 @@ namespace amr
                         p.B            = toFace3_<HQ::Bx, HQ::By, HQ::Bz, d>(B, i);
                         p.J            = toFace3_<HQ::Jx, HQ::Jy, HQ::Jz, d>(depJ_, i);
                         p.Pe           = electrons_.pressureAt(p.ne);
-                        fn(direction, amr, local, p);
+                        fn(*patch, direction, amr, local, p);
                     });
                 });
             }
@@ -1748,10 +1863,13 @@ namespace amr
 
             depositFluidMoments_(model, level, time);
             forEachFacePoint_(model, level,
-                              [&](auto const direction, auto const& /*amr*/, auto const& local,
-                                  auto const& point) {
+                              [&](auto const& patch, auto const direction, auto const& amr,
+                                  auto const& local, auto const& point) {
                                   constexpr std::size_t d = direction;
-                                  auto const terms = core::fluidFluxFromMoments<d>(point, gamma_);
+                                  auto terms = core::fluidFluxFromMoments<d>(point, gamma_);
+                                  if (boundaryFlux_ != BoundaryFlux::moments
+                                      and onLevelBorder_<d>(patch.getGlobalId(), amr))
+                                      dropCrossingTerms_(terms);
                                   auto const momentum = terms.momentum();
                                   auto f              = fluxOf_<d>(pointFlux_);
                                   f.rho(local)        = terms.mass;
@@ -1759,6 +1877,81 @@ namespace amr
                                       f.rhoV(components_[c])(local) = momentum[c];
                                   f.Etot(local) = terms.energy();
                               });
+        }
+
+
+        void clearCrossings_()
+        {
+            for (auto& [_, crossings] : crossings_)
+                crossings.clear();
+        }
+
+
+        // the face of normal d and AMR index `face`, of the domain of the patch `id`, is on the
+        // border of the level: one of its two cells is in the level, the other is not
+        template<std::size_t d>
+        bool onLevelBorder_(SAMRAI::hier::GlobalId const& id, auto const& face) const
+        {
+            auto const& inLevel = inLevelBoxes_.at(id);
+            core::Point<int, dimension> above, below;
+            for (std::size_t i = 0; i < dimension; ++i)
+                above[i] = below[i] = face[i];
+            below[d] -= 1;
+            return core::isIn(above, inLevel) != core::isIn(below, inLevel);
+        }
+
+
+        // the terms of the fluxes the crossings give (addCrossingFluxes_) set to zero
+        void dropCrossingTerms_(core::FluidFluxTerms& terms) const
+        {
+            terms.mass = 0;
+            if (boundaryFlux_ != BoundaryFlux::crossings)
+                return;
+            terms.momentumBulk        = {};
+            terms.momentumIonPressure = {};
+            terms.energyKinetic       = 0;
+            terms.energyIonEnthalpy   = 0;
+        }
+
+
+        /**
+         * @brief Adds to the flux sums, on the border faces of the level, the fluxes of the
+         * particles that crossed them during the MHD step: a crossing of m w (w the weight, the
+         * density per particle) through a face of normal d moves m w dV, dV the cell volume,
+         * through dV / dl_d of face area over the duration dt of the step: m w dl_d / dt for the
+         * mass, times v for the momentum, times v^2 / 2 for the energy (crossings only). The
+         * kinetic energy of the ions crossing is their bulk kinetic energy, enthalpy and heat
+         * flux at once: (m/2) |v|^2 v_d = rho u^2/2 u_d + (P.u)_d + tr(P)/2 u_d + q_d with
+         * v = u + c, and tr(P)/2 = Pi/(gamma - 1) at gamma = 5/3, the MHD ion internal energy.
+         */
+        void addCrossingFluxes_(level_t& level)
+        {
+            double const dt = afterPushCoarseTime_ - beforePushCoarseTime_;
+            auto& sum       = *fluxSum_;
+            for (auto& patch : mhdRM_->enumerate(level, sum))
+            {
+                auto const it = crossings_.find(patch->getGlobalId());
+                if (it == crossings_.end())
+                    continue;
+                auto const layout = layoutFromPatch<MHDLayout>(*patch);
+                auto const dl     = layout.meshSize();
+                for (auto const& crossing : it->second.crossings)
+                    core::for_N<dimension>([&](auto const direction) {
+                        constexpr std::size_t d = direction;
+                        if (crossing.direction != d)
+                            return;
+                        auto f           = fluxOf_<d>(sum);
+                        auto const local = layout.AMRToLocal(crossing.face);
+                        double const m   = crossing.mass * dl[d] / dt;
+                        f.rho(local) += m;
+                        if (boundaryFlux_ != BoundaryFlux::crossings)
+                            return;
+                        auto const& v = crossing.v;
+                        for (std::size_t c = 0; c < 3; ++c)
+                            f.rhoV(components_[c])(local) += m * v[c];
+                        f.Etot(local) += 0.5 * m * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+                    });
+            }
         }
 
 
@@ -1974,6 +2167,8 @@ namespace amr
         int const firstLevel_;
         bool const mhdHall_;
         core::OhmInfo const hybridOhm_;
+        BoundaryFlux const boundaryFlux_;
+        core::CrossingVelocity const crossingVelocity_;
         ElectronsT const& electrons_; //!< the hybrid electron closure
 
         // the shadow: views of the MHD model's conserved state, allocated on this level
@@ -2060,6 +2255,11 @@ namespace amr
         SAMRAI::xfer::RefineAlgorithm domainParticlesCopy_;
 
         std::map<SAMRAI::hier::GlobalId, core::LevelGhostOwnership<dimension>> levelGhostOwnership_;
+        //! per patch, its box and the parts of its particle ghost box in the level (the
+        //! ion updater's, amr::makeNonLevelGhostBoxFor): a cell outside them is outside the level
+        std::map<SAMRAI::hier::GlobalId, std::vector<core::Box<int, dimension>>> inLevelBoxes_;
+        //! per patch, the particles crossing the border of the level since the MHD step start
+        std::map<SAMRAI::hier::GlobalId, Crossings> crossings_;
 
         // back to the MHD level
         MHDMessengerT* mhdMessenger_ = nullptr;
