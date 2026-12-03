@@ -461,7 +461,9 @@ namespace solver
          * getMaxFinerLevelDt. Therefore, getLevelDt only sets dt at t=0 on level 0.
          *
          * - adaptive mode: computes the level's stable dt on the initial state with
-         *   levelStableDt_. As a side effect, it updates the levelDts_ list.
+         *   levelStableDt_. As a side effect, it updates the levelDts_ list. When the hierarchy
+         *   has finer levels, synchronizeNewLevels recomputes it once coarser levels hold the
+         *   average of finer ones.
          * - constant mode: reads levelDts_, already filled by initializeLevelIntegrator.
          *
          * @param level the level SAMRAI has just created and initialized
@@ -531,8 +533,8 @@ namespace solver
 
         /**
          * @brief Return the level 0 stable dt at startup: the one getLevelDt computed while
-         * SAMRAI built the hierarchy, or computeStableDt on restart, where getLevelDt is not
-         * called.
+         * SAMRAI built the hierarchy, recomputed by synchronizeNewLevels on the averaged state if
+         * there are finer levels, or computeStableDt on restart, where getLevelDt is not called.
          */
         double initialStableDt(AMR_Types::hierarchy_t& hierarchy, double const time)
         {
@@ -748,10 +750,11 @@ namespace solver
             if (!initialTime)
                 return;
 
+            std::vector<bool> averaged(finestLevel + 1, false);
             for (auto ilvl = finestLevel; ilvl > coarsestLevel; --ilvl)
             {
                 auto const iCoarseLevel = ilvl - 1;
-                getMessengerWithCoarser_(ilvl).synchronizeInitialData(
+                averaged[iCoarseLevel]  = getMessengerWithCoarser_(ilvl).synchronizeInitialData(
                     hierarchy, *hierarchy->getPatchLevel(ilvl), getModel_(iCoarseLevel),
                     *hierarchy->getPatchLevel(iCoarseLevel), syncTime);
             }
@@ -759,6 +762,8 @@ namespace solver
             for (auto ilvl = coarsestLevel; ilvl <= finestLevel; ++ilvl)
                 getMessengerWithCoarser_(ilvl).refreshInitialLevel(
                     hierarchy, getModel_(ilvl), *hierarchy->getPatchLevel(ilvl), syncTime);
+
+            checkInitialLevels_(*hierarchy, coarsestLevel, finestLevel, syncTime, averaged);
         }
 
 
@@ -852,15 +857,7 @@ namespace solver
          */
         double levelStableDt_(int const iLevel, SAMRAI::hier::PatchLevel& level, double const time)
         {
-            auto const dt
-                = mpi::min(getSolver_(iLevel).computeStableDt(getModel_(iLevel), level, cfl_));
-            if (!(dt > 0))
-            {
-                std::ostringstream ss;
-                ss << std::setprecision(17) << "non-finite wave speed on level " << iLevel
-                   << " at t = " << time;
-                throw std::runtime_error(ss.str());
-            }
+            auto const dt = finiteStableDt_(iLevel, level, time, cfl_);
             if (iLevel == 0)
             {
                 if (std::isnan(firstLevel0Dt_))
@@ -888,6 +885,40 @@ namespace solver
                 }
             }
             return dt;
+        }
+
+
+        double finiteStableDt_(int const iLevel, SAMRAI::hier::PatchLevel& level, double const time,
+                               CFLNumbers const& cfl)
+        {
+            auto const dt
+                = mpi::min(getSolver_(iLevel).computeStableDt(getModel_(iLevel), level, cfl));
+            if (!(dt > 0))
+            {
+                std::ostringstream ss;
+                ss << std::setprecision(17) << "non-finite wave speed on level " << iLevel
+                   << " at t = " << time;
+                throw std::runtime_error(ss.str());
+            }
+            return dt;
+        }
+
+        void checkInitialLevels_(SAMRAI::hier::PatchHierarchy& hierarchy, int const coarsestLevel,
+                                 int const finestLevel, double const time,
+                                 std::vector<bool> const& averaged)
+        {
+            if (isAdaptive_)
+            {
+                if (coarsestLevel == 0)
+                    firstLevel0Dt_ = std::numeric_limits<double>::quiet_NaN();
+                for (auto ilvl = coarsestLevel; ilvl <= finestLevel; ++ilvl)
+                    levelDts_.at(ilvl) = levelStableDt_(ilvl, *hierarchy.getPatchLevel(ilvl), time);
+                return;
+            }
+
+            for (auto ilvl = coarsestLevel; ilvl <= finestLevel; ++ilvl)
+                if (averaged[ilvl])
+                    finiteStableDt_(ilvl, *hierarchy.getPatchLevel(ilvl), time, CFLNumbers{1., 1.});
         }
 
 

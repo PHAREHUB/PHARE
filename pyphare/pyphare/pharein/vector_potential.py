@@ -26,8 +26,9 @@ def magnetic_model_dict(ndim, defaulter, bx, by, bz, ax, ay, az):
     A mode: only components of B along non-simulated directions may be given directly
     (``bz`` in 2D, none in 3D), and ``bz`` excludes ``ax``/``ay`` in 2D since those
     feed Bz. Missing ``a*`` default to 0. Returns
-    ``{"vector_potential": {"ax", "ay", "az"}, "direct_b": {"z": bz}}``, ``direct_b``
-    being non-empty only for a 2D ``bz``.
+    ``{"vector_potential": {"ax", "ay", "az"}, "vector_potential_given": (...),
+    "direct_b": {"z": bz}}``, ``vector_potential_given`` listing the components of A
+    given by the user, ``direct_b`` being non-empty only for a 2D ``bz``.
     """
     a_given = {c: f is not None for c, f in zip(_components, (ax, ay, az))}
     b_given = {c: f is not None for c, f in zip(_components, (bx, by, bz))}
@@ -62,7 +63,11 @@ def magnetic_model_dict(ndim, defaulter, bx, by, bz, ax, ay, az):
         "az": defaulter(az, 0.0),
     }
     direct_b = {"z": defaulter(bz, 0.0)} if ndim == 2 and b_given["z"] else {}
-    return {"vector_potential": vector_potential, "direct_b": direct_b}
+    return {
+        "vector_potential": vector_potential,
+        "vector_potential_given": tuple(c for c in _components if a_given[c]),
+        "direct_b": direct_b,
+    }
 
 
 def populate_magnetic_initializer(dp, ndim, maginit_path, model_dict, finest_level=0):
@@ -81,6 +86,9 @@ def populate_magnetic_initializer(dp, ndim, maginit_path, model_dict, finest_lev
     vecpot_path = maginit_path + "vector_potential/"
     dp.add_int(vecpot_path + "finest_level", finest_level)
     for c in _components:
+        dp.add_bool(
+            vecpot_path + f"{c}_given", c in model_dict["vector_potential_given"]
+        )
         dp.add_init_function(
             ndim,
             vecpot_path + f"{c}_component",

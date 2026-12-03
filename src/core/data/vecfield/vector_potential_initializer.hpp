@@ -26,6 +26,7 @@ public:
                      dict["vector_potential"]["y_component"].template to<InitFn>(),
                      dict["vector_potential"]["z_component"].template to<InitFn>()}
         , finestLevel_{read_finest_level_(dict)}
+        , given_{read_given_(dict, "x"), read_given_(dict, "y"), read_given_(dict, "z")}
         , direct_z_{read_direct_z_(dict)}
     {
         if constexpr (dimension == 1)
@@ -66,7 +67,7 @@ private:
         std::size_t const m = std::size_t{1} << (finestLevel_ - level);
 
         for (std::size_t c = 0; c < 3; ++c)
-            if (c < dimension)
+            if (c < dimension && given_[c])
                 FieldUserFunctionInitializer::initializeAsMean(A[c], layout, potential_[c], c, m);
             else
                 FieldUserFunctionInitializer::initialize(A[c], layout, potential_[c]);
@@ -94,8 +95,17 @@ private:
         return dict["vector_potential"]["finest_level"].template to<int>();
     }
 
+    static bool read_given_(initializer::PHAREDict const& dict, std::string const& component)
+    {
+        auto const key = component + "_given";
+        if (!dict["vector_potential"].contains(key))
+            return true;
+        return dict["vector_potential"][key].template to<bool>();
+    }
+
     std::array<InitFn, 3> potential_;
     int finestLevel_;
+    std::array<bool, 3> given_;
     std::optional<InitFn> direct_z_;
 };
 

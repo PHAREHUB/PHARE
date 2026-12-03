@@ -388,13 +388,14 @@ namespace amr
             // quantities, the ghosts are filled in the end of the euler step anyways.
         }
 
-        void synchronizeInitialData(hierarchy_ptr const& hierarchy, level_t& fineLevel,
+        bool synchronizeInitialData(hierarchy_ptr const& hierarchy, level_t& fineLevel,
                                     IPhysicalModel&, level_t& coarseLevel, double const) override
         {
             initialCoarsenAlgo_
                 .createSchedule(hierarchy->getPatchLevel(coarseLevel.getLevelNumber()),
                                 hierarchy->getPatchLevel(fineLevel.getLevelNumber()))
                 ->coarsenData();
+            return true;
         }
 
         void refreshInitialLevel(hierarchy_ptr const& hierarchy, IPhysicalModel& model,

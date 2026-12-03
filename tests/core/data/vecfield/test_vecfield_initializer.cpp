@@ -14,6 +14,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <algorithm>
@@ -375,20 +376,24 @@ struct SubEdgeMeanTest : public ::testing::Test
                     level};
     }
 
-    static PHAREDict dict(int finest_level)
+    static PHAREDict dict(int finest_level, std::optional<bool> given = std::nullopt)
     {
         PHAREDict d;
         d["vector_potential"]["x_component"]  = make_fn<dim>(cax_fn);
         d["vector_potential"]["y_component"]  = make_fn<dim>(cay_fn);
         d["vector_potential"]["z_component"]  = make_fn<dim>(caz_fn);
         d["vector_potential"]["finest_level"] = finest_level;
+        if (given)
+            for (auto const c : {"x", "y", "z"})
+                d["vector_potential"][std::string{c} + "_given"] = *given;
         return d;
     }
 
-    static std::unique_ptr<Level> init(int level, int finest_level)
+    static std::unique_ptr<Level> init(int level, int finest_level,
+                                       std::optional<bool> given = std::nullopt)
     {
         auto data = std::make_unique<Level>(make_layout(level));
-        MagneticFieldInitializer<dim> initializer{dict(finest_level)};
+        MagneticFieldInitializer<dim> initializer{dict(finest_level, given)};
         initializer.initialize(data->B, data->layout);
         return data;
     }
@@ -558,6 +563,23 @@ TYPED_TEST(SubEdgeMeanTest, finestLevelSamplesAtMidpoints)
         for (std::size_t i = 0; i < reference.grids[c].size(); ++i)
             EXPECT_EQ(data->grids[c].data()[i], reference.grids[c].data()[i])
                 << "B" << c << " flat index " << i;
+}
+
+TYPED_TEST(SubEdgeMeanTest, componentsNotGivenAreSampledAtMidpoints)
+{
+    auto const sampled  = TestFixture::init(0, 0);
+    auto const notGiven = TestFixture::init(0, 2, false);
+    auto const given    = TestFixture::init(0, 2, true);
+
+    bool differs = false;
+    for (std::size_t c = 0; c < 3; ++c)
+        for (std::size_t i = 0; i < sampled->grids[c].size(); ++i)
+        {
+            EXPECT_EQ(notGiven->grids[c].data()[i], sampled->grids[c].data()[i])
+                << "B" << c << " flat index " << i;
+            differs = differs || given->grids[c].data()[i] != sampled->grids[c].data()[i];
+        }
+    EXPECT_TRUE(differs);
 }
 
 TYPED_TEST(SubEdgeMeanTest, lonelyLevelZeroWithDeepHierarchy)
