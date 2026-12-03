@@ -122,10 +122,7 @@ class MHDModel:
         should_validate = not any(
             [global_vars.sim.dry_run, global_vars.sim.is_from_restart()]
         )
-        self.validated = False
-        if should_validate:
-            self.validate(global_vars.sim)
-            self.validated = True
+        self.validated = should_validate and self.validate(global_vars.sim)
 
         self.validate_inflow_normal_b(global_vars.sim)
 
@@ -135,7 +132,7 @@ class MHDModel:
         """A mode only: periodicity of the curl of A and of the B components given
         directly (2D ``bz``)"""
         if "vector_potential" not in self.model_dict:
-            return
+            return False
 
         not_periodic = magnetic_non_periodic(sim, self.model_dict, atol)
         if not_periodic:
@@ -145,6 +142,7 @@ class MHDModel:
             )
             if sim.strict:
                 raise RuntimeError("Simulation is not periodic")
+        return True
 
     def validate_inflow_normal_b(self, sim, rtol=1e-6):
         domain = sim.simulation_domain()

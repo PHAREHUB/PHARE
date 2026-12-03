@@ -195,6 +195,17 @@ class TestSimulation(unittest.TestCase):
         with self.assertRaises(ValueError):
             MHDModel(az=lambda x, y: 0.7 * y - 1.0 * x)
 
+    def test_validated_only_when_periodicity_is_checked(self):
+        global_vars.sim = None
+        simulation.Simulation(
+            **self._mhd_kwargs(cells=(80, 40), domain_size=(10.0, 8.0))
+        )
+        self.assertTrue(MHDModel(az=lambda x, y: 0.5 * y - 1.0 * x).validated)
+
+        global_vars.sim = None
+        simulation.Simulation(**self._mhd_kwargs())
+        self.assertFalse(MHDModel(bx=lambda x: x).validated)
+
     def test_inflow_normal_b_checked_at_upper_face(self):
         global_vars.sim = None
         simulation.Simulation(
