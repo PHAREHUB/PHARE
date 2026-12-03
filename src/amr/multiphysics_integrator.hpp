@@ -377,31 +377,39 @@ namespace solver
             {
                 auto const& level = *hierarchy.getPatchLevel(ilvl);
                 for (auto const& [name, id] : getModel_(ilvl).restartPatchData())
-                {
-                    bool allocated = true;
-                    for (auto const& patch : level)
-                        if (!patch->checkAllocated(id))
-                            allocated = false;
-                    if (!allocated
-                        and std::find(missing.begin(), missing.end(), name) == missing.end())
+                    if (not allocatedOnWholeLevel_(level, id)
+                        and not core::containsValue(missing, name))
                         missing.push_back(name);
-                }
             }
 
             // decided on every rank: a rank throwing alone would leave the others waiting in the
             // next collective call
-            if (mpi::any(missing.size() > 0))
-            {
-                std::string names = missing.empty() ? " found missing on another rank" : "";
-                for (auto const& name : missing)
-                    names += " " + name;
-                throw std::runtime_error(
-                    "Error - restart: the restart file does not contain data this version of PHARE "
-                    "needs ("
-                    + names
-                    + " ). It was probably written by an earlier version; restart "
-                      "files written before #1577 (ion current on the E nodes) cannot be loaded.");
-            }
+            if (mpi::any(not missing.empty()))
+                throw restartLacksDataError_(missing);
+        }
+
+        // a range-for: SAMRAI's PatchLevel::Iterator has no iterator traits, so std::all_of does
+        // not compile on it with libstdc++ 13
+        static bool allocatedOnWholeLevel_(SAMRAI::hier::PatchLevel const& level, int const id)
+        {
+            for (auto const& patch : level)
+                if (not patch->checkAllocated(id))
+                    return false;
+            return true;
+        }
+
+        // `missing` is empty on a rank whose patches all hold the data
+        static std::runtime_error restartLacksDataError_(std::vector<std::string> const& missing)
+        {
+            std::string names = missing.empty() ? " found missing on another rank" : "";
+            for (auto const& name : missing)
+                names += " " + name;
+            return std::runtime_error(
+                "Error - restart: the restart file does not contain data this version of PHARE "
+                "needs ("
+                + names
+                + " ). It was probably written by an earlier version; restart "
+                  "files written before #1577 (ion current on the E nodes) cannot be loaded.");
         }
 
 

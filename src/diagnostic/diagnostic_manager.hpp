@@ -174,6 +174,22 @@ private:
     }
 
 
+    // the first dump_level that skips some quantities says so, once for the run
+    void logSkippedOnce_(std::vector<std::string> const& skipped, double const timeStamp)
+    {
+        if (skipped.empty() or lazySkipLogged_)
+            return;
+        std::string names;
+        for (auto const& quantity : skipped)
+            names += " " + quantity;
+        PHARE_LOG_LINE_STR("dump_level at t=" + std::to_string(timeStamp)
+                           + " (and later ones): not written, they are computed only when all "
+                             "levels are at the same time:"
+                           + names);
+        lazySkipLogged_ = true;
+    }
+
+
     std::vector<DiagnosticProperties> diagnostics_;
     std::unique_ptr<Writer> writer_;
     std::map<std::string, std::size_t> nextCompute_;
@@ -228,27 +244,16 @@ DiagnosticsManager<Writer>::addDiagDict(initializer::PHAREDict const& diagParams
 template<typename Writer>
 void DiagnosticsManager<Writer>::dump_level(std::size_t level, double timeStamp)
 {
-    std::vector<DiagnosticProperties*> activeDiagnostics;
-    std::string skipped;
-
+    std::vector<DiagnosticProperties*> writable;
+    std::vector<std::string> skipped;
     for (auto& diag : diagnostics_)
-    {
         if (isLazyFluidQuantity(diag))
-            skipped += " " + diag.quantity;
+            skipped.push_back(diag.quantity);
         else
-            activeDiagnostics.emplace_back(&diag);
-    }
+            writable.emplace_back(&diag);
 
-    if (!skipped.empty() and !lazySkipLogged_)
-    {
-        PHARE_LOG_LINE_STR("dump_level at t=" + std::to_string(timeStamp)
-                           + " (and later ones): not written, they are computed only when all "
-                             "levels are at the same time:"
-                           + skipped);
-        lazySkipLogged_ = true;
-    }
-
-    writer_->dump_level(level, activeDiagnostics, timeStamp);
+    logSkippedOnce_(skipped, timeStamp);
+    writer_->dump_level(level, writable, timeStamp);
 }
 
 

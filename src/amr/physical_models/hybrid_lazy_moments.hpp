@@ -14,6 +14,7 @@
 #include <SAMRAI/hier/GlobalId.h>
 #include <SAMRAI/hier/PatchHierarchy.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -60,6 +61,20 @@ public:
     {
         bool flux           = false;
         bool momentumTensor = false;
+
+        NO_DISCARD bool nothing() const { return !flux and !momentumTensor; }
+
+        // what this asks for that `done` does not hold yet
+        NO_DISCARD What notYetIn(What const& done) const
+        {
+            return {flux and !done.flux, momentumTensor and !done.momentumTensor};
+        }
+
+        void add(What const& more)
+        {
+            flux           = flux or more.flux;
+            momentumTensor = momentumTensor or more.momentumTensor;
+        }
     };
 
 
@@ -73,9 +88,8 @@ public:
         auto const level = hierarchy.getPatchLevel(levelNumber);
         auto& done       = doneOn_(levelNumber, level, time);
 
-        What const todo{what.flux and !done.what.flux,
-                        what.momentumTensor and !done.what.momentumTensor};
-        if (!todo.flux and !todo.momentumTensor)
+        auto const todo = what.notYetIn(done.what);
+        if (todo.nothing())
             return;
 
         declareSums_(rmPtr, ions);
@@ -83,66 +97,86 @@ public:
         sumBorders_(level, ions, time, todo);
         computeTotals_(rm, *level, ions, todo);
 
-        done.what
-            = What{done.what.flux or todo.flux, done.what.momentumTensor or todo.momentumTensor};
+        done.what.add(todo);
     }
 
 
 private:
+    // true while `kept` still points to `level`: SAMRAI replaces the level object at a regrid
+    static bool isStill_(std::weak_ptr<SAMRAI::hier::PatchLevel> const& kept, auto const& level)
+    {
+        return level != nullptr and kept.lock() == level;
+    }
+
+    // the time is a cache key: same value means same instant, so compare the bits rather than
+    // the doubles (CodeQL cpp/equality-on-floats)
+    static bool sameInstant_(double const a, double const b)
+    {
+        return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b);
+    }
+
     // what is already computed on level `levelNumber`: nothing, unless it is the same level
     // object at the same time
     auto& doneOn_(int const levelNumber, auto const& level, double const time)
     {
         auto& done = done_[levelNumber];
-        // the time is a cache key: same value means same instant, so compare the bits rather than
-        // the doubles (CodeQL cpp/equality-on-floats)
-        bool const sameLevelAndTime
-            = done.level.lock() == level and done.level.lock() != nullptr
-              and std::bit_cast<std::uint64_t>(done.time) == std::bit_cast<std::uint64_t>(time);
-        if (!sameLevelAndTime)
+        if (not(isStill_(done.level, level) and sameInstant_(done.time, time)))
             done = Done{level, time, What{}};
         return done;
     }
 
     // each patch deposits, per population, its domain particles and the level ghost particles it
-    // owns (none on the root level)
+    // owns
     void depositPopulations_(ResourcesManager& rm, auto& level, Ions& ions, auto const& ownership,
                              What const todo)
     {
-        core::Interpolator<dimension, interp_order> interpolate;
-        core::MomentumTensorInterpolator<dimension, interp_order> interpolateMomentumTensor;
-
         for (auto& patch : rm.enumerate(level, ions, density_))
         {
-            auto const layout = layoutFromPatch<GridLayout>(*patch);
-            auto const* ghostOwnership
-                = level.getLevelNumber() > 0 ? &ownership.at(patch->getGlobalId()) : nullptr;
-
+            auto const layout          = layoutFromPatch<GridLayout>(*patch);
+            auto const* ghostOwnership = levelGhostOwnershipOf_(level, *patch, ownership);
             for (auto& pop : ions)
             {
                 if (todo.flux)
-                {
-                    // the density goes to a scratch field: the time loop owns the populations'
-                    // densities
-                    pop.flux().zero();
-                    density_.zero();
-                    interpolate(pop.domainParticles(), density_, pop.flux(), layout);
-                    if (ghostOwnership)
-                        interpolate(core::owned(pop.levelGhostParticlesOld(), *ghostOwnership),
-                                    density_, pop.flux(), layout);
-                }
+                    depositFlux_(pop, layout, ghostOwnership);
                 if (todo.momentumTensor)
-                {
-                    pop.momentumTensor().zero();
-                    interpolateMomentumTensor(pop.domainParticles(), pop.momentumTensor(), layout,
-                                              pop.mass());
-                    if (ghostOwnership)
-                        interpolateMomentumTensor(
-                            core::owned(pop.levelGhostParticlesOld(), *ghostOwnership),
-                            pop.momentumTensor(), layout, pop.mass());
-                }
+                    depositMomentumTensor_(pop, layout, ghostOwnership);
             }
         }
+    }
+
+    // none on the root level, which has no level ghost particles
+    static Ownership const* levelGhostOwnershipOf_(auto const& level, auto const& patch,
+                                                   auto const& ownership)
+    {
+        bool const hasLevelGhostParticles = level.getLevelNumber() > 0;
+        return hasLevelGhostParticles ? &ownership.at(patch.getGlobalId()) : nullptr;
+    }
+
+    // `deposit` on the domain particles, then on the level ghost particles the patch owns
+    static void forEachDepositedRange_(auto& pop, Ownership const* ghostOwnership, auto&& deposit)
+    {
+        deposit(pop.domainParticles());
+        if (ghostOwnership)
+            deposit(core::owned(pop.levelGhostParticlesOld(), *ghostOwnership));
+    }
+
+    // the density goes to a scratch field: the time loop owns the populations' densities
+    void depositFlux_(auto& pop, GridLayout const& layout, Ownership const* ghostOwnership)
+    {
+        pop.flux().zero();
+        density_.zero();
+        forEachDepositedRange_(pop, ghostOwnership, [&](auto&& particles) {
+            interpolate_(particles, density_, pop.flux(), layout);
+        });
+    }
+
+    void depositMomentumTensor_(auto& pop, GridLayout const& layout,
+                                Ownership const* ghostOwnership)
+    {
+        pop.momentumTensor().zero();
+        forEachDepositedRange_(pop, ghostOwnership, [&](auto&& particles) {
+            interpolateMomentumTensor_(particles, pop.momentumTensor(), layout, pop.mass());
+        });
     }
 
     // adds up the deposits of the patches sharing a node (collective)
@@ -173,29 +207,51 @@ private:
     }
 
     // the time stamp of the ions, which must be the same on every level and every rank.
-    // The earliest and latest times are reduced over all ranks before any decision, so every rank
-    // returns the same time, or throws: a rank throwing alone would leave the others waiting in
-    // the next collective call
+    // The time range is reduced over all ranks before any decision, so every rank returns the
+    // same time, or throws: a rank throwing alone would leave the others waiting in the next
+    // collective call
     double synchronisedTime_(auto& hierarchy, ResourcesManager& rm, Ions& ions) const
     {
-        auto constexpr none = std::numeric_limits<double>::max();
-        double earliest = none, latest = -none;
-        for (int ilvl = 0; ilvl < hierarchy.getNumberOfLevels(); ++ilvl)
-            for (auto& patch : *hierarchy.getPatchLevel(ilvl))
-                for (auto const t : rm.getTimes(ions.chargeDensity(), *patch))
-                {
-                    earliest = std::min(earliest, t);
-                    latest   = std::max(latest, t);
-                }
-        earliest = mpi::min(earliest);
-        latest   = -mpi::min(-latest);
-
-        if (earliest != none and latest - earliest > 1e-10 * std::max(1., std::abs(latest)))
+        auto const times = overAllRanks_(localTimeRange_(hierarchy, rm, ions));
+        if (not allAtSameTime_(times))
             throw std::runtime_error(
                 "ion fluxes and momentum tensor are computed only when all levels are at the "
                 "same time: the ions are at times from "
-                + std::to_string(earliest) + " to " + std::to_string(latest));
-        return latest;
+                + std::to_string(times.earliest) + " to " + std::to_string(times.latest));
+        return times.latest;
+    }
+
+    struct TimeRange
+    {
+        double earliest = std::numeric_limits<double>::max();
+        double latest   = std::numeric_limits<double>::lowest();
+
+        NO_DISCARD bool empty() const { return earliest > latest; }
+    };
+
+    static TimeRange localTimeRange_(auto& hierarchy, ResourcesManager& rm, Ions& ions)
+    {
+        TimeRange times;
+        for (int ilvl = 0; ilvl < hierarchy.getNumberOfLevels(); ++ilvl)
+            for (auto& patch : *hierarchy.getPatchLevel(ilvl))
+                for (auto const time : rm.getTimes(ions.chargeDensity(), *patch))
+                {
+                    times.earliest = std::min(times.earliest, time);
+                    times.latest   = std::max(times.latest, time);
+                }
+        return times;
+    }
+
+    // collective. mpi has no max for doubles: the max is minus the min of the opposites
+    static TimeRange overAllRanks_(TimeRange const& local)
+    {
+        return {mpi::min(local.earliest), -mpi::min(-local.latest)};
+    }
+
+    static bool allAtSameTime_(TimeRange const& times)
+    {
+        return times.empty()
+               or times.latest - times.earliest <= 1e-10 * std::max(1., std::abs(times.latest));
     }
 
 
@@ -229,7 +285,7 @@ private:
     {
         auto const level = hierarchy.getPatchLevel(levelNumber);
         auto& entry      = ownership_[levelNumber];
-        if (entry.level.lock() == level and level != nullptr)
+        if (isStill_(entry.level, level))
             return entry.ownership;
 
         entry = LevelOwnership{level, {}};
@@ -252,6 +308,8 @@ private:
         What what;
     };
 
+    core::Interpolator<dimension, interp_order> interpolate_;
+    core::MomentumTensorInterpolator<dimension, interp_order> interpolateMomentumTensor_;
     std::vector<FluxSum> fluxSums_;
     std::vector<TensorSum> tensorSums_;
     std::map<int, LevelOwnership> ownership_;

@@ -29,7 +29,7 @@ public:
     StandardHybridElectronFluxComputer(Ions& ions, VecField& J)
         : ions_{ions}
         , J_{J}
-        , Ge_{"StandardHybridElectronFluxComputer_flux", HybridQuantity::Vector::J}
+        , electronFlux_{"StandardHybridElectronFluxComputer_flux", HybridQuantity::Vector::J}
     {
     }
 
@@ -38,21 +38,24 @@ public:
     //-------------------------------------------------------------------------
 
 
-    NO_DISCARD bool isUsable() const { return ions_.isUsable() && J_.isUsable() && Ge_.isUsable(); }
+    NO_DISCARD bool isUsable() const
+    {
+        return ions_.isUsable() && J_.isUsable() && electronFlux_.isUsable();
+    }
 
     NO_DISCARD bool isSettable() const
     {
-        return Ge_.isSettable() && ions_.isSettable() && J_.isSettable();
+        return electronFlux_.isSettable() && ions_.isSettable() && J_.isSettable();
     }
 
     NO_DISCARD auto getCompileTimeResourcesViewList() const
     {
-        return std::forward_as_tuple(Ge_, ions_, J_);
+        return std::forward_as_tuple(electronFlux_, ions_, J_);
     }
 
     NO_DISCARD auto getCompileTimeResourcesViewList()
     {
-        return std::forward_as_tuple(Ge_, ions_, J_);
+        return std::forward_as_tuple(electronFlux_, ions_, J_);
     }
 
     //-------------------------------------------------------------------------
@@ -68,8 +71,8 @@ public:
 
 
     // electron flux G = n Ve on the E nodes (where J and E live), what Ohm's ideal term reads
-    NO_DISCARD VecField const& flux() const { return Ge_; }
-    NO_DISCARD VecField& flux() { return Ge_; }
+    NO_DISCARD VecField const& flux() const { return electronFlux_; }
+    NO_DISCARD VecField& flux() { return electronFlux_; }
 
 
     void computeDensity() {}
@@ -81,14 +84,16 @@ public:
     void computeFlux(GridLayout const& layout)
     {
         auto const& Ji = ions_.chargeFluxE();
-        auto const one = Point<std::uint32_t, dimension>{ConstArray<std::uint32_t, dimension>(1)};
-        for (auto const c : {Component::X, Component::Y, Component::Z})
+        auto const oneNodeBeyond
+            = Point<std::uint32_t, dimension>{ConstArray<std::uint32_t, dimension>(1)};
+        for (auto const component : {Component::X, Component::Y, Component::Z})
         {
-            auto& Gc        = Ge_(c);
-            auto const& Jic = Ji(c);
-            auto const& Jc  = J_(c);
-            layout.evalOnBiggerBox(
-                Gc, one, [&](auto const&... ijk) { Gc(ijk...) = Jic(ijk...) - Jc(ijk...); });
+            auto& electronFluxComp       = electronFlux_(component);
+            auto const& ionCurrentComp   = Ji(component);
+            auto const& totalCurrentComp = J_(component);
+            layout.evalOnBiggerBox(electronFluxComp, oneNodeBeyond, [&](auto const&... node) {
+                electronFluxComp(node...) = ionCurrentComp(node...) - totalCurrentComp(node...);
+            });
         }
     }
 
@@ -98,24 +103,32 @@ public:
     // computeFlux. Domain nodes only.
     void computeVelocity(GridLayout const& layout, VecField& Ve) const
     {
-        auto const& Ne              = ions_.chargeDensity();
-        auto const& [Gx, Gy, Gz]    = Ge_();
+        auto const& [Gx, Gy, Gz]    = electronFlux_();
         auto const& [Vex, Vey, Vez] = Ve(); // a tuple of references: Vex is writable
-        layout.evalOnBox(Ne, [&](auto const&... args) {
-            auto const arr = std::array{args...};
-            Vex(arr) = GridLayout::template project<Scalar::Jx, Scalar::Vx>(Gx, arr) / Ne(arr);
-            Vey(arr) = GridLayout::template project<Scalar::Jy, Scalar::Vy>(Gy, arr) / Ne(arr);
-            Vez(arr) = GridLayout::template project<Scalar::Jz, Scalar::Vz>(Gz, arr) / Ne(arr);
-        });
+        velocityComponent_<Scalar::Jx, Scalar::Vx>(layout, Gx, Vex);
+        velocityComponent_<Scalar::Jy, Scalar::Vy>(layout, Gy, Vey);
+        velocityComponent_<Scalar::Jz, Scalar::Vz>(layout, Gz, Vez);
     }
 
 
     auto& getIons() const { return ions_; }
 
 private:
+    template<auto fluxQty, auto velocityQty>
+    void velocityComponent_(GridLayout const& layout, Field const& fluxComp,
+                            Field& velocityComp) const
+    {
+        auto const& Ne = ions_.chargeDensity();
+        layout.evalOnBox(Ne, [&](auto const&... args) {
+            auto const node = std::array{args...};
+            velocityComp(node)
+                = GridLayout::template project<fluxQty, velocityQty>(fluxComp, node) / Ne(node);
+        });
+    }
+
     Ions ions_;
     VecField J_;
-    VecField Ge_;
+    VecField electronFlux_;
 };
 
 

@@ -5,6 +5,7 @@
 #include "core/def.hpp"
 #include "phare_mpi.hpp" // IWYU pragma: keep
 #include "core/models/quantities/hybrid_quantities.hpp"
+#include "core/utilities/logic.hpp"
 
 #include "amr/samrai.hpp"
 
@@ -367,7 +368,7 @@ namespace amr
             auto const skipped = getIDs(recomputed);
             std::vector<std::pair<std::string, int>> resources;
             for (auto const& [key, info] : nameToResourceInfo_)
-                if (std::find(skipped.begin(), skipped.end(), info.id) == skipped.end())
+                if (not core::containsValue(skipped, info.id))
                     resources.emplace_back(key, info.id);
             return resources;
         }

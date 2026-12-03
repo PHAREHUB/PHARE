@@ -78,25 +78,15 @@ void FluidDiagnosticWriter<H5Writer>::compute(DiagnosticProperties& diagnostic)
 {
     auto& h5Writer    = this->h5Writer_;
     auto& modelView   = h5Writer.modelView();
-    auto& ions        = modelView.getIons();
     auto const minLvl = this->h5Writer_.minLevel;
     auto const maxLvl = this->h5Writer_.maxLevel;
 
     // the per-population fluxes and momentum tensor are not kept up to date by the time loop:
     // compute them now (dumps happen when all levels are at the same time)
-    bool flux = isActiveDiag(diagnostic, "/ions/", "bulkVelocity")
-                or isActiveDiag(diagnostic, "/ions/", "charge_flux");
-    bool momentumTensor = isActiveDiag(diagnostic, "/ions/", "momentum_tensor");
-    for (auto const& pop : ions)
-    {
-        std::string const tree{"/ions/pop/" + pop.name() + "/"};
-        flux           = flux or isActiveDiag(diagnostic, tree, "flux");
-        momentumTensor = momentumTensor or isActiveDiag(diagnostic, tree, "momentum_tensor");
-    }
-
-    if (flux or momentumTensor)
-        modelView.onLevels([&](auto& lvl) { modelView.fillLazyMoments(lvl, flux, momentumTensor); },
-                           minLvl, maxLvl);
+    auto const needed = lazyMomentsNeededBy(diagnostic);
+    if (needed.any())
+        modelView.onLevels([&](auto& lvl) { modelView.fillLazyMoments(lvl, needed); }, minLvl,
+                           maxLvl);
 }
 
 

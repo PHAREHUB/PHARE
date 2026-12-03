@@ -190,27 +190,6 @@ namespace core
             sumChargeWeighted_(chargeFluxE_,
                                [](auto const& pop) -> auto const& { return pop.fluxE(); });
         }
-
-    private:
-        void sumChargeWeighted_(auto& total, auto&& popFlux)
-        {
-            total.zero();
-            for (auto const& pop : populations_)
-            {
-                auto const plusCharge
-                    = [q = pop.charge()](Float const& c, Float const& f) { return c + q * f; };
-
-                for (std::size_t i = 0; i < total.size(); ++i)
-                {
-                    auto& c       = total[i];
-                    auto const& f = popFlux(pop)[i];
-                    std::transform(std::begin(c), std::end(c), std::begin(f), std::begin(c),
-                                   plusCharge);
-                }
-            }
-        }
-
-    public:
         void computeFullMomentumTensor()
         {
             momentumTensor_.zero();
@@ -324,6 +303,26 @@ namespace core
         auto& operator[](std::size_t const i) { return population(i); }
 
     private:
+        // total = sum_s q_s popFlux(s)
+        void sumChargeWeighted_(auto& total, auto&& popFlux)
+        {
+            total.zero();
+            for (auto const& pop : populations_)
+            {
+                auto const plusCharged
+                    = [charge = pop.charge()](Float const sum, Float const flux) {
+                          return sum + charge * flux;
+                      };
+                for (std::size_t component = 0; component < total.size(); ++component)
+                {
+                    auto& totalComp     = total[component];
+                    auto const& popComp = popFlux(pop)[component];
+                    std::transform(std::begin(totalComp), std::end(totalComp), std::begin(popComp),
+                                   std::begin(totalComp), plusCharged);
+                }
+            }
+        }
+
         field_type massDensity_;
         field_type chargeDensity_;
         vecfield_type bulkVelocity_;

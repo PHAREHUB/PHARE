@@ -12,6 +12,7 @@
 #include "amr/data/field/field_variable_fill_pattern.hpp"
 
 #include "dict.hpp"
+#include "diagnostic/diagnostic_props.hpp"
 
 #include <SAMRAI/xfer/RefineAlgorithm.h>
 
@@ -191,11 +192,11 @@ public:
     }
 
     // per-population fluxes and momentum tensor, computed for outputs only (HybridLazyMoments)
-    void fillLazyMoments(auto& lvl, bool const flux, bool const momentumTensor)
+    void fillLazyMoments(auto& lvl, LazyMomentsNeeded const needed)
     {
         this->model_.lazyMoments.fill(this->hierarchy_, this->model_.resourcesManager,
                                       this->model_.state.ions, lvl.getLevelNumber(),
-                                      {flux, momentumTensor});
+                                      {needed.flux, needed.momentumTensor});
     }
 
     NO_DISCARD auto getCompileTimeResourcesViewList()

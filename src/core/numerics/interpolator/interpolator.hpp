@@ -57,6 +57,27 @@ PHARE_ALWAYS_INLINE bool sameShapeIfWritten(Density const& density, Flux const& 
         return true;
 }
 
+//! every flux component the deposit writes has the density's shape
+template<std::array<bool, 3> writes, typename Density, typename XFlux, typename YFlux,
+         typename ZFlux>
+PHARE_ALWAYS_INLINE bool sameShapeWhereWritten(Density const& density, XFlux const& xFlux,
+                                               YFlux const& yFlux, ZFlux const& zFlux)
+{
+    return sameShapeIfWritten<writes[0]>(density, xFlux)
+           and sameShapeIfWritten<writes[1]>(density, yFlux)
+           and sameShapeIfWritten<writes[2]>(density, zFlux);
+}
+
+//! the pointers the fused deposit writes the flux through, at `offset`
+template<std::array<bool, 3> writes, typename T, typename XFlux, typename YFlux, typename ZFlux>
+PHARE_ALWAYS_INLINE std::array<T*, 3> writtenFluxPointers(XFlux& xFlux, YFlux& yFlux, ZFlux& zFlux,
+                                                          std::ptrdiff_t const offset)
+{
+    return {depositFluxPointer<writes[0], T>(xFlux, offset),
+            depositFluxPointer<writes[1], T>(yFlux, offset),
+            depositFluxPointer<writes[2], T>(zFlux, offset)};
+}
+
 
 
 /** \brief the class Weight aims at computing the weight coefficient for
@@ -356,16 +377,13 @@ public:
     {
         auto const& [xStartIndex] = startIndex;
 
-        assert((sameShapeIfWritten<writes[0]>(density, xFlux)));
-        assert((sameShapeIfWritten<writes[1]>(density, yFlux)));
-        assert((sameShapeIfWritten<writes[2]>(density, zFlux)));
+        assert((sameShapeWhereWritten<writes>(density, xFlux, yFlux, zFlux)));
 
-        auto const offset = xStartIndex;
-        using T           = std::remove_pointer_t<decltype(density.data())>;
-        deposit_<writes>(density.data() + offset, depositFluxPointer<writes[0], T>(xFlux, offset),
-                         depositFluxPointer<writes[1], T>(yFlux, offset),
-                         depositFluxPointer<writes[2], T>(zFlux, offset), weights,
-                         particle.weight * coef, particle.v);
+        auto const offset       = xStartIndex;
+        using T                 = std::remove_pointer_t<decltype(density.data())>;
+        auto const [fx, fy, fz] = writtenFluxPointers<writes, T>(xFlux, yFlux, zFlux, offset);
+        deposit_<writes>(density.data() + offset, fx, fy, fz, weights, particle.weight * coef,
+                         particle.v);
     }
 
 private:
@@ -431,17 +449,14 @@ public:
     {
         auto const& [xStartIndex, yStartIndex] = startIndex;
 
-        assert((sameShapeIfWritten<writes[0]>(density, xFlux)));
-        assert((sameShapeIfWritten<writes[1]>(density, yFlux)));
-        assert((sameShapeIfWritten<writes[2]>(density, zFlux)));
+        assert((sameShapeWhereWritten<writes>(density, xFlux, yFlux, zFlux)));
 
-        auto* const rho   = &density(xStartIndex, yStartIndex);
-        auto const offset = rho - density.data();
-        using T           = std::remove_pointer_t<decltype(rho)>;
-        deposit_<writes>(rho, depositFluxPointer<writes[0], T>(xFlux, offset),
-                         depositFluxPointer<writes[1], T>(yFlux, offset),
-                         depositFluxPointer<writes[2], T>(zFlux, offset), density.shape()[1],
-                         weights, particle.weight * coef, particle.v);
+        auto* const rho         = &density(xStartIndex, yStartIndex);
+        auto const offset       = rho - density.data();
+        using T                 = std::remove_pointer_t<decltype(rho)>;
+        auto const [fx, fy, fz] = writtenFluxPointers<writes, T>(xFlux, yFlux, zFlux, offset);
+        deposit_<writes>(rho, fx, fy, fz, density.shape()[1], weights, particle.weight * coef,
+                         particle.v);
     }
 
 private:
@@ -518,17 +533,14 @@ public:
         auto const& shape                                   = density.shape();
         std::size_t const yStride                           = shape[2];
 
-        assert((sameShapeIfWritten<writes[0]>(density, xFlux)));
-        assert((sameShapeIfWritten<writes[1]>(density, yFlux)));
-        assert((sameShapeIfWritten<writes[2]>(density, zFlux)));
+        assert((sameShapeWhereWritten<writes>(density, xFlux, yFlux, zFlux)));
 
-        auto* const rho   = &density(xStartIndex, yStartIndex, zStartIndex);
-        auto const offset = rho - density.data();
-        using T           = std::remove_pointer_t<decltype(rho)>;
-        deposit_<writes>(rho, depositFluxPointer<writes[0], T>(xFlux, offset),
-                         depositFluxPointer<writes[1], T>(yFlux, offset),
-                         depositFluxPointer<writes[2], T>(zFlux, offset), shape[1] * yStride,
-                         yStride, weights, particle.weight * coef, particle.v);
+        auto* const rho         = &density(xStartIndex, yStartIndex, zStartIndex);
+        auto const offset       = rho - density.data();
+        using T                 = std::remove_pointer_t<decltype(rho)>;
+        auto const [fx, fy, fz] = writtenFluxPointers<writes, T>(xFlux, yFlux, zFlux, offset);
+        deposit_<writes>(rho, fx, fy, fz, shape[1] * yStride, yStride, weights,
+                         particle.weight * coef, particle.v);
     }
 
 private:
@@ -726,44 +738,15 @@ public:
      * The flux on the moment nodes is not deposited: only outputs use it (HybridLazyMoments).
      */
     template<typename ParticleRange, typename VecField, typename GridLayout, typename Field>
-    inline void depositDensityAndFluxE(ParticleRange&& particleRange, Field& particleDensity,
+    inline void depositDensityAndFluxE(ParticleRange&& particles, Field& particleDensity,
                                        VecField& fluxE, GridLayout const& layout, double coef = 1.)
     {
-        using Scalar                         = HybridQuantity::Scalar;
-        auto const& [xFluxE, yFluxE, zFluxE] = fluxE();
-
-        constexpr std::array<bool, 3> onMomentNodes{onMomentNodes_<GridLayout, Scalar::Ex>(),
-                                                    onMomentNodes_<GridLayout, Scalar::Ey>(),
-                                                    onMomentNodes_<GridLayout, Scalar::Ez>()};
-
         PHARE_LOG_START(3, "ParticleToMesh::depositDensityAndFluxE");
-
-        for (auto currPart = particleRange.begin(); currPart != particleRange.end(); ++currPart)
+        for (auto const& particle : particles)
         {
-            auto const& iCell = currPart->iCell;
-            auto const& delta = currPart->delta;
-            indexAndWeights_<QtyCentering, QtyCentering::dual>(layout, iCell, delta);
-            indexAndWeights_<QtyCentering, QtyCentering::primal>(layout, iCell, delta);
-
-            // the fused kernel writes only the components on the moment nodes
-            SwitchedOff off;
-            auto& xMoment = select_<onMomentNodes[0]>(xFluxE, off);
-            auto& yMoment = select_<onMomentNodes[1]>(yFluxE, off);
-            auto& zMoment = select_<onMomentNodes[2]>(zFluxE, off);
-            particleToMesh_.template operator()<onMomentNodes>(
-                particleDensity, xMoment, yMoment, zMoment, *currPart, primal_startIndex_,
-                primal_weights_, coef);
-
-            auto const indexWeights = std::forward_as_tuple(dual_startIndex_, dual_weights_,
-                                                            primal_startIndex_, primal_weights_);
-            auto const w            = currPart->weight * coef;
-            auto const& v           = currPart->v;
-            if constexpr (!onMomentNodes[0])
-                depositOnQty_<GridLayout, Scalar::Ex>(xFluxE, indexWeights, w * v[0]);
-            if constexpr (!onMomentNodes[1])
-                depositOnQty_<GridLayout, Scalar::Ey>(yFluxE, indexWeights, w * v[1]);
-            if constexpr (!onMomentNodes[2])
-                depositOnQty_<GridLayout, Scalar::Ez>(zFluxE, indexWeights, w * v[2]);
+            computeGatherWeights_(layout, particle);
+            depositDensityAndMomentNodeFluxE_<GridLayout>(particle, particleDensity, fluxE, coef);
+            depositOtherFluxE_<GridLayout>(particle, fluxE, coef);
         }
         PHARE_LOG_STOP(3, "ParticleToMesh::depositDensityAndFluxE");
     }
@@ -831,23 +814,77 @@ private:
         return meshToParticle_.template operator()<GridLayout, quantity>(field, indexWeights);
     }
 
-    template<bool first>
-    NO_DISCARD static auto& select_(auto& a, auto& b)
+    // the start indexes and weights of the dual and primal nodes, the ones that gather E to the
+    // particle
+    template<typename GridLayout, typename Particle>
+    PHARE_ALWAYS_INLINE void computeGatherWeights_(GridLayout const& layout,
+                                                   Particle const& particle)
     {
-        if constexpr (first)
-            return a;
+        indexAndWeights_<QtyCentering, QtyCentering::dual>(layout, particle.iCell, particle.delta);
+        indexAndWeights_<QtyCentering, QtyCentering::primal>(layout, particle.iCell,
+                                                             particle.delta);
+    }
+
+    // the fluxE components on the moment nodes share the density's stencil: one fused kernel
+    // writes them with the density, the others are switched off in it
+    template<typename GridLayout, typename Particle, typename Field, typename VecField>
+    PHARE_ALWAYS_INLINE void depositDensityAndMomentNodeFluxE_(Particle const& particle,
+                                                               Field& particleDensity,
+                                                               VecField& fluxE, double const coef)
+    {
+        constexpr auto onMomentNodes         = fluxEOnMomentNodes_<GridLayout>();
+        auto const& [xFluxE, yFluxE, zFluxE] = fluxE();
+        SwitchedOff switchedOff;
+        particleToMesh_.template operator()<onMomentNodes>(
+            particleDensity, fluxOrSwitchedOff_<onMomentNodes[0]>(xFluxE, switchedOff),
+            fluxOrSwitchedOff_<onMomentNodes[1]>(yFluxE, switchedOff),
+            fluxOrSwitchedOff_<onMomentNodes[2]>(zFluxE, switchedOff), particle, primal_startIndex_,
+            primal_weights_, coef);
+    }
+
+    // the fluxE components off the moment nodes, each with the stencil gathering its E component
+    template<typename GridLayout, typename Particle, typename VecField>
+    PHARE_ALWAYS_INLINE void depositOtherFluxE_(Particle const& particle, VecField& fluxE,
+                                                double const coef)
+    {
+        using Scalar                         = HybridQuantity::Scalar;
+        constexpr auto onMomentNodes         = fluxEOnMomentNodes_<GridLayout>();
+        auto const& [xFluxE, yFluxE, zFluxE] = fluxE();
+        auto const indexWeights = std::forward_as_tuple(dual_startIndex_, dual_weights_,
+                                                        primal_startIndex_, primal_weights_);
+        auto const weight       = particle.weight * coef;
+        auto const& velocity    = particle.v;
+        if constexpr (!onMomentNodes[0])
+            depositOnQty_<GridLayout, Scalar::Ex>(xFluxE, indexWeights, weight * velocity[0]);
+        if constexpr (!onMomentNodes[1])
+            depositOnQty_<GridLayout, Scalar::Ey>(yFluxE, indexWeights, weight * velocity[1]);
+        if constexpr (!onMomentNodes[2])
+            depositOnQty_<GridLayout, Scalar::Ez>(zFluxE, indexWeights, weight * velocity[2]);
+    }
+
+    template<bool write>
+    NO_DISCARD static auto& fluxOrSwitchedOff_(auto& flux, SwitchedOff& switchedOff)
+    {
+        if constexpr (write)
+            return flux;
         else
-            return b;
+            return switchedOff;
+    }
+
+    template<typename GridLayout>
+    NO_DISCARD static constexpr std::array<bool, 3> fluxEOnMomentNodes_()
+    {
+        using Scalar = HybridQuantity::Scalar;
+        return {onMomentNodes_<GridLayout, Scalar::Ex>(), onMomentNodes_<GridLayout, Scalar::Ey>(),
+                onMomentNodes_<GridLayout, Scalar::Ez>()};
     }
 
     template<typename GridLayout, auto quantity>
     NO_DISCARD static constexpr bool onMomentNodes_()
     {
-        constexpr auto centerings = GridLayout::centering(quantity);
-        for (std::size_t d = 0; d < dimension; ++d)
-            if (centerings[d] != QtyCentering::primal)
-                return false;
-        return true;
+        return std::ranges::all_of(GridLayout::centering(quantity), [](auto const centering) {
+            return centering == QtyCentering::primal;
+        });
     }
 
     // the transpose of meshToParticle: value spread on the nodes of quantity with the same

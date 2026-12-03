@@ -379,17 +379,11 @@ void FluidDiagnosticWriter<H5Writer>::compute(DiagnosticProperties& diagnostic)
         auto& h5Writer  = this->h5Writer_;
         auto& modelView = h5Writer.modelView();
 
-        bool flux = isActiveDiag(diagnostic, "/ions/", "bulkVelocity")
-                    or isActiveDiag(diagnostic, "/ions/", "charge_flux");
-        for (auto const& pop : modelView.getIons())
-            flux = flux or isActiveDiag(diagnostic, "/ions/pop/" + pop.name() + "/", "flux");
-
-        if (flux)
-            modelView.onLevels(
-                [&](auto& lvl) {
-                    modelView.fillLazyMoments(lvl, /*flux=*/true, /*momentumTensor=*/false);
-                },
-                h5Writer.minLevel, h5Writer.maxLevel);
+        auto needed           = lazyMomentsNeededBy(diagnostic);
+        needed.momentumTensor = false;
+        if (needed.any())
+            modelView.onLevels([&](auto& lvl) { modelView.fillLazyMoments(lvl, needed); },
+                               h5Writer.minLevel, h5Writer.maxLevel);
     }
 }
 

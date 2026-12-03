@@ -3,13 +3,14 @@
 
 
 #include "core/utilities/index/index.hpp"
-#include <array>
 #include "core/utilities/meta/enum_meta.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 #include "core/numerics/differential_operators.hpp"
 
 #include "initializer/data_provider.hpp"
+
+#include <type_traits>
 
 
 namespace PHARE::core
@@ -42,6 +43,8 @@ class Ohm : public OhmInfo
     using Super                     = OhmInfo;
     constexpr static auto dimension = GridLayout::dimension;
     using Scalar                    = GridLayout::Scalar;
+    // HybridQuantity or MHDQuantity: both models use Ohm
+    using Quantity = std::remove_cvref_t<decltype(GridLayout::options)>::FieldOptions::Quantity;
 
 public:
     explicit Ohm(OhmInfo const& info, GridLayout const& layout)
@@ -159,25 +162,24 @@ private:
     }
 
 
-    // P_{Bb->Ee}(B_b / n P_{Eg->Bb} G_g): the electron flux component g averaged from its E node
-    // to the B_b node, times B_b / n there, averaged back to the node of E_e
-    template<auto b, auto g, auto e, typename VecField, typename Field>
+    // P_{B->E}(B / n P_{E->B} G): the electron flux component along fluxAxis averaged from its
+    // E node to the node of the B component along bAxis, times B / n there, averaged back to the
+    // node of the E component along eAxis
+    template<auto bAxis, auto fluxAxis, auto eAxis, typename VecField, typename Field>
     auto throughB_(Field const& n, VecField const& G, VecField const& B,
                    MeshIndex<dimension> index) const
     {
-        constexpr std::array Bq{Scalar::Bx, Scalar::By, Scalar::Bz};
-        constexpr std::array Eq{Scalar::Ex, Scalar::Ey, Scalar::Ez};
-        constexpr auto Bb = Bq[static_cast<std::size_t>(b)];
-        constexpr auto Eg = Eq[static_cast<std::size_t>(g)];
-        constexpr auto Ee = Eq[static_cast<std::size_t>(e)];
+        constexpr auto bQty    = Quantity::B()[static_cast<std::size_t>(bAxis)];
+        constexpr auto fluxQty = Quantity::E()[static_cast<std::size_t>(fluxAxis)]; // E nodes
+        constexpr auto eQty    = Quantity::E()[static_cast<std::size_t>(eAxis)];
 
-        auto const& Bc = B(b);
-        auto const& Gq = G(g);
-        auto const wG  = [&](auto const& ijk) {
-            return Bc(ijk) / GridLayout::template project<Scalar::rho, Bb>(n, ijk)
-                   * GridLayout::template project<Eg, Bb>(Gq, ijk);
+        auto const& Bcomp          = B(bAxis);
+        auto const& fluxComp       = G(fluxAxis);
+        auto const fluxTimesBOverN = [&](auto const& bNode) {
+            return Bcomp(bNode) / GridLayout::template project<Scalar::rho, bQty>(n, bNode)
+                   * GridLayout::template project<fluxQty, bQty>(fluxComp, bNode);
         };
-        return GridLayout::template project<Bb, Ee>(wG, index);
+        return GridLayout::template project<bQty, eQty>(fluxTimesBOverN, index);
     }
 
 

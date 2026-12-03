@@ -8,6 +8,7 @@
 #include "core/models/quantities/hybrid_quantities.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"
 #include "core/numerics/moments/moments.hpp"
+#include "core/utilities/logic.hpp"
 
 #include "refiner_pool.hpp"
 #include "synchronizer_pool.hpp"
@@ -38,8 +39,9 @@
 #include <SAMRAI/xfer/BoxGeometryVariableFillPattern.h>
 
 #include <map>
+#include <array>
+#include <cmath>
 #include <memory>
-#include <algorithm>
 #include <string>
 #include <vector>
 #include <utility>
@@ -121,8 +123,8 @@ namespace amr
 
             resourcesManager_->registerResources(Bold_);
             resourcesManager_->registerResources(Eold_);
-            resourcesManager_->registerResources(Nold_);
-            resourcesManager_->registerResources(FEold_);
+            resourcesManager_->registerResources(chargeDensityOld_);
+            resourcesManager_->registerResources(chargeFluxEOld_);
             resourcesManager_->registerResources(sumVec_);
             resourcesManager_->registerResources(sumField_);
             resourcesManager_->registerResources(sumTensor_);
@@ -145,8 +147,8 @@ namespace amr
         {
             resourcesManager_->allocate(Bold_, patch, allocateTime);
             resourcesManager_->allocate(Eold_, patch, allocateTime);
-            resourcesManager_->allocate(Nold_, patch, allocateTime);
-            resourcesManager_->allocate(FEold_, patch, allocateTime);
+            resourcesManager_->allocate(chargeDensityOld_, patch, allocateTime);
+            resourcesManager_->allocate(chargeFluxEOld_, patch, allocateTime);
             resourcesManager_->allocate(sumVec_, patch, allocateTime);
             resourcesManager_->allocate(sumField_, patch, allocateTime);
             resourcesManager_->allocate(sumTensor_, patch, allocateTime);
@@ -616,17 +618,16 @@ namespace amr
             {
                 auto dataOnPatch = resourcesManager_->setOnPatch(
                     *patch, hybridModel.state.electromag, hybridModel.state.J,
-                    hybridModel.state.ions, Bold_, Eold_, Nold_, FEold_);
+                    hybridModel.state.ions, Bold_, Eold_, chargeDensityOld_, chargeFluxEOld_);
 
-                resourcesManager_->setTime(Bold_, *patch, currentTime);
-                resourcesManager_->setTime(Eold_, *patch, currentTime);
-                resourcesManager_->setTime(Nold_, *patch, currentTime);
-                resourcesManager_->setTime(FEold_, *patch, currentTime);
-
-                Bold_.copyData(hybridModel.state.electromag.B);
-                Eold_.copyData(hybridModel.state.electromag.E);
-                Nold_.copyData(hybridModel.state.ions.chargeDensity());
-                FEold_.copyData(hybridModel.state.ions.chargeFluxE());
+                auto const keepOldCopy = [&](auto& old, auto const& current) {
+                    resourcesManager_->setTime(old, *patch, currentTime);
+                    old.copyData(current);
+                };
+                keepOldCopy(Bold_, hybridModel.state.electromag.B);
+                keepOldCopy(Eold_, hybridModel.state.electromag.E);
+                keepOldCopy(chargeDensityOld_, hybridModel.state.ions.chargeDensity());
+                keepOldCopy(chargeFluxEOld_, hybridModel.state.ions.chargeFluxE());
             }
         }
 
@@ -867,12 +868,14 @@ namespace amr
                                                 nonOverwriteInteriorTFfillPattern);
 
             // total ion moments Ohm reads beyond the patch: C-F ghosts time interpolated between
-            // Nold_/FEold_ (t=n) and the coarser moments (t=n+1), like E (#1577)
+            // chargeDensityOld_/chargeFluxEOld_ (t=n) and the coarser moments (t=n+1), like E
+            // (#1577)
+            momentGhostsRefiners_.addTimeRefiner(info->modelIonDensity, info->modelIonDensity,
+                                                 chargeDensityOld_.name(), fieldRefineOp_,
+                                                 fieldTimeOp_, info->modelIonDensity,
+                                                 nonOverwriteInteriorFieldFillPattern);
             momentGhostsRefiners_.addTimeRefiner(
-                info->modelIonDensity, info->modelIonDensity, Nold_.name(), fieldRefineOp_,
-                fieldTimeOp_, info->modelIonDensity, nonOverwriteInteriorFieldFillPattern);
-            momentGhostsRefiners_.addTimeRefiner(
-                info->modelIonChargeFluxE, info->modelIonChargeFluxE, FEold_.name(),
+                info->modelIonChargeFluxE, info->modelIonChargeFluxE, chargeFluxEOld_.name(),
                 EfieldRefineOp_, vecFieldTimeOp_, info->modelIonChargeFluxE,
                 nonOverwriteInteriorTFfillPattern);
 
@@ -1091,41 +1094,46 @@ namespace amr
         // condition for these moments, like E and B.
         void fillIonMomentGhostsCheckingNaN_(IonsT& ions, level_t& level, auto&& fill)
         {
-            for ([[maybe_unused]] auto& patch : resourcesManager_->enumerate(level, ions))
-            {
-                setNaNsOnFieldGhosts(ions.chargeDensity());
-                for (auto& component : ions.chargeFluxE())
-                    setNaNsOnFieldGhosts(component);
-            }
-
+            setNaNOnOhmMomentGhosts_(ions, level);
             fill();
-
             // debug builds only, like the MHD NaN check: this runs twice per step on every
             // refined level, and a missed ghost is a code bug, not a runtime condition, so release
             // builds pay neither the scan nor a global reduction. The throw is local.
-            PHARE_DEBUG_DO({
-                auto const hasNaN = [](auto const& field) {
-                    return std::any_of(field.begin(), field.end(),
-                                       [](auto const v) { return std::isnan(v); });
-                };
-                for ([[maybe_unused]] auto& patch : resourcesManager_->enumerate(level, ions))
-                {
-                    bool nanLeft = hasNaN(ions.chargeDensity());
-                    for (auto const& component : ions.chargeFluxE())
-                        nanLeft = nanLeft or hasNaN(component);
-                    if (nanLeft)
-                        throw std::runtime_error(
-                            "fillIonMomentGhosts: NaN left in the ion moment ghosts of level "
-                            + std::to_string(level.getLevelNumber()));
-                }
-            })
+            PHARE_DEBUG_DO(throwIfNaNLeftInOhmMoments_(ions, level);)
+        }
+
+        // the total ion moments Ohm reads beyond the patch
+        static auto ohmMoments_(IonsT& ions)
+        {
+            auto& fluxE = ions.chargeFluxE();
+            return std::array<FieldT*, 4>{&ions.chargeDensity(), &fluxE[0], &fluxE[1], &fluxE[2]};
+        }
+
+        void setNaNOnOhmMomentGhosts_(IonsT& ions, level_t& level)
+        {
+            for ([[maybe_unused]] auto& patch : resourcesManager_->enumerate(level, ions))
+                for (auto* moment : ohmMoments_(ions))
+                    setNaNsOnFieldGhosts(*moment);
+        }
+
+        void throwIfNaNLeftInOhmMoments_(IonsT& ions, level_t& level)
+        {
+            auto const hasNaN = [](FieldT const* moment) {
+                return core::any(*moment, [](auto const value) { return std::isnan(value); });
+            };
+            for ([[maybe_unused]] auto& patch : resourcesManager_->enumerate(level, ions))
+                if (core::any(ohmMoments_(ions), hasNaN))
+                    throw std::runtime_error(
+                        "fillIonMomentGhosts: NaN left in the ion moment ghosts of level "
+                        + std::to_string(level.getLevelNumber()));
         }
 
         VecFieldT Bold_{stratName + "_Bold", core::HybridQuantity::Vector::B};
         VecFieldT Eold_{stratName + "_Eold", core::HybridQuantity::Vector::E};
         // t=n copies of the total ion moments that finer levels refine onto their level ghosts
-        FieldT Nold_{stratName + "_Nold", core::HybridQuantity::Scalar::rho};
-        VecFieldT FEold_{stratName + "_FEold", core::HybridQuantity::Vector::J};
+        FieldT chargeDensityOld_{stratName + "_chargeDensityOld",
+                                 core::HybridQuantity::Scalar::rho};
+        VecFieldT chargeFluxEOld_{stratName + "_chargeFluxEOld", core::HybridQuantity::Vector::J};
 
         // scratch fields of the diagnostics, which use them under these names
         // (diagnostic_model_view.hpp): the VTK writer converts fields with them, and
