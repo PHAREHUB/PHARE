@@ -366,6 +366,22 @@ TYPED_TEST(MagneticFieldInitializerTest, directComponentOverridesCurlInVectorPot
     }
 }
 
+TYPED_TEST(MagneticFieldInitializerTest, directComponentAlongSimulatedDirectionThrows)
+{
+    constexpr auto dim = TestFixture::dim;
+
+    std::vector<std::string> keys{"x_component", "y_component"};
+    if constexpr (dim == 3)
+        keys.push_back("z_component");
+
+    for (auto const& key : keys)
+    {
+        auto dict = this->vecpot_dict();
+        dict[key] = make_fn<dim>(bx_fn);
+        EXPECT_THROW(MagneticFieldInitializer<dim>{dict}, std::runtime_error) << key;
+    }
+}
+
 TYPED_TEST(MagneticFieldInitializerTest, componentModeStillSamplesUserFunctions)
 {
     constexpr auto dim = TestFixture::dim;

@@ -25,40 +25,18 @@ public:
         : potential_{dict["vector_potential"]["x_component"].template to<InitFn>(),
                      dict["vector_potential"]["y_component"].template to<InitFn>(),
                      dict["vector_potential"]["z_component"].template to<InitFn>()}
-        , direct_{read_optional_(dict, "x_component"), read_optional_(dict, "y_component"),
-                  read_optional_(dict, "z_component")}
+        , direct_z_{read_direct_z_(dict)}
     {
         if constexpr (dimension == 1)
             throw std::runtime_error("VectorPotentialInitializer: needs dimension > 1");
     }
 
     template<typename VecField, typename GridLayout>
-    void potential(VecField& A, GridLayout const& layout) const
-    {
-        for (std::size_t c = 0; c < 3; ++c)
-            FieldUserFunctionInitializer::initialize(A[c], layout, potential_[c]);
-    }
-
-    template<typename VecField, typename GridLayout>
-    void initialize(VecField& B, VecField& A, GridLayout const& layout) const
+    void initialize(VecField& B, GridLayout const& layout) const
     {
         static_assert(GridLayout::dimension == VecField::dimension,
                       "dimension mismatch between vecfield and gridlayout");
 
-        if constexpr (dimension > 1)
-        {
-            potential(A, layout);
-            curlOnGhostBox(layout, A, B);
-
-            for (std::size_t c = 0; c < 3; ++c)
-                if (direct_[c])
-                    FieldUserFunctionInitializer::initialize(B[c], layout, *direct_[c]);
-        }
-    }
-
-    template<typename VecField, typename GridLayout>
-    void initialize(VecField& B, GridLayout const& layout) const
-    {
         if constexpr (dimension > 1)
         {
             auto constexpr edges = VecField::tensor_t::E;
@@ -66,21 +44,40 @@ public:
             ScratchWrite scratch;
             auto& buffer = scratch.get().get_no_copy(alloc_size<VecField>(edges, layout))();
             auto A       = view_on<VecField>("vector_potential", buffer, edges, layout);
-            initialize(B, A, layout);
+
+            sample_potential_(A, layout);
+            curlOnGhostBox(layout, A, B);
+
+            if (direct_z_)
+                FieldUserFunctionInitializer::initialize(B[2], layout, *direct_z_);
         }
     }
 
 private:
-    static std::optional<InitFn> read_optional_(initializer::PHAREDict const& dict,
-                                                std::string const& key)
+    template<typename VecField, typename GridLayout>
+    void sample_potential_(VecField& A, GridLayout const& layout) const
     {
-        if (!dict.contains(key))
+        for (std::size_t c = 0; c < 3; ++c)
+            FieldUserFunctionInitializer::initialize(A[c], layout, potential_[c]);
+    }
+
+    // B along a simulated direction is the curl of A: only Bz in 2D may be given directly
+    static std::optional<InitFn> read_direct_z_(initializer::PHAREDict const& dict)
+    {
+        for (std::string const key : {"x_component", "y_component", "z_component"})
+            if (dict.contains(key) && !(dimension == 2 && key == "z_component"))
+                throw std::runtime_error("VectorPotentialInitializer: " + key
+                                         + " cannot be given with a vector potential in "
+                                         + std::to_string(dimension)
+                                         + "D, B along simulated directions is the curl of A");
+
+        if (!dict.contains("z_component"))
             return std::nullopt;
-        return dict[key].template to<InitFn>();
+        return dict["z_component"].template to<InitFn>();
     }
 
     std::array<InitFn, 3> potential_;
-    std::array<std::optional<InitFn>, 3> direct_;
+    std::optional<InitFn> direct_z_;
 };
 
 } // namespace PHARE::core
