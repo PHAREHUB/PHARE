@@ -49,8 +49,8 @@ class MHDModel:
     Giving any of ``ax, ay, az`` sets B to the discrete curl of A on the Yee grid,
     so that the initial div B is at round-off. Missing ``a*`` are 0. In this mode,
     ``bx, by`` (and ``bz`` in 3D) cannot be given; in 2D, ``bz`` may be given
-    instead of ``ax, ay``. A is not supported in 1D. A need not be periodic, only
-    its curl does (e.g. a Harris sheet Az).
+    together with ``az``, not with ``ax`` or ``ay``. A is not supported in 1D. A
+    need not be periodic, only its curl does (e.g. a Harris sheet Az).
     """
     def defaulter(self, input, value):
         if input is not None:
@@ -132,7 +132,8 @@ class MHDModel:
         global_vars.sim.set_model(self)
 
     def validate(self, sim, atol=1e-15):
-        """periodicity of the curl of A (A mode only)"""
+        """A mode only: periodicity of the curl of A and of the B components given
+        directly (2D ``bz``)"""
         if "vector_potential" not in self.model_dict:
             return
 

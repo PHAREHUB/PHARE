@@ -154,14 +154,15 @@ def _ghost_ranges(sim, layout, idir):
 def curl_non_periodic(sim, ax, ay, az, atol, curl_rtol=1e-10):
     """
     For each periodic direction, compare the centred-difference curl of A (step
-    ``sim.dl``) on the lower and upper boundary planes, at the B face coordinates and
-    over the ghost ranges the B periodicity check uses. A itself may be non-periodic
-    (e.g. Harris Az, which gains a constant per period): only its curl is compared.
+    ``sim.dl``) on the points straddling the lower and the upper boundary along that
+    direction, the other coordinates being 0: B face coordinates over the ghost
+    ranges the B periodicity check uses. A itself may be non-periodic (e.g. Harris
+    Az, which gains a constant per period): only its curl is compared.
 
     The tolerance is ``atol`` plus the round-off of differencing A,
-    ``eps * max|A| / dl``, since a non-periodic A can be large at the boundary, plus
-    ``curl_rtol * max|B|``, so that profile tails reaching into the ghost range at
-    the 1e-12 level (e.g. a tanh current sheet) are not reported.
+    ``16 * eps * max|A| / min(dl)``, since a non-periodic A can be large at the
+    boundary, plus ``curl_rtol * max|B|``, so that profile tails reaching into the
+    ghost range at the 1e-12 level (e.g. a tanh current sheet) are not reported.
 
     Returns the list of ``(B component name, direction index)`` that mismatch.
     """
