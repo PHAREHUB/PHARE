@@ -649,14 +649,16 @@ namespace core
 
 
         template<auto src, auto dst, typename Field>
-        NO_DISCARD static Field::type project(Field const& field, MeshIndex<dimension> index)
-            requires(HasPhysicalQuantity<Field>)
+        NO_DISCARD static auto project(Field const& field, MeshIndex<dimension> index)
         {
-            PHARE_DEBUG_DO(
-                constexpr auto expected = centering(src);
-                if (centering(field) != expected) throw std::runtime_error(
-                    "GridLayout::project: field centering does not match the source quantity: "
-                    + field.name());)
+            if constexpr (HasPhysicalQuantity<Field>)
+            {
+                PHARE_DEBUG_DO(
+                    constexpr auto expected = centering(src);
+                    if (centering(field) != expected) throw std::runtime_error(
+                        "GridLayout::project: field centering does not match the source quantity: "
+                        + field.name());)
+            }
 
             return core::project<centering(src), centering(dst)>(field, index);
         }

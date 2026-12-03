@@ -54,10 +54,13 @@ auto getGrow(int const nghosts)
 struct GodunovInfo : public OhmInfo
 {
     double const gamma;
+    bool const poynting_flux_from_ct;
 
     GodunovInfo static FROM(initializer::PHAREDict const& dict)
     {
-        return {{OhmInfo::FROM(dict)}, dict["heat_capacity_ratio"].template to<double>()};
+        return {{OhmInfo::FROM(dict)},
+                dict["heat_capacity_ratio"].template to<double>(),
+                cppdict::get_value(dict, "poynting_flux_from_ct", false)};
     }
 };
 
@@ -82,6 +85,9 @@ public:
 
     constexpr static auto Hall = Equations::hall;
 
+    constexpr static bool supports_poynting_flux_from_ct
+        = RiemannSolver::supports_poynting_flux_from_ct;
+
     static_assert(GridLayout::options.field_ghost_width >= Reconstruction_t::nghosts + 1,
                   "MHD ghost width too small for the reconstruction stencil plus ampere's layer");
 
@@ -98,6 +104,21 @@ public:
     template<typename State, typename Fluxes>
     void operator()(auto& ct_state, auto const& dissipative_electric_state, State& state,
                     Fluxes& fluxes)
+    {
+        if constexpr (supports_poynting_flux_from_ct)
+            if (poynting_flux_from_ct)
+                return fluxes_<true>(ct_state, dissipative_electric_state, state, fluxes);
+
+        fluxes_<false>(ct_state, dissipative_electric_state, state, fluxes);
+    }
+
+    bool isResistive() const { return is_resistive_; }
+    bool isHyperResistive() const { return is_hyper_resistive_; }
+
+private:
+    template<bool poynting_flux_from_ct, typename State, typename Fluxes>
+    void fluxes_(auto& ct_state, auto const& dissipative_electric_state, State& state,
+                 Fluxes& fluxes)
     {
         constexpr auto directions = getDirections<dimension>();
 
@@ -122,12 +143,12 @@ public:
                         auto const& j = std::forward_as_tuple(jL, jR);
 
                         auto const& [fL, fR] = for_N<2, for_N_R_mode::make_tuple>([&](auto i) {
-                            return equations_.template compute<direction>(std::get<i>(u),
-                                                                          std::get<i>(j));
+                            return equations_.template compute<direction, poynting_flux_from_ct>(
+                                std::get<i>(u), std::get<i>(j));
                         });
 
                         fluxes.template get_dir<direction>({indices...})
-                            = riemann_.template solve<direction>(uL, uR, fL, fR, jL, jR);
+                            = solve_<direction, poynting_flux_from_ct>(uL, uR, fL, fR, jL, jR);
 
                         ct_state.template save<direction>(riemann_.vt, riemann_.jt, riemann_.rhot,
                                                           riemann_.uct_coefs, {indices...});
@@ -135,33 +156,40 @@ public:
                     else
                     {
                         auto const& [fL, fR] = for_N<2, for_N_R_mode::make_tuple>([&](auto i) {
-                            return equations_.template compute<direction>(std::get<i>(u));
+                            return equations_.template compute<direction, poynting_flux_from_ct>(
+                                std::get<i>(u));
                         });
 
                         fluxes.template get_dir<direction>({indices...})
-                            = riemann_.template solve<direction>(uL, uR, fL, fR);
+                            = solve_<direction, poynting_flux_from_ct>(uL, uR, fL, fR);
 
                         ct_state.template save<direction>(riemann_.vt, riemann_.uct_coefs,
                                                           {indices...});
                     }
                 });
 
-            if (is_resistive_ || is_hyper_resistive_)
-                layout_.evalOnBox(fluxes.template expose_centering<direction>(),
-                                  [&](auto&... indices) {
-                                      auto F = fluxes.template get_dir<direction>({indices...});
-                                      auto const [Et, Bt] = transverse_on_face_<direction>(
-                                          dissipative_electric_state.E(), state.B, {indices...});
-                                      equations_.template dissipative_contributions<direction>(
-                                          Et, Bt, F.B, F.Etot());
-                                  });
+            if constexpr (!poynting_flux_from_ct)
+                if (is_resistive_ || is_hyper_resistive_)
+                    layout_.evalOnBox(
+                        fluxes.template expose_centering<direction>(), [&](auto&... indices) {
+                            auto F              = fluxes.template get_dir<direction>({indices...});
+                            auto const [Et, Bt] = transverse_on_face_<direction>(
+                                dissipative_electric_state.E(), state.B, {indices...});
+                            equations_.template dissipative_contributions<direction>(Et, Bt, F.B,
+                                                                                     F.Etot());
+                        });
         });
     }
 
-    bool isResistive() const { return is_resistive_; }
-    bool isHyperResistive() const { return is_hyper_resistive_; }
+    template<auto direction, bool poynting_flux_from_ct>
+    auto solve_(auto&... args)
+    {
+        if constexpr (poynting_flux_from_ct)
+            return riemann_.template solve<direction, true>(args...);
+        else
+            return riemann_.template solve<direction>(args...);
+    }
 
-private:
     template<auto direction>
     auto transverse_on_face_(auto const& E, auto const& B, MeshIndex<dimension> idx) const
     {
