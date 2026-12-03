@@ -227,6 +227,36 @@ TEST(RecenteringStencil, ProjectAppliesStencil)
 }
 
 
+TEST(RecenteringStencil, ProjectAcceptsAnExpression)
+{
+    auto const layout = TestGridLayout<YeeLayout2D>::make(10);
+    Grid2D bx{"Bx", layout, HybridQuantity::Scalar::Bx, 0.};
+    Grid2D by{"By", layout, HybridQuantity::Scalar::Bx, 0.};
+    auto& f = *bx;
+    auto& g = *by;
+
+    for (std::uint32_t i = 0; i < f.shape()[0]; ++i)
+        for (std::uint32_t j = 0; j < f.shape()[1]; ++j)
+        {
+            f(i, j) = 1.0 * i * i + 3.0 * j;
+            g(i, j) = 2.0 + 1.0 * i - 0.5 * j * j;
+        }
+
+    constexpr auto bxCentering = YeeLayout2D::centering(HybridQuantity::Scalar::Bx);
+    constexpr auto exCentering = YeeLayout2D::centering(HybridQuantity::Scalar::Ex);
+
+    Point<std::size_t, 2> const index{5, 5};
+    auto const product = [&](auto const& i) { return f(i) * g(i); };
+
+    constexpr auto stencil = recenteringStencil<bxCentering, exCentering>();
+    double expected        = 0.;
+    for (auto const& wp : stencil)
+        expected += wp.coef * (f(index + wp.indexes) * g(index + wp.indexes));
+
+    EXPECT_EQ((project<bxCentering, exCentering>(product, index)), expected);
+}
+
+
 constexpr PHARE::SimOpts mhdOpts2D{
     .dimension           = 2,
     .interp_order        = 1,
@@ -260,6 +290,31 @@ TEST(GridLayoutProject, QuantityPairMatchesFreeProject)
         (project<MHDLayout2D::centering(MHDQuantity::Scalar::rho),
                  MHDLayout2D::centering(MHDQuantity::Scalar::Ex)>(rho,
                                                                   Point<std::size_t, 2>{5, 5})));
+}
+
+
+TEST(GridLayoutProject, ProjectsAnExpression)
+{
+    using Scalar      = HybridQuantity::Scalar;
+    auto const layout = TestGridLayout<YeeLayout2D>::make(10);
+    Grid2D ez{"Ez", layout, Scalar::Ez, 0.};
+    Grid2D byAtEz{"ByAtEz", layout, Scalar::Ez, 0.};
+    for (std::uint32_t i = 0; i < ez.shape()[0]; ++i)
+        for (std::uint32_t j = 0; j < ez.shape()[1]; ++j)
+        {
+            ez(i, j)     = 1.0 * i * i + 3.0 * j;
+            byAtEz(i, j) = 2.0 + 1.0 * i - 0.5 * j * j;
+        }
+
+    auto const product = [&](auto const& i) { return ez(i) * byAtEz(i); };
+
+    auto const projected = YeeLayout2D::project<Scalar::Ez, Scalar::Bx>(product, {5, 5});
+
+    EXPECT_EQ(projected,
+              (project<YeeLayout2D::centering(Scalar::Ez), YeeLayout2D::centering(Scalar::Bx)>(
+                  product, Point<std::size_t, 2>{5, 5})));
+    EXPECT_NE(projected, (YeeLayout2D::project<Scalar::Ez, Scalar::Bx>(ez, {5, 5})
+                          * YeeLayout2D::project<Scalar::Ez, Scalar::Bx>(byAtEz, {5, 5})));
 }
 
 

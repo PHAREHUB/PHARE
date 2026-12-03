@@ -11,7 +11,6 @@
 #include "core/data/vecfield/vecfield_component.hpp"
 
 #include <cmath>
-#include <type_traits>
 #include <vector>
 #include <algorithm>
 
@@ -87,18 +86,6 @@ public:
     }
 
 private:
-    // Lets core::project average a value computed point by point, without storing it.
-    template<typename Fn>
-    struct OnTheFly
-    {
-        using type                      = double;
-        constexpr static auto dimension = GridLayout::dimension;
-
-        Fn value;
-
-        NO_DISCARD double operator()(MeshIndex<dimension> const& p) const { return value(p); }
-    };
-
     template<auto src, auto face>
     static double toFace_(auto const& field, MeshIndex<dimension> const& p)
     {
@@ -124,8 +111,7 @@ private:
             auto const rhoOnFace = toFace_<Rho, Bb>(rho, p); // rho averaged onto the B_b face
             return ja * B(b)(p) / rhoOnFace;
         };
-        return core::project<GridLayout::centering(Bb), GridLayout::centering(Edst)>(
-            OnTheFly<decltype(onBFace)>{onBFace}, idx);
+        return GridLayout::template project<Bb, Edst>(onBFace, idx);
     }
 
     // Hall field (J x B) / rho on the edges of E_c.
