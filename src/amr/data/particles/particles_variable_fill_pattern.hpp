@@ -6,6 +6,8 @@
 
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
+#include "amr/utilities/box/amr_box.hpp"
+
 #include <SAMRAI/hier/Box.h>
 #include <SAMRAI/hier/BoxContainer.h>
 #include <SAMRAI/hier/BoxGeometry.h>
@@ -17,7 +19,6 @@
 #include <SAMRAI/tbox/Utilities.h>
 #include <SAMRAI/xfer/VariableFillPattern.h>
 
-#include <amr/utilities/box/amr_box.hpp>
 #include <cstddef>
 #include <memory>
 #include <ostream>

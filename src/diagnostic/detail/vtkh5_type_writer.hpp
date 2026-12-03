@@ -12,11 +12,13 @@
 #include "core/utilities/numeric.hpp"
 
 #include "mpi/mpi_utils.hpp"
+#include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "hdf5/detail/h5/h5_file.hpp"
 
 #include "amr/resources_manager/amr_utils.hpp"
 
+#include "diagnostic/diagnostic_doubles.hpp"
 #include "diagnostic/diagnostic_props.hpp"
 #include "diagnostic/diagnostic_writer.hpp"
 
@@ -35,13 +37,8 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <type_traits>
 #include <unordered_map>
 #include <vector>
-
-#if !defined(PHARE_DIAG_DOUBLES)
-#error // PHARE_DIAG_DOUBLES not defined
-#endif
 
 
 namespace PHARE::diagnostic::vtkh5
@@ -149,7 +146,7 @@ struct HierarchyData
 template<typename Writer>
 class H5TypeWriter : public PHARE::diagnostic::TypeWriter
 {
-    using FloatType = std::conditional_t<PHARE_DIAG_DOUBLES, double, float>;
+    using FloatType = DiagnosticFloat_t;
     // on disk type of the Steps/ offsets, mandated by VTK: its own writer stores them as
     //  vtkIdType / H5T_STD_I64LE. In memory the counts stay std::size_t, which is what
     //  box.size() and HighFive getDimensions/select/resize give and take. Narrowing this

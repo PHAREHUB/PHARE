@@ -2,8 +2,6 @@
 #include "core/utilities/constants.hpp"
 #include "core/utilities/tuple.hpp"
 
-#include "phare_mpi.hpp" // IWYU pragma: keep
-
 #include "amr/data/particles/refine/split.hpp" // IWYU pragma: keep // Splitter specializations
 #include "amr/data/particles/refine/splitter.hpp"
 

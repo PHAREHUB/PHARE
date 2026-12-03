@@ -14,6 +14,7 @@
 #include "phare_core.hpp"
 
 #include "mpi/mpi_utils.hpp"
+#include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "amr/load_balancing/load_balancer_details.hpp"
 #include "amr/load_balancing/load_balancer_estimator_hybrid.hpp"

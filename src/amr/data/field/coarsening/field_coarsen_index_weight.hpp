@@ -7,6 +7,8 @@
 #include "core/utilities/constants.hpp"
 #include "core/utilities/point/point.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/data/field/coarsening/coarsen_weighter.hpp"
 #include "amr/resources_manager/amr_utils.hpp"
 

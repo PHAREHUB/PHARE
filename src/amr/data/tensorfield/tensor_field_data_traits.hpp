@@ -1,6 +1,8 @@
 #ifndef PHARE_SRC_AMR_TENSOR_FIELD_TENSOR_FIELD_DATA_TRAITS_HPP
 #define PHARE_SRC_AMR_TENSOR_FIELD_TENSOR_FIELD_DATA_TRAITS_HPP
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include <SAMRAI/hier/Patch.h>
 #include <SAMRAI/hier/PatchData.h>
 

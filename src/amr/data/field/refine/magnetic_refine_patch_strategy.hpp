@@ -6,6 +6,8 @@
 #include "core/utilities/meta/for_N.hpp"
 #include "core/utilities/point/point.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/data/field/refine/coarse_cell_round_out.hpp"
 #include "amr/data/field/refine/field_refine_patch_strategy.hpp"
 #include "amr/data/tensorfield/tensor_field_data_traits.hpp"

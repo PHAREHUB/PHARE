@@ -1,16 +1,14 @@
 #ifndef PHARE_TEST_DIAGNOSTIC_INCLUDE_HPP
 #define PHARE_TEST_DIAGNOSTIC_INCLUDE_HPP
 
-#if !defined(PHARE_DIAG_DOUBLES) // was always default false, doubles still uses FLOAT_EQ
-#define PHARE_DIAG_DOUBLES false
-#endif
-
 #include "initializer/data_provider.hpp"
 
 #include "core/data/particles/particle_packer.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 #include "core/utilities/point/point.hpp"
 #include "phare_core.hpp"
+
+#include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "hdf5/detail/h5/h5_file.hpp"
 

@@ -1,7 +1,5 @@
 
 
-#include "tests/amr/resources_manager/test_resources_manager.hpp"
-
 #include "initializer/data_provider.hpp"
 
 #include "core/data/electromag/electromag.hpp"
@@ -13,8 +11,11 @@
 #include "core/models/hybrid_state.hpp"
 #include "phare_core.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "simulator/simulator_def.hpp"
 
+#include "tests/amr/resources_manager/test_resources_manager.hpp"
 #include "tests/initializer/init_functions.hpp"
 
 #include <SAMRAI/tbox/SAMRAIManager.h>

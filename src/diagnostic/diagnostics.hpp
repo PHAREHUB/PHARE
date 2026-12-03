@@ -14,10 +14,6 @@
 #error // PHARE_HAS_HIGHFIVE expected to be defined as bool
 #endif
 
-#if !defined(PHARE_DIAG_DOUBLES)
-#define PHARE_DIAG_DOUBLES false
-#endif
-
 
 #include "diagnostic/diagnostic_manager.hpp"
 

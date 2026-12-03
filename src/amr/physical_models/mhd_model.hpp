@@ -9,8 +9,6 @@
 #include "core/models/mhd_state.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
 
-#include "phare_mpi.hpp" // IWYU pragma: keep
-
 #include "amr/messengers/messenger_info.hpp"
 #include "amr/messengers/mhd_messenger_info.hpp"
 #include "amr/physical_models/external_field_manager.hpp"

@@ -15,6 +15,7 @@
 
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
+#include "amr/data/particles/particles_variable_fill_pattern.hpp"
 #include "amr/resources_manager/amr_utils.hpp"
 #include "amr/samrai.hpp"
 #include "amr/utilities/box/amr_box.hpp"
@@ -30,7 +31,6 @@
 #include <SAMRAI/tbox/MessageStream.h>
 #include <SAMRAI/tbox/Utilities.h>
 
-#include <amr/data/particles/particles_variable_fill_pattern.hpp>
 #include <array>
 #include <cassert>
 #include <cstddef>

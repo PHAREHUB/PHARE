@@ -5,6 +5,8 @@
 #include "core/utilities/constants.hpp"
 #include "core/utilities/point/point.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include <SAMRAI/hier/Box.h>
 #include <SAMRAI/hier/IntVector.h>
 #include <SAMRAI/tbox/Utilities.h>

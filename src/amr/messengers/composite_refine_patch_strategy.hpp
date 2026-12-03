@@ -1,6 +1,8 @@
 #ifndef PHARE_AMR_COMPOSITE_REFINE_PATCH_STRATEGY_HPP
 #define PHARE_AMR_COMPOSITE_REFINE_PATCH_STRATEGY_HPP
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include <SAMRAI/hier/IntVector.h>
 #include <SAMRAI/xfer/RefineClasses.h>
 #include <SAMRAI/xfer/RefinePatchStrategy.h>

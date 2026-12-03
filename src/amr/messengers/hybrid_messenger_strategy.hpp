@@ -1,8 +1,6 @@
 #ifndef PHARE_HYBRID_MESSENGER_STRATEGY_HPP
 #define PHARE_HYBRID_MESSENGER_STRATEGY_HPP
 
-#include "phare_mpi.hpp" // IWYU pragma: keep
-
 #include "amr/messengers/messenger_info.hpp"
 
 #include <memory>

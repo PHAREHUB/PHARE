@@ -3,6 +3,8 @@
 #include "core/utilities/box/box.hpp"
 #include "phare_core.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/data/particles/particles_data.hpp"
 #include "amr/samrai.hpp" // IWYU pragma: keep
 #include "amr/utilities/box/amr_box.hpp"

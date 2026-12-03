@@ -8,6 +8,7 @@
 #include "core/utilities/strings.hpp"
 
 #include "mpi/mpi_utils.hpp"
+#include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "hdf5/detail/h5/h5_file.hpp"
 
@@ -21,6 +22,7 @@
 #include "diagnostic/detail/types/meta.hpp"
 #include "diagnostic/detail/types/mhd.hpp"
 #include "diagnostic/detail/types/particle.hpp"
+#include "diagnostic/diagnostic_doubles.hpp"
 #include "diagnostic/diagnostic_props.hpp"
 
 #include <dict.hpp>
@@ -37,11 +39,6 @@
 #include <vector>
 
 
-#if !defined(PHARE_DIAG_DOUBLES)
-#error // PHARE_DIAG_DOUBLES not defined
-#endif
-
-
 namespace PHARE::diagnostic::h5
 {
 using namespace hdf5::h5;
@@ -51,7 +48,7 @@ using namespace hdf5::h5;
 template<typename ModelView>
 class H5Writer
 {
-    using FloatType = std::conditional_t<PHARE_DIAG_DOUBLES, double, float>;
+    using FloatType = DiagnosticFloat_t;
 
     static constexpr std::size_t timestamp_precision = 10;
 

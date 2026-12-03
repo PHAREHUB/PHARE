@@ -15,6 +15,8 @@
 #include "core/models/quantities/hybrid_quantities.hpp"
 #include "phare_core.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/messengers/hybrid_messenger_info.hpp"
 #include "amr/messengers/messenger_info.hpp"
 #include "amr/physical_models/hybrid_model.hpp"

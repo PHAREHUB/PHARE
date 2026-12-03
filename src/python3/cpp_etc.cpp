@@ -12,6 +12,7 @@
 #include "core/utilities/timestamps.hpp"
 
 #include "mpi/mpi_utils.hpp"
+#include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "hdf5/phare_hdf5.hpp"
 

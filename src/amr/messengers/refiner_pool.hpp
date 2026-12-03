@@ -1,6 +1,8 @@
 #ifndef PHARE_REFINER_POOL_HPP
 #define PHARE_REFINER_POOL_HPP
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/messengers/refiner.hpp"
 
 #include <SAMRAI/hier/PatchHierarchy.h>

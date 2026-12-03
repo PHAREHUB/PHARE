@@ -50,7 +50,9 @@
   # phlop only through PHARE's wrapper, which makes it optional (__has_include)
   { include: ["@<phlop/.*>", "private", "\"core/def/phlop.hpp\"", "public"] },
 
-  # HighFive: each bits/ header is included by its public H5*.hpp, highfive.hpp includes them all
+  # HighFive: bits/ headers are shared between the public H5*.hpp, and the *_misc.hpp ones with the
+  # member definitions mostly come in through H5File.hpp, so no single H5*.hpp is theirs:
+  # highfive.hpp includes them all
   { include: ["@<highfive/bits/.*>", "private", "<highfive/highfive.hpp>", "public"] },
   { include: ["@<highfive/h5easy_bits/.*>", "private", "<highfive/H5Easy.hpp>", "public"] },
   # HighFive's own headers include each other without the highfive/ prefix

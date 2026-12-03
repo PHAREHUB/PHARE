@@ -5,6 +5,8 @@
 #include "core/data/vecfield/vecfield_component.hpp"
 #include "core/def.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/data/field/field_overlap.hpp"
 
 #include <SAMRAI/hier/BlockId.h>

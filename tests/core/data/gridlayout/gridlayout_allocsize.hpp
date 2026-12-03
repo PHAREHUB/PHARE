@@ -5,8 +5,8 @@
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/utilities/point/point.hpp"
 
-#include "gridlayout_base_params.hpp"
-#include "gridlayout_params.hpp"
+#include "tests/core/data/gridlayout/gridlayout_base_params.hpp"
+#include "tests/core/data/gridlayout/gridlayout_params.hpp"
 
 #include <array>
 #include <cstdint>

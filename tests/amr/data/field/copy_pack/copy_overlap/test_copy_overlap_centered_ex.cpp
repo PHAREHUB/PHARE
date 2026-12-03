@@ -1,4 +1,4 @@
-#include "test_copy_overlap_centered_ex.hpp"
+#include "tests/amr/data/field/copy_pack/copy_overlap/test_copy_overlap_centered_ex.hpp"
 
 using namespace PHARE;
 

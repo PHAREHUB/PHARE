@@ -11,8 +11,6 @@
 #include "core/models/options/mhd_options_def.hpp"
 #include "core/utilities/constants.hpp"
 
-#include "phare_mpi.hpp" // IWYU pragma: keep
-
 #include "amr/data/particles/refine/splitter.hpp"
 #include "amr/samrai.hpp" // IWYU pragma: keep
 #include "amr/wrappers/hierarchy.hpp"

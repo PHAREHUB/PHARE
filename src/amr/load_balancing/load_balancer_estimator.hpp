@@ -1,6 +1,8 @@
 #ifndef PHARE_LOAD_BALANCER_ESTIMATOR_HPP
 #define PHARE_LOAD_BALANCER_ESTIMATOR_HPP
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/physical_models/physical_model.hpp"
 #include "amr/types/amr_types.hpp"
 

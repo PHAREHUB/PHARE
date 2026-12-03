@@ -7,6 +7,8 @@
 #include "core/utilities/box/box.hpp"
 #include "core/utilities/meta/for_N.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/data/field/field_overlap.hpp"
 #include "amr/data/tensorfield/tensor_field_overlap.hpp"
 #include "amr/messengers/field_operate_transaction.hpp"

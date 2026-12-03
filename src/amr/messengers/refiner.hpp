@@ -3,6 +3,8 @@
 
 #include "core/data/field/field_traits.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/messengers/communicator.hpp"
 #include "amr/messengers/field_border_sum.hpp"
 #include "amr/messengers/field_operate_transaction.hpp"

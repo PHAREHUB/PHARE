@@ -6,6 +6,8 @@
 
 #include "core/models/options/mhd_options_def.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/wrappers/hierarchy.hpp"
 #include "phare_solver.hpp"
 

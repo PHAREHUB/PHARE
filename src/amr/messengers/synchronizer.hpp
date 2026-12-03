@@ -1,6 +1,8 @@
 #ifndef PHARE_SYNCHRONIZER_HPP
 #define PHARE_SYNCHRONIZER_HPP
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "amr/messengers/communicator.hpp"
 
 #include <SAMRAI/hier/CoarsenOperator.h>

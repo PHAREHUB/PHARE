@@ -57,6 +57,8 @@ ReflowComments: true
 SortIncludes: CaseSensitive
 # grouped by src/ module, in dependency order, then third party, then system
 IncludeBlocks: Regroup
+# no main include: a file's own header sorts with the others ('/' is never in a file stem)
+IncludeIsMainRegex: '/$'
 IncludeCategories:
   - Regex: '^"initializer/'
     Priority: 1
