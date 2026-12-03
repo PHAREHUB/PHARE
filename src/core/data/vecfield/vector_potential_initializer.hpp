@@ -1,10 +1,10 @@
 #ifndef PHARE_CORE_DATA_VECFIELD_VECTOR_POTENTIAL_INITIALIZER_HPP
 #define PHARE_CORE_DATA_VECFIELD_VECTOR_POTENTIAL_INITIALIZER_HPP
 
-#include "core/data/grid/grid.hpp"
-#include "core/data/ndarray/ndarray_vector.hpp"
+#include "core/data/field/field_scratch.hpp"
 #include "core/data/field/initializers/field_user_initializer.hpp"
-#include "core/numerics/curl/edge_to_face_curl.hpp"
+#include "core/data/tensorfield/tensorfield.hpp"
+#include "core/numerics/differential_operators.hpp"
 #include "initializer/data_provider.hpp"
 
 #include <array>
@@ -33,28 +33,40 @@ public:
     }
 
     template<typename VecField, typename GridLayout>
-    void initialize(VecField& B, GridLayout const& layout) const
+    void potential(VecField& A, GridLayout const& layout) const
+    {
+        for (std::size_t c = 0; c < 3; ++c)
+            FieldUserFunctionInitializer::initialize(A[c], layout, potential_[c]);
+    }
+
+    template<typename VecField, typename GridLayout>
+    void initialize(VecField& B, VecField& A, GridLayout const& layout) const
     {
         static_assert(GridLayout::dimension == VecField::dimension,
                       "dimension mismatch between vecfield and gridlayout");
 
         if constexpr (dimension > 1)
         {
-            using Scalar = VecField::field_type::physical_quantity_type;
-            using Grid_t = Grid<NdArrayVector<dimension, double>, Scalar>;
-
-            auto constexpr qts = edge_quantities<Scalar>();
-            std::array<Grid_t, 3> A{Grid_t{"Ax", layout, qts[0]}, Grid_t{"Ay", layout, qts[1]},
-                                    Grid_t{"Az", layout, qts[2]}};
-
-            for (std::size_t c = 0; c < 3; ++c)
-                FieldUserFunctionInitializer::initialize(*&A[c], layout, potential_[c]);
-
-            curl_edges_to_faces(layout, std::array{*&A[0], *&A[1], *&A[2]}, B);
+            potential(A, layout);
+            curlOnGhostBox(layout, A, B);
 
             for (std::size_t c = 0; c < 3; ++c)
                 if (direct_[c])
                     FieldUserFunctionInitializer::initialize(B[c], layout, *direct_[c]);
+        }
+    }
+
+    template<typename VecField, typename GridLayout>
+    void initialize(VecField& B, GridLayout const& layout) const
+    {
+        if constexpr (dimension > 1)
+        {
+            auto constexpr edges = VecField::tensor_t::E;
+
+            ScratchWrite scratch;
+            auto& buffer = scratch.get().get_no_copy(alloc_size<VecField>(edges, layout))();
+            auto A       = view_on<VecField>("vector_potential", buffer, edges, layout);
+            initialize(B, A, layout);
         }
     }
 

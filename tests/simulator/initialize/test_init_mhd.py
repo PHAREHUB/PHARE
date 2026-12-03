@@ -1,14 +1,11 @@
-#
-
 import os
-import numpy as np
 
+import numpy as np
 
 import pyphare.pharein as ph
 from pyphare.core import phare_utilities as phut
-from pyphare.simulator.simulator import Simulator
 from pyphare.pharesee.hierarchy import hierarchy_from
-
+from pyphare.simulator.simulator import Simulator
 from tests.diagnostic import all_timestamps
 from tests.simulator.test_initialization import InitializationTest
 from tests.simulator.test_initialization import vector_potential_init
@@ -20,7 +17,7 @@ class MHDInitializationTest(InitializationTest):
         ndim,
         _interp_order,
         qty,
-        refinement_boxes={},
+        refinement_boxes=None,
         density=None,
         time_step_nbr=1,
         time_step=0.001,
@@ -40,6 +37,8 @@ class MHDInitializationTest(InitializationTest):
         # has no interp order, so it is accepted and deliberately unused --
         # forwarding it would override pharein's derivation from model_options
         # and select the coupled hybrid+MHD module.
+        if refinement_boxes is None:
+            refinement_boxes = {}
         if smallest_patch_size is None:
             from pyphare.pharein.simulation import check_patch_size
 
@@ -62,7 +61,6 @@ class MHDInitializationTest(InitializationTest):
             largest_patch_size=largest_patch_size,
             time_step_nbr=time_step_nbr,
             time_step=time_step,
-            boundary_types=["periodic"] * ndim,
             cells=phut.np_array_ify(cells, ndim),
             dl=phut.np_array_ify(dl, ndim),
             refinement_boxes=refinement_boxes,

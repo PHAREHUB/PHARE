@@ -2,16 +2,13 @@ import numpy as np
 
 import pyphare.core.box as boxm
 from pyphare.core.box import Box
-from pyphare.core.phare_utilities import listify
 from pyphare.core.gridlayout import GridLayout, yee_element_is_primal
-
-from pyphare.pharesee.particles import Particles
-
-from pyphare.pharesee.hierarchy.patchdata import FieldData
-from pyphare.pharesee.hierarchy.patchdata import ParticleData
+from pyphare.core.phare_utilities import listify
 from pyphare.pharesee.hierarchy import PatchHierarchy
 from pyphare.pharesee.hierarchy.patch import Patch
+from pyphare.pharesee.hierarchy.patchdata import FieldData, ParticleData
 from pyphare.pharesee.hierarchy.patchlevel import PatchLevel
+from pyphare.pharesee.particles import Particles
 
 """
 number of ghosts is hard coded to 5
@@ -90,7 +87,7 @@ def build_boxes(domain_box, **kwargs):
                 boxes[level_number].append(refined_box)
 
         else:
-            for boxname, box in boxes_data.items():
+            for box in boxes_data.values():
                 if isinstance(box, Box):
                     refinement_box = Box(box.lower, box.upper)
                 else:
@@ -112,7 +109,7 @@ def build_boxes(domain_box, **kwargs):
             lower_box = Box(0, middle_cell)
             upper_box = Box(middle_cell + 1, domain_box.upper)
 
-        if ndim >= 2:
+        else:
             middle_cell = np.round(domain_box.upper / 2)
             lower_box = Box([0] * ndim, middle_cell - 1)
             upper_box = Box(middle_cell, domain_box.upper)
@@ -217,7 +214,7 @@ def build_kwargs(**kwargs):
     if "simulation" in kwargs:
         for k in kwargs:
             if k != "simulation":
-                print("warning: 'simulation' given, {} discarded".format(k))
+                print(f"warning: 'simulation' given, {k} discarded")
 
         sim = kwargs["simulation"]
         kwargs["nbr_cells"] = sim.cells
@@ -251,7 +248,6 @@ def build_hierarchy(**kwargs):
     dim = len(origin)
     if dim > 1:
         assert len(nbr_cells) == dim
-    refinement_ratio = kwargs["refinement_ratio"]
 
     domain_box = boxm.Box([0] * dim, nbr_cells - 1)
     boxes = build_boxes(domain_box, **kwargs)
@@ -268,4 +264,4 @@ def build_hierarchy(**kwargs):
 
     sorted_levels_numbers = sorted(patch_levels)
     patch_levels = {ilvl: patch_levels[ilvl] for ilvl in sorted_levels_numbers}
-    return PatchHierarchy({0.0: patch_levels}, domain_box, refinement_ratio)
+    return PatchHierarchy({0.0: patch_levels}, domain_box)

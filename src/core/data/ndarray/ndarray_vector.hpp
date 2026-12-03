@@ -2,10 +2,11 @@
 #define PHARE_CORE_DATA_NDARRAY_NDARRAY_VECTOR_HPP
 
 #include "core/def.hpp"
-#include "core/utilities/types.hpp"
+#include "core/utilities/meta/for_N.hpp"
+#include "core/utilities/array.hpp"
+#include "core/utilities/numeric.hpp"
 
 #include <array>
-#include <memory>
 #include <vector>
 #include <cstdint>
 #include <numeric>
@@ -19,21 +20,13 @@ template<std::size_t dim, bool c_ordering = true>
 struct NdArrayViewer
 {
     template<typename NCells, template<typename, std::size_t> typename Indexes, typename Index>
-    static inline std::uint32_t idx(NCells const& nCells, Indexes<Index, dim> const& indexes)
+    static inline std::size_t idx(NCells const& nCells, Indexes<Index, dim> const& indexes)
     {
-        if constexpr (dim == 1)
-            return idx(nCells, indexes[0]);
-
-        else if constexpr (dim == 2)
-            return idx(nCells, indexes[0], indexes[1]);
-
-        else if constexpr (dim == 3)
-            return idx(nCells, indexes[0], indexes[1], indexes[2]);
+        return for_N_fold<dim>([&](auto... d) { return idx(nCells, indexes[d]...); });
     }
 
-    static inline std::uint32_t idx(auto const& /*nCells*/, std::uint32_t const i) { return i; }
-    static inline std::uint32_t idx(auto const& nCells, std::uint32_t const i,
-                                    std::uint32_t const j)
+    static inline std::size_t idx(auto const& /*nCells*/, std::size_t const i) { return i; }
+    static inline std::size_t idx(auto const& nCells, std::size_t const i, std::size_t const j)
     {
         if constexpr (c_ordering)
             return j + i * nCells[1];
@@ -41,8 +34,8 @@ struct NdArrayViewer
             return i + j * nCells[0];
     }
 
-    static inline std::uint32_t idx(auto const& nCells, std::uint32_t const i,
-                                    std::uint32_t const j, std::uint32_t const k)
+    static inline std::size_t idx(auto const& nCells, std::size_t const i, std::size_t const j,
+                                  std::size_t const k)
     {
         if constexpr (c_ordering)
             return k + j * nCells[2] + i * nCells[1] * nCells[2];
@@ -56,14 +49,14 @@ struct NdArrayViewer
 
     {
         auto const& i = idx(nCells, indexes);
-        assert(i < product(nCells, std::uint32_t{1}));
+        assert(i < product(nCells, std::size_t{1}));
         return data[i];
     }
 
-    static inline auto& at(auto* data, auto const nCells, auto const... indexes)
+    static inline auto& at(auto* data, auto const& nCells, auto const... indexes)
     {
         auto const& i = idx(nCells, indexes...);
-        assert(i < product(nCells, std::uint32_t{1}));
+        assert(i < product(nCells, std::size_t{1}));
         return data[i];
     }
 };
@@ -76,8 +69,8 @@ class MaskedView
 {
 public:
     static auto constexpr dimension = Array::dimension;
-    using DataType                  = typename Array::type;
-    using data_type                 = typename Array::type;
+    using DataType                  = Array::type;
+    using data_type                 = Array::type;
 
     MaskedView(Array& array, Mask const& mask)
         : array_{array}
@@ -130,6 +123,7 @@ class NdArrayView
 {
 public:
     static constexpr bool is_contiguous = 1;
+    static constexpr bool is_c_ordered  = c_ordering;
     static std::size_t const dimension  = dim;
     using type                          = DataType;
     using pointer_type                  = DataType*;
@@ -240,6 +234,7 @@ class NdArrayVector
 
 public:
     static constexpr bool is_contiguous = 1;
+    static constexpr bool is_c_ordered  = c_ordering;
     static std::size_t const dimension  = dim;
     using type                          = DataType;
     using value_type                    = DataType;
@@ -339,7 +334,7 @@ public:
     }
 
     template<typename Array>
-    void fill(Array& array, typename Array::type val) const
+    void fill(Array& array, Array::type val) const
     {
         if constexpr (Array::dimension == 1)
             fill1D(array, val);
@@ -352,7 +347,7 @@ public:
     }
 
     template<typename Array>
-    void fill1D(Array& array, typename Array::type val) const
+    void fill1D(Array& array, Array::type val) const
     {
         auto shape = array.shape();
 
@@ -364,7 +359,7 @@ public:
     }
 
     template<typename Array>
-    void fill2D(Array& array, typename Array::type val) const
+    void fill2D(Array& array, Array::type val) const
     {
         auto shape = array.shape();
 
@@ -392,7 +387,7 @@ public:
     }
 
     template<typename Array>
-    void fill3D(Array& array, typename Array::type val) const
+    void fill3D(Array& array, Array::type val) const
     {
         auto shape = array.shape();
 

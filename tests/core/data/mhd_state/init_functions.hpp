@@ -1,11 +1,10 @@
-#ifndef PHARE_TEST_INITIALIZER_INIT_FUNCTIONS_HPP
-#define PHARE_TEST_INITIALIZER_INIT_FUNCTIONS_HPP
+#ifndef PHARE_TEST_CORE_DATA_MHD_STATE_INIT_FUNCTIONS_HPP
+#define PHARE_TEST_CORE_DATA_MHD_STATE_INIT_FUNCTIONS_HPP
 
 #include <memory>
 #include <vector>
 
 #include "core/utilities/span.hpp"
-#include "core/utilities/types.hpp"
 
 namespace PHARE::initializer::test_fn::func_1d
 {
@@ -154,4 +153,4 @@ auto makeSharedPtr()
     }
 }
 
-#endif // PHARE_TEST_INITIALIZER_INIT_FUNCTIONS_HPP
+#endif // PHARE_TEST_CORE_DATA_MHD_STATE_INIT_FUNCTIONS_HPP

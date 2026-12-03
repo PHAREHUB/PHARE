@@ -1,4 +1,5 @@
 #include "push_bench.hpp"
+#include "simulator/simulator_def.hpp"
 
 template<std::size_t dim, std::size_t interp>
 void push(benchmark::State& state)
@@ -47,6 +48,7 @@ void push(benchmark::State& state)
             /*ParticleRange const&*/ rangeIn,  //
             /*ParticleRange&      */ rangeOut, //
             /*Electromag const&   */ em,       //
+            /*double charge       */ 1,
             /*double mass         */ 1,
             /*Interpolator&*/ interpolator,
             /*GridLayout const&*/ layout, //

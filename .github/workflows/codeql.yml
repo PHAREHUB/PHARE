@@ -8,6 +8,7 @@ on:
   push:
     branches: [ "master" ]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft] # run when marked ready, cancel when back to draft
     branches: [ "master" ]
     # no analysis for PRs that only touch CI, docs or markdown; later patterns win
     paths:
@@ -24,6 +25,7 @@ on:
 
 jobs:
   analyze:
+    if: ${{ !github.event.pull_request.draft }} # draft PRs run only the gate
     name: Analyze
     runs-on: ubuntu-latest
     container: ghcr.io/pharchive/phare_dep/ubuntu:24.04
@@ -51,14 +53,14 @@ jobs:
           cmake .. -Dphare_configurator=ON -DSAMRAI_ROOT=/usr/local
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+        uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
           config-file: ./.github/codeql-config.yml
           languages: ${{ matrix.language }}
           queries: +security-and-quality
 
       - name: Autobuild
-        uses: github/codeql-action/autobuild@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+        uses: github/codeql-action/autobuild@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         if: ${{ matrix.language == 'python' }}
 
       - name: Build cpp
@@ -66,6 +68,6 @@ jobs:
         run: . /.venv/bin/activate; cd build; make
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+        uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
           category: "/language:${{ matrix.language }}"

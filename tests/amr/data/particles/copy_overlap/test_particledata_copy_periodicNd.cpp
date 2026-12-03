@@ -64,12 +64,11 @@ struct twoParticlesDataNDTouchingPeriodicBorders : public testing::Test
         std::dynamic_pointer_cast<SAMRAI::pdat::CellOverlap>(destGeom->calculateOverlap(
             *sourceGeom, srcMask, fillBox, overwriteInterior, transformation))};
 
-    typename ParticleArray<dim>::Particle_t particle;
+    ParticleArray<dim>::Particle_t particle;
 
     twoParticlesDataNDTouchingPeriodicBorders()
     {
         particle.weight = 1.0;
-        particle.charge = 1.0;
         particle.v      = {{1.0, 1.0, 1.0}};
     }
 };
@@ -138,7 +137,6 @@ TYPED_TEST(twoParticlesDataNDTouchingPeriodicBorders, preserveParticleAttributes
     }
     EXPECT_THAT(this->destPdat.domainParticles[0].delta, Eq(this->particle.delta));
     EXPECT_THAT(this->destPdat.domainParticles[0].weight, Eq(this->particle.weight));
-    EXPECT_THAT(this->destPdat.domainParticles[0].charge, Eq(this->particle.charge));
 }
 
 

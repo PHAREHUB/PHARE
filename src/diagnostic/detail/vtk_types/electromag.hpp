@@ -63,6 +63,9 @@ void ElectromagDiagnosticWriter<H5Writer>::setup(DiagnosticProperties& diagnosti
         if (isActiveDiag(diagnostic, "/", "EM_E"))
             return initializer.template initTensorFieldFileLevel<1>(level);
 
+        if (isActiveDiag(diagnostic, "/", "EM_B0"))
+            return initializer.template initTensorFieldFileLevel<1>(level);
+
         return std::nullopt;
     };
 
@@ -90,7 +93,7 @@ void ElectromagDiagnosticWriter<H5Writer>::write(DiagnosticProperties& diagnosti
         [&](auto const& level) {
             auto const ilvl = level.getLevelNumber();
 
-            VTKFileWriter writer{diagnostic, this, info.offset_per_level[ilvl]};
+            VTKFileWriter writer{diagnostic, this, ilvl, info.offset_per_level[ilvl]};
 
             auto const write_quantity = [&](auto& layout, auto const&, auto const) {
                 PHARE_LOG_SCOPE(3, "FluidDiagnosticWriter<H5Writer>::write_quantity");
@@ -98,16 +101,23 @@ void ElectromagDiagnosticWriter<H5Writer>::write(DiagnosticProperties& diagnosti
                 if (isActiveDiag(diagnostic, "/", "EM_B"))
                 {
                     auto& B = this->h5Writer_.modelView().getB();
-                    writer.template writeTensorField<1>(B, layout);
+                    writer.template appendTensorFieldPatchData<1>(B, layout);
                 }
                 if (isActiveDiag(diagnostic, "/", "EM_E"))
                 {
                     auto& E = this->h5Writer_.modelView().getE();
-                    writer.template writeTensorField<1>(E, layout);
+                    writer.template appendTensorFieldPatchData<1>(E, layout);
+                }
+
+                if (isActiveDiag(diagnostic, "/", "EM_B0"))
+                {
+                    auto& B0 = this->h5Writer_.modelView().getB0();
+                    writer.template appendTensorFieldPatchData<1>(B0, layout);
                 }
             };
 
             modelView.visitHierarchy(write_quantity, ilvl, ilvl);
+            writer.writeLevel();
         },
         this->h5Writer_.minLevel, this->h5Writer_.maxLevel);
 }

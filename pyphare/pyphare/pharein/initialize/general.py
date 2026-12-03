@@ -1,7 +1,6 @@
 import os
 
-import numpy as np
-from pyphare.core.phare_utilities import is_scalar
+from pyphare.pharein import restarts
 from pyphare.pharein.load_balancer import LoadBalancer
 from pyphare.pharein.simulation import deserialize as deserialize_sim
 from pyphare.pharein.simulation import serialize as serialize_sim
@@ -29,12 +28,22 @@ def populate_grid(dp, sim):
     for i, k in enumerate(["x", "y", "z"][: sim.ndim]):
         dp.add_int(f"simulation/grid/nbr_cells/{k}", sim.cells[i])
         dp.add_double(f"simulation/grid/meshsize/{k}", sim.dl[i])
-        dp.add_string(f"simulation/grid/boundary_type/{k}", sim.boundary_types[i])
+        dp.add_bool(f"simulation/grid/periodicities/{k}", sim.periodicities[i])
+
+    if sim.domain_boundaries is not None:
+        for direction in ["x", "y", "z"][: sim.ndim]:
+            for side in ("lower", "upper"):
+                location = f"{direction}{side}"
+                sim.domain_boundaries[location].populate_dict(
+                    dp, f"simulation/grid/domain_boundaries/{location}", sim.ndim
+                )
 
     dp.add_int("simulation/interp_order", sim.interp_order)
     dp.add_int("simulation/refined_particle_nbr", sim.refined_particle_nbr)
 
     sim.time_stepper.populate_dict(dp)
+    if sim.external_field is not None:
+        sim.external_field.populate_dict(dp, sim.ndim)
 
 
 def populate_amr(dp, sim):
@@ -64,6 +73,7 @@ def populate_amr(dp, sim):
         dp.add_double(
             "simulation/AMR/refinement/tagging/threshold", sim.tagging_threshold
         )
+        sim.tagging.populate_dict(dp)
     else:
         dp.add_string(
             "simulation/AMR/refinement/tagging/method", "none"
@@ -75,13 +85,14 @@ def populate_amr(dp, sim):
 
 
 def populate_load_balancer(dp, sim):
-    lb = sim.load_balancer or LoadBalancer(active=False, _register=False)
+    # load balancing is always on with tagging, a declared LoadBalancer only overrides the
+    # defaults. With refinement boxes it is off unless declared, which is then an error
     base = "simulation/AMR/loadbalancing"
-    dp.add_bool(f"{base}/active", lb.active)
+    declared = sim.load_balancer is not None
+    lb = sim.load_balancer or LoadBalancer(_register=False)
+    dp.add_bool(f"{base}/active", declared or sim.refinement == "tagging")
     dp.add_string(f"{base}/mode", lb.mode)
     dp.add_double(f"{base}/tolerance", lb.tol)
-
-    # if mode==nppc, imbalance allowed
     dp.add_bool(f"{base}/auto", lb.auto)
     dp.add_size_t(f"{base}/next_rebalance", lb.next_rebalance)
     dp.add_size_t(f"{base}/max_next_rebalance", lb.max_next_rebalance)
@@ -154,10 +165,7 @@ def populate_restarts(dp, sim, serialized_sim):
 
     restart_options = sim.restart_options
     restarts_path = "simulation/restarts/"
-    restart_file_path = "phare_outputs"
-
-    if "dir" in restart_options:
-        restart_file_path = restart_options["dir"]
+    restart_file_path = restarts.restart_dir(restart_options)
 
     if "restart_time" in restart_options:
         from pyphare.cpp import cpp_etc_lib
@@ -182,7 +190,6 @@ def populate_restarts(dp, sim, serialized_sim):
             restarts_path + "restart_ids", _patch_data_ids(restart_file_load_path)
         )
         dp.add_string(restarts_path + "loadPath", restart_file_load_path)
-        dp.add_double(restarts_path + "restart_time", restart_time)
 
     if "mode" in restart_options:
         dp.add_string(restarts_path + "mode", restart_options["mode"])
@@ -209,7 +216,7 @@ def _populate_refinement_boxes(dp, refinement_boxes):
     )
     for level, boxes in refinement_boxes.items():
         level_path = "simulation/AMR/refinement/boxes/" + level + "/"
-        dp.add_int(level_path + "nbr_boxes/", int(len(boxes)))
+        dp.add_int(level_path + "nbr_boxes/", len(boxes))
         for box_i, box in enumerate(boxes):
             box_id = "B" + str(box_i)
             lower = box.lower

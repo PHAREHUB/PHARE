@@ -114,6 +114,13 @@ public:
     void dump_level(std::size_t level, std::vector<DiagnosticProperties*> const& diagnostics,
                     double timestamp);
 
+    // closes every open file, collective: all ranks have the same files open
+    void flush()
+    {
+        for (auto& [_, typeWriter] : typeWriters_)
+            typeWriter->flush();
+    }
+
     template<typename String>
     auto getDiagnosticWriterForType(String& type)
     {
@@ -188,8 +195,8 @@ void H5Writer<ModelView>::dump(std::vector<DiagnosticProperties*> const& diagnos
     fileAttributes_["dimension"] = dimension;
     if constexpr (solver::is_hybrid_model_v<Model_t>)
         fileAttributes_["interpOrder"] = GridLayout::options.interp_order;
-    fileAttributes_["domain_box"]          = modelView_.domainBox();
-    fileAttributes_["boundary_conditions"] = modelView_.boundaryConditions();
+    fileAttributes_["domain_box"]    = modelView_.domainBox();
+    fileAttributes_["periodicities"] = modelView_.periodicities();
 
     HierarchyData<dimension>::reset(*this);
 

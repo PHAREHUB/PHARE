@@ -1,14 +1,13 @@
 #ifndef PHARE_SIMULATOR_SIMULATOR_HPP
 #define PHARE_SIMULATOR_SIMULATOR_HPP
 
-
 #include "phare_solver.hpp"
-
 
 #include "core/def.hpp"
 #include "core/errors.hpp"
 #include "core/logger.hpp"
-#include "core/utilities/types.hpp"
+#include "core/utilities/env.hpp"
+#include "core/data/field/field_scratch.hpp"
 #include "mpi/mpi_utils.hpp"
 #include "core/utilities/timestamps.hpp"
 
@@ -25,6 +24,7 @@
 #include "diagnostic/diagnostics.hpp"
 
 #include "restarts/restarts.hpp"
+#include "simulator/simulator_def.hpp"
 
 #include <stdexcept>
 #include <vector>
@@ -32,41 +32,8 @@
 #include <algorithm>
 
 
-
-
 namespace PHARE
 {
-
-
-class ISimulator
-{
-public:
-    virtual double startTime()   = 0;
-    virtual double endTime()     = 0;
-    virtual double currentTime() = 0;
-    virtual double timeStep()    = 0;
-
-    virtual void initialize() = 0;
-    virtual double advance()  = 0;
-
-    virtual std::vector<int> const& domainBox() const    = 0;
-    virtual std::vector<double> const& cellWidth() const = 0;
-    virtual std::size_t interporder() const              = 0;
-
-    virtual std::string to_str() = 0;
-
-    virtual ~ISimulator() {}
-
-
-    virtual bool dump_diagnostics(double timestamp, double timestep)
-    {
-        return false; // overriding optional
-    }
-    virtual bool dump_restarts(double timestamp, double timestep)
-    {
-        return false; // overriding optional
-    }
-};
 
 template<auto opts>
 class Simulator : public ISimulator
@@ -88,13 +55,20 @@ public:
     using Integrator             = PHARE::amr::Integrator<dimension>;
 
 
-    Simulator(PHARE::initializer::PHAREDict const& dict,
-              std::shared_ptr<PHARE::amr::Hierarchy> const& hierarchy);
+    // does nothing that can throw, see setup()
+    Simulator(std::shared_ptr<PHARE::amr::Hierarchy> const& hierarchy) noexcept
+        : hierarchy_{hierarchy}
+    {
+    }
+
+    // throwing setup, the destructor still runs if it throws
+    void setup(PHARE::initializer::PHAREDict const& dict);
 
     ~Simulator()
     {
         if (coutbuf != nullptr)
             std::cout.rdbuf(coutbuf);
+        core::release_field_scratch();
     }
 
 
@@ -128,6 +102,14 @@ public:
             return rMan->dump(timestamp, timestep);
         return false;
     }
+
+    // closes diagnostic files left open by flush_every, the next dump reopens them
+    void flush_diagnostics() override
+    {
+        if (dMan)
+            dMan->flush();
+    }
+
 
 
 protected:
@@ -167,22 +149,23 @@ private:
         return nullptr;
     }
 
-    std::unique_ptr<std::ofstream> log_out{log_file()};
+    std::unique_ptr<std::ofstream> log_out;
     std::streambuf* coutbuf = nullptr;
     std::shared_ptr<PHARE::amr::Hierarchy> hierarchy_;
+
+protected:
     std::unique_ptr<Integrator> integrator_;
 
+private:
     std::vector<std::string> modelNames_;
     std::vector<PHARE::amr::MessengerDescriptor> descriptors_;
-    MessengerFactory messengerFactory_;
+    MessengerFactory messengerFactory_{{}};
 
 
-    int maxLevelNumber_;
-    int maxMHDLevel_;
-    double dt_;
+    int maxLevelNumber_              = 0;
+    int maxMHDLevel_                 = 0;
+    double dt_                       = 0;
     core::TimeStepType timeStepType_ = core::TimeStepType::constant;
-    double cflWave_                  = 0;
-    double cflDiffusive_             = 0;
     int timeStepNbr_                 = 0;
     double startTime_                = 0;
     double finalTime_                = 0;
@@ -211,14 +194,13 @@ private:
 
 
 
-    double restart_time(initializer::PHAREDict const&);
     void diagnostics_init(initializer::PHAREDict const&, auto&);
     void hybrid_init(initializer::PHAREDict const&);
     void mhd_init(initializer::PHAREDict const&);
+    void finalize_init(PHARE::initializer::PHAREDict const& dict);
 
     void handle_dictionary_exception(core::DictionaryException const& ex);
 };
-
 
 
 namespace
@@ -240,14 +222,6 @@ namespace
 //-----------------------------------------------------------------------------
 //                           Definitions
 //-----------------------------------------------------------------------------
-
-template<auto opts>
-double Simulator<opts>::restart_time(initializer::PHAREDict const& dict)
-{
-    return cppdict::get_value(dict, "simulation/restarts/restart_time", 0.);
-}
-
-
 
 template<auto opts>
 void Simulator<opts>::diagnostics_init(initializer::PHAREDict const& dict, auto& model)
@@ -274,6 +248,70 @@ void Simulator<opts>::diagnostics_init(initializer::PHAREDict const& dict, auto&
     this->allowEmergencyDumps = cppdict::get_value(dict, "allow_emergency_dumps", false);
 }
 
+template<auto opts>
+void Simulator<opts>::finalize_init(initializer::PHAREDict const& dict)
+{
+    auto const lb_info = amr::LoadBalancerDetails::FROM(dict["simulation"]["AMR"]["loadbalancing"]);
+    auto lbm_          = std::make_unique<amr::LoadBalancerManager<opts.dimension>>(dict);
+    auto loadBalancer_db = std::make_shared<SAMRAI::tbox::MemoryDatabase>("LoadBalancerDB");
+    loadBalancer_db->putDouble("flexible_load_tolerance", lb_info.tolerance);
+    auto loadBalancer = std::make_shared<SAMRAI::mesh::CascadePartitioner>(
+        SAMRAI::tbox::Dimension{dimension}, "LoadBalancer", loadBalancer_db);
+
+    // Load balancers break with refinement boxes - only tagging supported
+    /*
+      P=0000000:Program abort called in file ``/.../SAMRAI/xfer/RefineSchedule.cpp'' at line
+      369 P=0000000:ERROR MESSAGE: P=0000000:RefineSchedule:RefineSchedule error: We are not
+      currently P=0000000:supporting RefineSchedules with the source level finer
+      P=0000000:than the destination level
+    */
+    if (lb_info.active and !dict["simulation"]["AMR"]["refinement"].contains("tagging"))
+        throw std::runtime_error("LoadBalancer is not supported with refinement boxes");
+
+    if (lb_info.active)
+    {
+        if constexpr (has_hybrid_v<opts>)
+        {
+            if (find_model("HybridModel"))
+            {
+                auto lbe_ = std::make_shared<amr::LoadBalancerEstimatorHybrid<PHARETypes>>(
+                    lb_info.mode, lbm_->getId());
+                lbm_->addLoadBalancerEstimator(maxMHDLevel_, maxLevelNumber_ - 1, std::move(lbe_));
+            }
+        }
+        if constexpr (has_mhd_v<opts>)
+        {
+            if (find_model("MHDModel"))
+            {
+                auto lbe_
+                    = std::make_shared<amr::LoadBalancerEstimatorMHD<PHARETypes>>(lbm_->getId());
+                lbm_->addLoadBalancerEstimator(0, maxMHDLevel_ - 1, std::move(lbe_));
+            }
+        }
+        lbm_->setLoadBalancer(loadBalancer);
+    }
+    auto const lbm_id = lbm_->getId(); // moved on next line
+    multiphysInteg_->setLoadBalancerManager(std::move(lbm_));
+
+    integrator_ = std::make_unique<Integrator>(dict, hierarchy_, multiphysInteg_, multiphysInteg_,
+                                               loadBalancer, finalTime_, lb_info, lbm_id);
+    timeStamper = core::TimeStamperFactory::create(dict["simulation"]);
+
+    startTime_   = integrator_->currentTime();
+    currentTime_ = startTime_;
+
+    // check SAMRAI and PHARE's time consistency after a restart
+    if (auto const phareStartTime = cppdict::get_value(dict, "simulation/start_time", startTime_);
+        phareStartTime != startTime_)
+        throw std::runtime_error(
+            "Simulator: PHARE start time " + core::to_string_exact(phareStartTime)
+            + " differs from the restored time " + core::to_string_exact(startTime_)
+            + " of restart folder "
+            + cppdict::get_value(dict, "simulation/restarts/loadPath", std::string{}));
+
+    multiphysInteg_->setRestartTime(startTime_);
+}
+
 
 template<auto opts>
 void Simulator<opts>::hybrid_init(initializer::PHAREDict const& dict)
@@ -283,6 +321,7 @@ void Simulator<opts>::hybrid_init(initializer::PHAREDict const& dict)
 
     hyb_.model_ = std::make_shared<HybridModel>(dict["simulation"], hyb_.resman_);
     hyb_.resman_->registerResources(hyb_.model_->state); // still valid, never moved
+    hyb_.resman_->registerResources(hyb_.model_->externalFieldManager.state());
 
     // we register the hybrid model for all possible levels in the hierarchy
     // since for now it is the only model available, same for the solver
@@ -306,42 +345,6 @@ void Simulator<opts>::hybrid_init(initializer::PHAREDict const& dict)
         }
     }
 
-    amr::LoadBalancerDetails lb_info
-        = amr::LoadBalancerDetails::FROM(dict["simulation"]["AMR"]["loadbalancing"]);
-
-    auto lbm_ = std::make_unique<amr::LoadBalancerManager<opts.dimension>>(dict);
-    auto lbe_ = std::make_shared<amr::LoadBalancerEstimatorHybrid<PHARETypes>>(lb_info.mode,
-                                                                               lbm_->getId());
-
-    auto loadBalancer_db = std::make_shared<SAMRAI::tbox::MemoryDatabase>("LoadBalancerDB");
-    loadBalancer_db->putDouble("flexible_load_tolerance", lb_info.tolerance);
-    auto loadBalancer = std::make_shared<SAMRAI::mesh::CascadePartitioner>(
-        SAMRAI::tbox::Dimension{dimension}, "LoadBalancer", loadBalancer_db);
-
-    if (dict["simulation"]["AMR"]["refinement"].contains("tagging"))
-    { // Load balancers break with refinement boxes - only tagging supported
-        /*
-          P=0000000:Program abort called in file ``/.../SAMRAI/xfer/RefineSchedule.cpp'' at line 369
-          P=0000000:ERROR MESSAGE:
-          P=0000000:RefineSchedule:RefineSchedule error: We are not currently
-          P=0000000:supporting RefineSchedules with the source level finer
-          P=0000000:than the destination level
-        */
-        lbm_->addLoadBalancerEstimator(maxMHDLevel_, maxLevelNumber_ - 1, std::move(lbe_));
-        lbm_->setLoadBalancer(loadBalancer);
-    }
-
-    auto lbm_id = lbm_->getId(); // moved on next line
-    multiphysInteg_->setLoadBalancerManager(std::move(lbm_));
-
-    startTime_ = restart_time(dict);
-
-    integrator_
-        = std::make_unique<Integrator>(dict, hierarchy_, multiphysInteg_, multiphysInteg_,
-                                       loadBalancer, startTime_, finalTime_, lb_info, lbm_id);
-
-    timeStamper = core::TimeStamperFactory::create(dict["simulation"]);
-
     if (dict["simulation"].contains("diagnostics"))
         diagnostics_init(dict["simulation"]["diagnostics"], *hyb_.model_);
 }
@@ -355,6 +358,7 @@ void Simulator<opts>::mhd_init(initializer::PHAREDict const& dict)
 
     mhd_.model_ = std::make_shared<MHDModel>(dict["simulation"], mhd_.resman_);
     mhd_.resman_->registerResources(mhd_.model_->state);
+    mhd_.resman_->registerResources(mhd_.model_->externalFieldManager.state());
 
     // we register the mhd model for all possible levels in the hierarchy
     // since for now it is the only model available, same for the solver
@@ -376,41 +380,6 @@ void Simulator<opts>::mhd_init(initializer::PHAREDict const& dict)
         }
     }
 
-    amr::LoadBalancerDetails lb_info
-        = amr::LoadBalancerDetails::FROM(dict["simulation"]["AMR"]["loadbalancing"]);
-
-    auto lbm_ = std::make_unique<amr::LoadBalancerManager<opts.dimension>>(dict);
-    auto lbe_ = std::make_shared<amr::LoadBalancerEstimatorMHD<PHARETypes>>(lbm_->getId());
-
-    auto loadBalancer_db = std::make_shared<SAMRAI::tbox::MemoryDatabase>("LoadBalancerDB");
-    loadBalancer_db->putDouble("flexible_load_tolerance", lb_info.tolerance);
-    auto loadBalancer = std::make_shared<SAMRAI::mesh::CascadePartitioner>(
-        SAMRAI::tbox::Dimension{dimension}, "LoadBalancer", loadBalancer_db);
-
-    if (dict["simulation"]["AMR"]["refinement"].contains("tagging"))
-    { // Load balancers break with refinement boxes - only tagging supported
-        /*
-          P=0000000:Program abort called in file ``/.../SAMRAI/xfer/RefineSchedule.cpp'' at line 369
-          P=0000000:ERROR MESSAGE:
-          P=0000000:RefineSchedule:RefineSchedule error: We are not currently
-          P=0000000:supporting RefineSchedules with the source level finer
-          P=0000000:than the destination level
-        */
-        lbm_->addLoadBalancerEstimator(0, maxMHDLevel_ - 1, std::move(lbe_));
-        lbm_->setLoadBalancer(loadBalancer);
-    }
-
-    auto lbm_id = lbm_->getId(); // moved on next line
-    multiphysInteg_->setLoadBalancerManager(std::move(lbm_));
-
-    startTime_ = restart_time(dict);
-
-    integrator_
-        = std::make_unique<Integrator>(dict, hierarchy_, multiphysInteg_, multiphysInteg_,
-                                       loadBalancer, startTime_, finalTime_, lb_info, lbm_id);
-
-    timeStamper = core::TimeStamperFactory::create(dict["simulation"]);
-
     if (dict["simulation"].contains("diagnostics"))
         diagnostics_init(dict["simulation"]["diagnostics"], *mhd_.model_);
 }
@@ -418,32 +387,29 @@ void Simulator<opts>::mhd_init(initializer::PHAREDict const& dict)
 
 
 template<auto opts>
-Simulator<opts>::Simulator(PHARE::initializer::PHAREDict const& dict,
-                           std::shared_ptr<PHARE::amr::Hierarchy> const& hierarchy)
-    : coutbuf{logging(log_out)}
-    , hierarchy_{hierarchy}
-    , modelNames_{dict["simulation"]["models"].template to<std::vector<std::string>>()}
-    , descriptors_{PHARE::amr::makeDescriptors(modelNames_)}
-    , messengerFactory_{descriptors_, PHARE::amr::RefinementConfig::FROM(dict)}
-    , maxLevelNumber_{dict["simulation"]["AMR"]["max_nbr_levels"].template to<int>()}
-    , maxMHDLevel_{dict["simulation"]["AMR"]["max_mhd_level"].template to<int>()}
-    , dt_{cppdict::get_value(dict, "simulation/time_step/value", 0.)}
-    , timeStepType_{cppdict::get_value(dict, "simulation/time_step/mode",
-                                       core::TimeStepType::constant)}
-    , cflWave_{cppdict::get_value(dict, "simulation/time_step/cfl_wave", 0.)}
-    , cflDiffusive_{cppdict::get_value(dict, "simulation/time_step/cfl_diffusive", 0.)}
-    , timeStepNbr_{cppdict::get_value(dict, "simulation/time_step_nbr", 0)}
-    , finalTime_{dict["simulation"]["final_time"].template to<double>()}
-    , functors_{functors_setup(dict)}
-    , multiphysInteg_{std::make_shared<MultiPhysicsIntegrator>(dict["simulation"], functors_)}
+void Simulator<opts>::setup(PHARE::initializer::PHAREDict const& dict)
 {
+    if (bool const already_setup = multiphysInteg_ != nullptr; already_setup)
+        throw std::runtime_error("Simulator::setup already called");
+
+    log_out = log_file();
+    coutbuf = logging(log_out);
+
     if (!hierarchy_)
         throw std::runtime_error("NO HIERARCHY!");
 
-    currentTime_ = restart_time(dict);
-    // finalTime_ is computed in Python as start_time + time_step_nbr * time_step
-    // (start_time == restart_time), so it already accounts for the restart offset.
-
+    modelNames_       = dict["simulation"]["models"].template to<std::vector<std::string>>();
+    descriptors_      = PHARE::amr::makeDescriptors(modelNames_);
+    messengerFactory_ = MessengerFactory{descriptors_, PHARE::amr::RefinementConfig::FROM(dict)};
+    maxLevelNumber_   = dict["simulation"]["AMR"]["max_nbr_levels"].template to<int>();
+    maxMHDLevel_      = dict["simulation"]["AMR"]["max_mhd_level"].template to<int>();
+    dt_               = cppdict::get_value(dict, "simulation/time_step/value", 0.);
+    timeStepType_
+        = cppdict::get_value(dict, "simulation/time_step/mode", core::TimeStepType::constant);
+    timeStepNbr_    = cppdict::get_value(dict, "simulation/time_step_nbr", 0);
+    finalTime_      = dict["simulation"]["final_time"].template to<double>();
+    functors_       = functors_setup(dict);
+    multiphysInteg_ = std::make_shared<MultiPhysicsIntegrator>(dict["simulation"], functors_);
 
     // we would need a different restart manager for mhd and hybrid if both models are used
 
@@ -498,6 +464,8 @@ Simulator<opts>::Simulator(PHARE::initializer::PHAREDict const& dict,
                                  + "] is supported by this build");
     }
 
+    finalize_init(dict);
+
     amr::ResourcesManagerGlobals::registerForRestarts();
 }
 
@@ -534,6 +502,9 @@ void Simulator<opts>::initialize()
 {
     PHARE_LOG_SCOPE(1, "Simulator::initialize");
 
+    if (bool const needs_setup = multiphysInteg_ == nullptr; needs_setup)
+        throw std::runtime_error("Simulator::initialize: setup() needs to be called first");
+
     std::optional<std::string> error = std::nullopt;
 
     try
@@ -549,9 +520,8 @@ void Simulator<opts>::initialize()
         // First dt_ for the init dump
         if (timeStepType_ == core::TimeStepType::adaptive)
         {
-            double const dt = multiphysInteg_->computeStableDt(
-                *hierarchy_, solver::CFLNumbers{cflWave_, cflDiffusive_});
-            dt_ = std::min(dt, finalTime_ - currentTime_);
+            double const dt = multiphysInteg_->initialStableDt(*hierarchy_, currentTime_);
+            dt_ = finalTime_ > currentTime_ ? std::min(dt, finalTime_ - currentTime_) : dt;
         }
     }
     catch (core::DictionaryException const& ex)
@@ -598,15 +568,29 @@ double Simulator<opts>::advance()
         if (!integrator_)
             throw std::runtime_error("Error - no valid integrator in the simulator");
 
+        if (!(currentTime_ < finalTime_))
+            throw std::runtime_error(
+                "Simulator::advance: the simulation is already at its final time "
+                + core::to_string_exact(finalTime_));
+
+        bool last = false;
         if (timeStepType_ == core::TimeStepType::adaptive)
         {
-            double const dt = multiphysInteg_->computeStableDt(
-                *hierarchy_, solver::CFLNumbers{cflWave_, cflDiffusive_});
-            dt_ = std::min(dt, finalTime_ - currentTime_);
+            double constexpr sliver = 1e-6;
+            double const stable     = multiphysInteg_->computeStableDt(*hierarchy_, currentTime_);
+            double const remaining  = finalTime_ - currentTime_;
+            last                    = remaining - stable <= sliver * stable;
+            dt_                     = last ? remaining : stable;
         }
 
-        integrator_->advance(dt_);
-        currentTime_ = startTime_ + ((*timeStamper) += dt_);
+        auto const stamped = startTime_ + ((*timeStamper) += dt_);
+        if (timeStepType_ == core::TimeStepType::constant)
+            last = timeStamper->steps() == static_cast<std::size_t>(timeStepNbr_);
+
+        auto const next = last ? finalTime_ : std::min(stamped, finalTime_);
+
+        integrator_->advanceTo(next);
+        currentTime_ = integrator_->currentTime();
     }
     catch (core::DictionaryException const& ex)
     {
@@ -658,6 +642,14 @@ auto Simulator<opts>::find_model(std::string name)
 }
 
 
+template<typename Simulator>
+std::unique_ptr<Simulator> makeSimulator(std::shared_ptr<amr::Hierarchy> const& hierarchy)
+{
+    auto sim = std::make_unique<Simulator>(hierarchy);
+    sim->setup(initializer::PHAREDictHandler::INSTANCE().dict()); // owned: destructed on throw
+    return sim;
+}
+
 
 struct SimulatorMaker
 {
@@ -668,38 +660,14 @@ struct SimulatorMaker
 
     std::shared_ptr<PHARE::amr::Hierarchy>& hierarchy_;
 
-    template<typename Dimension, typename InterpOrder, typename NbRefinedPart>
-    std::unique_ptr<ISimulator> operator()(std::size_t userDim, std::size_t userInterpOrder,
-                                           std::size_t userNbRefinedPart, Dimension dimension,
-                                           InterpOrder interp_order, NbRefinedPart nbRefinedPart)
+    template<auto opts>
+    std::unique_ptr<ISimulator> operator()(SimOpts const& r_opts)
     {
-        if (userDim == dimension() and userInterpOrder == interp_order()
-            and userNbRefinedPart == nbRefinedPart())
-        {
-            std::size_t constexpr d  = dimension();
-            std::size_t constexpr io = interp_order();
-            std::size_t constexpr nb = nbRefinedPart();
-
-            PHARE::initializer::PHAREDict& theDict
-                = PHARE::initializer::PHAREDictHandler::INSTANCE().dict();
-            SimOpts constexpr static opts{d, io, nb};
-            return std::make_unique<Simulator<opts>>(theDict, hierarchy_);
-        }
-        else
-        {
-            return nullptr;
-        }
+        if (r_opts == opts)
+            return makeSimulator<Simulator<opts>>(hierarchy_);
+        return nullptr;
     }
 };
-
-
-
-template<typename Simulator>
-std::unique_ptr<Simulator> makeSimulator(std::shared_ptr<amr::Hierarchy> const& hierarchy)
-{
-    return std::make_unique<Simulator>(initializer::PHAREDictHandler::INSTANCE().dict(), hierarchy);
-}
-
 
 
 } // namespace PHARE

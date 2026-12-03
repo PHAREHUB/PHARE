@@ -1,20 +1,19 @@
 
 
 #include "phare_core.hpp"
+#include "simulator/simulator_def.hpp"
+
 #include "initializer/data_provider.hpp"
 
-#include "core/data/electrons/electrons.hpp"
+#include "core/models/quantities/hybrid_quantities.hpp"
 #include "core/data/grid/grid.hpp"
-#include "core/data/grid/gridlayout.hpp"
-#include "core/data/grid/gridlayout_impl.hpp"
+#include "core/data/ions/ions.hpp"
 #include "core/data/vecfield/vecfield.hpp"
+#include "core/data/electrons/electrons.hpp"
+#include "core/data/electromag/electromag.hpp"
 #include "core/data/tensorfield/tensorfield.hpp"
 #include "core/data/ions/ion_population/ion_population.hpp"
-#include "core/data/ions/ions.hpp"
-#include "core/data/electromag/electromag.hpp"
-#include "src/core/utilities/types.hpp"
 
-#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
 #include "tests/initializer/init_functions.hpp"
@@ -31,7 +30,8 @@ double const Te = 0.12;
 
 
 template<int dim>
-PHARE::initializer::PHAREDict createDict()
+void setPopulation(PHARE::initializer::PHAREDict& dict, std::string const& popKey,
+                   std::string const& name, double const mass, double const charge)
 {
     using InitFunctionT = PHARE::initializer::InitFunction<dim>;
 
@@ -42,43 +42,42 @@ PHARE::initializer::PHAREDict createDict()
     auto vthx    = makeSharedPtr<dim>();
     auto vthy    = makeSharedPtr<dim>();
     auto vthz    = makeSharedPtr<dim>();
-    auto bx      = makeSharedPtr<dim>();
-    auto by      = makeSharedPtr<dim>();
-    auto bz      = makeSharedPtr<dim>();
-    auto ex      = makeSharedPtr<dim>();
-    auto ey      = makeSharedPtr<dim>();
-    auto ez      = makeSharedPtr<dim>();
+
+    auto& pop                           = dict["ions"][popKey];
+    pop["name"]                         = name;
+    pop["mass"]                         = mass;
+    pop["particle_initializer"]["name"] = std::string{"maxwellian"};
+
+    pop["particle_initializer"]["density"]            = static_cast<InitFunctionT>(density);
+    pop["particle_initializer"]["bulk_velocity_x"]    = static_cast<InitFunctionT>(vx);
+    pop["particle_initializer"]["bulk_velocity_y"]    = static_cast<InitFunctionT>(vy);
+    pop["particle_initializer"]["bulk_velocity_z"]    = static_cast<InitFunctionT>(vz);
+    pop["particle_initializer"]["thermal_velocity_x"] = static_cast<InitFunctionT>(vthx);
+    pop["particle_initializer"]["thermal_velocity_y"] = static_cast<InitFunctionT>(vthy);
+    pop["particle_initializer"]["thermal_velocity_z"] = static_cast<InitFunctionT>(vthz);
+
+    pop["particle_initializer"]["nbr_part_per_cell"] = int{100};
+    pop["particle_initializer"]["charge"]            = charge;
+    pop["particle_initializer"]["basis"]             = std::string{"cartesian"};
+}
+
+
+template<int dim>
+PHARE::initializer::PHAREDict createDict()
+{
+    using InitFunctionT = PHARE::initializer::InitFunction<dim>;
+
+    auto bx = makeSharedPtr<dim>();
+    auto by = makeSharedPtr<dim>();
+    auto bz = makeSharedPtr<dim>();
+    auto ex = makeSharedPtr<dim>();
+    auto ey = makeSharedPtr<dim>();
+    auto ez = makeSharedPtr<dim>();
 
 
     PHARE::initializer::PHAREDict dict;
-    dict["ions"]["nbrPopulations"]                       = std::size_t{1};
-    dict["ions"]["pop0"]["name"]                         = std::string{"protons"};
-    dict["ions"]["pop0"]["mass"]                         = 1.;
-    dict["ions"]["pop0"]["particle_initializer"]["name"] = std::string{"maxwellian"};
-
-    dict["ions"]["pop0"]["particle_initializer"]["density"] = static_cast<InitFunctionT>(density);
-
-    dict["ions"]["pop0"]["particle_initializer"]["bulk_velocity_x"]
-        = static_cast<InitFunctionT>(vx);
-
-    dict["ions"]["pop0"]["particle_initializer"]["bulk_velocity_y"]
-        = static_cast<InitFunctionT>(vy);
-
-    dict["ions"]["pop0"]["particle_initializer"]["bulk_velocity_z"]
-        = static_cast<InitFunctionT>(vz);
-
-    dict["ions"]["pop0"]["particle_initializer"]["thermal_velocity_x"]
-        = static_cast<InitFunctionT>(vthx);
-
-    dict["ions"]["pop0"]["particle_initializer"]["thermal_velocity_y"]
-        = static_cast<InitFunctionT>(vthy);
-
-    dict["ions"]["pop0"]["particle_initializer"]["thermal_velocity_z"]
-        = static_cast<InitFunctionT>(vthz);
-
-    dict["ions"]["pop0"]["particle_initializer"]["nbr_part_per_cell"] = int{100};
-    dict["ions"]["pop0"]["particle_initializer"]["charge"]            = -1.;
-    dict["ions"]["pop0"]["particle_initializer"]["basis"]             = std::string{"cartesian"};
+    dict["ions"]["nbrPopulations"] = std::size_t{1};
+    setPopulation<dim>(dict, "pop0", "protons", /*mass=*/1., /*charge=*/-1.);
 
     dict["electromag"]["name"]             = std::string{"EM"};
     dict["electromag"]["electric"]["name"] = std::string{"E"};
@@ -150,7 +149,7 @@ struct ElectronsTest : public ::testing::Test
 
     Electromag<VecFieldND> electromag;
 
-    UsableVecField<dim> J, F, Ve, Vi;
+    UsableVecField<dim> J, F, Ve, Vi, chargeFlux, pressureTerm;
     UsableTensorField<dim> ionTensor, protonTensor;
 
     GridND ionChargeDensity, ionMassDensity, protonParticleDensity, protonChargeDensity, Pe;
@@ -167,14 +166,15 @@ struct ElectronsTest : public ::testing::Test
     auto static _ions(Args&... args)
     {
         auto const& [ionFlux, ionChargeDensity, ionMassDensity, protonParticleDensity,
-                     protonChargeDensity, Vi, ionTensor, protonTensor, pack]
+                     protonChargeDensity, Vi, chargeFlux, ionTensor, protonTensor, pack]
             = std::forward_as_tuple(args...);
         IonsT ions{createDict<dim>()["ions"]};
         {
-            auto const& [V, m, d_c, d_m] = ions.getCompileTimeResourcesViewList();
+            auto const& [V, m, d_c, d_m, c_f] = ions.getCompileTimeResourcesViewList();
             d_c.setBuffer(&ionChargeDensity);
             d_m.setBuffer(&ionMassDensity);
             Vi.set_on(V);
+            chargeFlux.set_on(c_f);
             ionTensor.set_on(m);
         }
         auto& pops = ions.getRunTimeResourcesViewList();
@@ -196,6 +196,8 @@ struct ElectronsTest : public ::testing::Test
         , F{"protons_flux", layout, HybridQuantity::Vector::V}
         , Ve{"StandardHybridElectronFluxComputer_Ve", layout, HybridQuantity::Vector::V}
         , Vi{"bulkVel", layout, HybridQuantity::Vector::V}
+        , chargeFlux{"chargeFlux", layout, HybridQuantity::Vector::V}
+        , pressureTerm{"pressureTerm", layout, HybridQuantity::Vector::E}
         , ionTensor{"momentumTensor", layout, HybridQuantity::Tensor::M}
         , protonTensor{"protons_momentumTensor", layout, HybridQuantity::Tensor::M}
         , ionChargeDensity{"chargeDensity", HybridQuantity::Scalar::rho,
@@ -208,7 +210,7 @@ struct ElectronsTest : public ::testing::Test
                               layout.allocSize(HybridQuantity::Scalar::rho)}
         , Pe{"Pe", HybridQuantity::Scalar::P, layout.allocSize(HybridQuantity::Scalar::P)}
         , ions{_ions(F, ionChargeDensity, ionMassDensity, protonParticleDensity,
-                     protonChargeDensity, Vi, ionTensor, protonTensor, pack)}
+                     protonChargeDensity, Vi, chargeFlux, ionTensor, protonTensor, pack)}
         , electrons{createDict<dim>()["electrons"], ions, J}
     {
         auto&& emm = std::get<0>(electrons.getCompileTimeResourcesViewList());
@@ -218,27 +220,27 @@ struct ElectronsTest : public ::testing::Test
         Ve.set_on(std::get<0>(fc.getCompileTimeResourcesViewList()));
 
 
-        auto&& pc          = std::get<1>(emm.getCompileTimeResourcesViewList());
-        auto const& [_, P] = pc.getCompileTimeResourcesViewList();
+        auto&& pc                 = std::get<1>(emm.getCompileTimeResourcesViewList());
+        auto const& [_, P, Pterm] = pc.getCompileTimeResourcesViewList();
         P.setBuffer(&Pe);
+        pressureTerm.set_on(Pterm);
 
-        auto const& [Jx, Jy, Jz]    = J();
-        auto const& [Vix, Viy, Viz] = Vi();
+        auto const& [Jx, Jy, Jz] = J();
+        auto const& [Fx, Fy, Fz] = chargeFlux();
 
 
         if constexpr (dim == 1)
         {
             auto fill = [this](auto& field, auto const& filler) {
-                for (auto const [amr_idx, lcl_idx] : layout.ghost_amr_lcl_idx(field))
-                {
+                layout.ghost_amr_lcl_idx(field, [&](auto const& amr_idx, auto const& lcl_idx) {
                     auto const point = this->layout.fieldNodeCoordinates(field, amr_idx);
                     field(lcl_idx)   = filler(point[0]);
-                }
+                });
             };
 
-            fill(Vix, [](double x) { return std::cosh(0.2 * x); });
-            fill(Viy, [](double x) { return std::cosh(0.3 * x); });
-            fill(Viz, [](double x) { return std::cosh(0.4 * x); });
+            fill(Fx, [](double x) { return std::cosh(0.2 * x); });
+            fill(Fy, [](double x) { return std::cosh(0.3 * x); });
+            fill(Fz, [](double x) { return std::cosh(0.4 * x); });
 
             fill(Jx, [](double x) { return std::sinh(0.2 * x); });
             fill(Jy, [](double x) { return std::sinh(0.3 * x); });
@@ -249,16 +251,15 @@ struct ElectronsTest : public ::testing::Test
         else if constexpr (dim == 2)
         {
             auto fill = [this](auto& field, auto const& filler) {
-                for (auto const amr_idx : layout.AMRGhostBoxFor(field))
-                {
+                for_each_point(layout.AMRGhostBoxFor(field), [&](auto const& amr_idx) {
                     auto point = this->layout.fieldNodeCoordinates(field, amr_idx);
                     field(layout.AMRToLocal(amr_idx)) = filler(point[0], point[1]);
-                }
+                });
             };
 
-            fill(Vix, [](double x, double y) { return std::cosh(0.2 * x) * std::cosh(0.2 * y); });
-            fill(Viy, [](double x, double y) { return std::cosh(0.3 * x) * std::cosh(0.3 * y); });
-            fill(Viz, [](double x, double y) { return std::cosh(0.4 * x) * std::cosh(0.4 * y); });
+            fill(Fx, [](double x, double y) { return std::cosh(0.2 * x) * std::cosh(0.2 * y); });
+            fill(Fy, [](double x, double y) { return std::cosh(0.3 * x) * std::cosh(0.3 * y); });
+            fill(Fz, [](double x, double y) { return std::cosh(0.4 * x) * std::cosh(0.4 * y); });
 
             fill(Jx, [](double x, double y) { return std::sinh(0.2 * x) * std::sinh(0.2 * y); });
             fill(Jy, [](double x, double y) { return std::sinh(0.3 * x) * std::sinh(0.3 * y); });
@@ -270,20 +271,19 @@ struct ElectronsTest : public ::testing::Test
         else if constexpr (dim == 3)
         {
             auto fill = [this](auto& field, auto const& filler) {
-                for (auto const amr_idx : layout.AMRGhostBoxFor(field))
-                {
+                for_each_point(layout.AMRGhostBoxFor(field), [&](auto const& amr_idx) {
                     auto point = this->layout.fieldNodeCoordinates(field, amr_idx);
                     field(layout.AMRToLocal(amr_idx)) = filler(point[0], point[1], point[2]);
-                }
+                });
             };
 
-            fill(Vix, [](double x, double y, double z) {
+            fill(Fx, [](double x, double y, double z) {
                 return std::cosh(0.2 * x) * std::cosh(0.2 * y) * std::cosh(0.2 * z);
             });
-            fill(Viy, [](double x, double y, double z) {
+            fill(Fy, [](double x, double y, double z) {
                 return std::cosh(0.3 * x) * std::cosh(0.3 * y) * std::cosh(0.3 * z);
             });
-            fill(Viz, [](double x, double y, double z) {
+            fill(Fz, [](double x, double y, double z) {
                 return std::cosh(0.4 * x) * std::cosh(0.4 * y) * std::cosh(0.4 * z);
             });
 
@@ -397,7 +397,7 @@ TYPED_TEST(ElectronsTest, ThatElectronsDensityEqualIonDensity)
 }
 
 
-TYPED_TEST(ElectronsTest, ThatElectronsVelocityEqualIonVelocityMinusJ)
+TYPED_TEST(ElectronsTest, ThatElectronsVelocityEqualChargeFluxMinusJOverNe)
 {
     static constexpr auto dim    = typename TypeParam::first_type{}();
     static constexpr auto interp = typename TypeParam::second_type{}();
@@ -407,56 +407,59 @@ TYPED_TEST(ElectronsTest, ThatElectronsVelocityEqualIonVelocityMinusJ)
     electrons.update(layout);
     auto& Ne = electrons.density();
 
-    auto check = [&layout]<auto projector>(auto const& Vecomp, auto const& Vicomp,
-                                           auto const& Jcomp, auto const& Ne_) -> void {
+    auto check = [&layout]<auto src, auto dst>(auto const& Vecomp, auto const& Fcomp,
+                                               auto const& Jcomp, auto const& Ne_) -> void {
         if constexpr (dim == 1)
         {
-            auto psi_X = layout.physicalStartIndex(Vicomp, Direction::X);
-            auto pei_X = layout.physicalEndIndex(Vicomp, Direction::X);
+            auto psi_X = layout.physicalStartIndex(Fcomp, Direction::X);
+            auto pei_X = layout.physicalEndIndex(Fcomp, Direction::X);
             for (std::uint32_t i = psi_X; i < pei_X; ++i)
             {
-                auto const JOnV = GridYee::template project<projector>(Jcomp, {i});
-                EXPECT_DOUBLE_EQ(Vecomp(i), Vicomp(i) - JOnV / Ne_(i));
+                auto const JOnV = GridYee::template project<src, dst>(Jcomp, {i});
+                EXPECT_DOUBLE_EQ(Vecomp(i), (Fcomp(i) - JOnV) / Ne_(i));
             }
         }
         else if constexpr (dim == 2)
         {
-            auto psi_X = layout.physicalStartIndex(Vicomp, Direction::X);
-            auto pei_X = layout.physicalEndIndex(Vicomp, Direction::X);
-            auto psi_Y = layout.physicalStartIndex(Vicomp, Direction::Y);
-            auto pei_Y = layout.physicalEndIndex(Vicomp, Direction::Y);
+            auto psi_X = layout.physicalStartIndex(Fcomp, Direction::X);
+            auto pei_X = layout.physicalEndIndex(Fcomp, Direction::X);
+            auto psi_Y = layout.physicalStartIndex(Fcomp, Direction::Y);
+            auto pei_Y = layout.physicalEndIndex(Fcomp, Direction::Y);
             for (std::uint32_t i = psi_X; i < pei_X; ++i)
                 for (std::uint32_t j = psi_Y; j < pei_Y; ++j)
                 {
-                    auto const JOnV = GridYee::template project<projector>(Jcomp, {i, j});
-                    EXPECT_DOUBLE_EQ(Vecomp(i, j), Vicomp(i, j) - JOnV / Ne_(i, j));
+                    auto const JOnV = GridYee::template project<src, dst>(Jcomp, {i, j});
+                    EXPECT_DOUBLE_EQ(Vecomp(i, j), (Fcomp(i, j) - JOnV) / Ne_(i, j));
                 }
         }
         else if constexpr (dim == 3)
         {
-            auto psi_X = layout.physicalStartIndex(Vicomp, Direction::X);
-            auto pei_X = layout.physicalEndIndex(Vicomp, Direction::X);
-            auto psi_Y = layout.physicalStartIndex(Vicomp, Direction::Y);
-            auto pei_Y = layout.physicalEndIndex(Vicomp, Direction::Y);
-            auto psi_Z = layout.physicalStartIndex(Vicomp, Direction::Z);
-            auto pei_Z = layout.physicalEndIndex(Vicomp, Direction::Z);
+            auto psi_X = layout.physicalStartIndex(Fcomp, Direction::X);
+            auto pei_X = layout.physicalEndIndex(Fcomp, Direction::X);
+            auto psi_Y = layout.physicalStartIndex(Fcomp, Direction::Y);
+            auto pei_Y = layout.physicalEndIndex(Fcomp, Direction::Y);
+            auto psi_Z = layout.physicalStartIndex(Fcomp, Direction::Z);
+            auto pei_Z = layout.physicalEndIndex(Fcomp, Direction::Z);
             for (std::uint32_t i = psi_X; i < pei_X; ++i)
                 for (std::uint32_t j = psi_Y; j < pei_Y; ++j)
                     for (std::uint32_t k = psi_Z; k < pei_Z; ++k)
                     {
-                        auto const JOnV = GridYee::template project<projector>(Jcomp, {i, j, k});
-                        EXPECT_DOUBLE_EQ(Vecomp(i, j, k), Vicomp(i, j, k) - JOnV / Ne_(i, j, k));
+                        auto const JOnV = GridYee::template project<src, dst>(Jcomp, {i, j, k});
+                        EXPECT_DOUBLE_EQ(Vecomp(i, j, k), (Fcomp(i, j, k) - JOnV) / Ne_(i, j, k));
                     }
         }
     };
 
     auto const& [Jx, Jy, Jz]    = this->J();
-    auto const& [Vix, Viy, Viz] = this->Vi();
+    auto const& [Fx, Fy, Fz]    = this->chargeFlux();
     auto const& [Vex, Vey, Vez] = this->Ve();
 
-    check.template operator()<GridYee::JxToMoments>(Vex, Vix, Jx, Ne);
-    check.template operator()<GridYee::JyToMoments>(Vey, Viy, Jy, Ne);
-    check.template operator()<GridYee::JzToMoments>(Vez, Viz, Jz, Ne);
+    check.template operator()<HybridQuantity::Scalar::Jx, HybridQuantity::Scalar::Vx>(Vex, Fx, Jx,
+                                                                                      Ne);
+    check.template operator()<HybridQuantity::Scalar::Jy, HybridQuantity::Scalar::Vy>(Vey, Fy, Jy,
+                                                                                      Ne);
+    check.template operator()<HybridQuantity::Scalar::Jz, HybridQuantity::Scalar::Vz>(Vez, Fz, Jz,
+                                                                                      Ne);
 }
 
 
@@ -516,6 +519,216 @@ TYPED_TEST(ElectronsTest, ThatElectronsPressureEqualsNeTe)
                 }
             }
         }
+    }
+}
+
+
+// update() fills the pressure term with -Te grad(ln n), from the ion charge density and the
+// closure's own Te
+TYPED_TEST(ElectronsTest, ThatIsothermalPressureTermIsMinusTeGradLnNe)
+{
+    static constexpr auto dim = typename TypeParam::first_type{}();
+    using GridYee             = TestFixture::GridYee;
+
+    auto& electrons = this->electrons;
+    auto& layout    = this->layout;
+
+    electrons.update(layout);
+
+    auto expected = UsableVecField<dim>{"expected", layout, HybridQuantity::Vector::E};
+    IsothermalPressureTerm<GridYee>{Te}(layout, electrons.density(), expected);
+    auto const& term = electrons.pressureTerm();
+
+    auto nonZero = 0;
+    for (auto const c : {Component::X, Component::Y, Component::Z})
+        layout.evalOnBox(term(c), [&](auto const&... ijk) {
+            ASSERT_TRUE(std::isfinite(term(c)(ijk...)));
+            EXPECT_EQ(term(c)(ijk...), expected(c)(ijk...));
+            nonZero += term(c)(ijk...) != 0.;
+        });
+    EXPECT_GT(nonZero, 0);
+}
+
+
+
+
+// two populations with different q/m drifting relative to each other:
+// the electron velocity must be (sum_s q_s F_s - J) / Ne, see issue #1466
+template<typename TypeInfo>
+struct TwoPopulationElectronsTest : public ::testing::Test
+{
+    using Base = ElectronsTest<TypeInfo>;
+
+    static constexpr auto dim = Base::dim;
+
+    using GridYee         = Base::GridYee;
+    using GridND          = Base::GridND;
+    using ParticleArray_t = Base::ParticleArray_t;
+    using PartPackND      = Base::PartPackND;
+    using IonsT           = Base::IonsT;
+
+    struct Population
+    {
+        std::string name;
+        double mass, charge, density;
+        std::array<double, 3> velocity;
+    };
+
+    static constexpr std::size_t nbrPops = 2;
+    std::array<Population, nbrPops> const pops{{
+        {"protons", /*mass=*/1., /*charge=*/1., /*density=*/1., {1., 0.5, -0.3}},
+        {"sodium", /*mass=*/23., /*charge=*/2., /*density=*/0.1, {-0.2, 0.4, 0.1}},
+    }};
+    std::array<double, 3> const current{0.1, -0.2, 0.3};
+
+    struct PopulationBuffers
+    {
+        PopulationBuffers(std::string const& name, GridYee const& layout)
+            : flux{name + "_flux", layout, HybridQuantity::Vector::V}
+            , momentumTensor{name + "_momentumTensor", layout, HybridQuantity::Tensor::M}
+            , particleDensity{name + "_particleDensity", HybridQuantity::Scalar::rho,
+                              layout.allocSize(HybridQuantity::Scalar::rho)}
+            , chargeDensity{name + "_chargeDensity", HybridQuantity::Scalar::rho,
+                            layout.allocSize(HybridQuantity::Scalar::rho)}
+            , domainParticles{layout.AMRBox()}
+            , pack{name, &domainParticles, &patchGhostParticles, &levelGhostParticles}
+        {
+        }
+
+        UsableVecField<dim> flux;
+        UsableTensorField<dim> momentumTensor;
+        GridND particleDensity, chargeDensity;
+        ParticleArray_t domainParticles;
+        ParticleArray_t patchGhostParticles = domainParticles;
+        ParticleArray_t levelGhostParticles = domainParticles;
+        PartPackND pack;
+    };
+
+
+    static auto createTwoPopulationDict(auto const& pops_)
+    {
+        auto dict                      = createDict<dim>();
+        dict["ions"]["nbrPopulations"] = nbrPops;
+        for (std::size_t i = 0; i < nbrPops; ++i)
+            setPopulation<dim>(dict, "pop" + std::to_string(i), pops_[i].name, pops_[i].mass,
+                               pops_[i].charge);
+        return dict;
+    }
+
+
+    IonsT makeIons()
+    {
+        IonsT ions_{dict["ions"]};
+        {
+            auto const& [V, m, d_c, d_m, c_f] = ions_.getCompileTimeResourcesViewList();
+            d_c.setBuffer(&ionChargeDensity);
+            d_m.setBuffer(&ionMassDensity);
+            Vi.set_on(V);
+            chargeFlux.set_on(c_f);
+            ionTensor.set_on(m);
+        }
+        auto& populations = ions_.getRunTimeResourcesViewList();
+        assert(populations.size() == nbrPops);
+        for (std::size_t i = 0; i < nbrPops; ++i)
+        {
+            auto& buffers                       = popBuffers[i];
+            auto const& [F, m, Np, Nc, poppack] = populations[i].getCompileTimeResourcesViewList();
+            Np.setBuffer(&buffers.particleDensity);
+            Nc.setBuffer(&buffers.chargeDensity);
+            buffers.flux.set_on(F);
+            buffers.momentumTensor.set_on(m);
+            poppack.setBuffer(&buffers.pack);
+        }
+        return ions_;
+    }
+
+
+    TwoPopulationElectronsTest()
+        : J{"J", layout, HybridQuantity::Vector::J}
+        , Ve{"StandardHybridElectronFluxComputer_Ve", layout, HybridQuantity::Vector::V}
+        , Vi{"bulkVel", layout, HybridQuantity::Vector::V}
+        , chargeFlux{"chargeFlux", layout, HybridQuantity::Vector::V}
+        , pressureTerm{"pressureTerm", layout, HybridQuantity::Vector::E}
+        , ionTensor{"momentumTensor", layout, HybridQuantity::Tensor::M}
+        , ionChargeDensity{"chargeDensity", HybridQuantity::Scalar::rho,
+                           layout.allocSize(HybridQuantity::Scalar::rho)}
+        , ionMassDensity{"massDensity", HybridQuantity::Scalar::rho,
+                         layout.allocSize(HybridQuantity::Scalar::rho)}
+        , Pe{"Pe", HybridQuantity::Scalar::P, layout.allocSize(HybridQuantity::Scalar::P)}
+        , popBuffers{{{pops[0].name, layout}, {pops[1].name, layout}}}
+        , ions{makeIons()}
+        , electrons{dict["electrons"], ions, J}
+    {
+        auto&& emm = std::get<0>(electrons.getCompileTimeResourcesViewList());
+        auto&& fc  = std::get<0>(emm.getCompileTimeResourcesViewList());
+        Ve.set_on(std::get<0>(fc.getCompileTimeResourcesViewList()));
+
+        auto&& pc                 = std::get<1>(emm.getCompileTimeResourcesViewList());
+        auto const& [_, P, Pterm] = pc.getCompileTimeResourcesViewList();
+        P.setBuffer(&Pe);
+        pressureTerm.set_on(Pterm);
+
+        // uniform moments everywhere, ghost nodes included
+        auto fill = [](auto& field, double const value) {
+            std::fill(std::begin(field), std::end(field), value);
+        };
+
+        for (std::size_t i = 0; i < nbrPops; ++i)
+        {
+            auto const& pop = pops[i];
+            auto& buffers   = popBuffers[i];
+            fill(buffers.particleDensity, pop.density);
+            for (std::size_t c = 0; c < 3; ++c)
+                fill(buffers.flux[c], pop.density * pop.velocity[c]);
+        }
+        for (std::size_t c = 0; c < 3; ++c)
+            fill(J[c], current[c]);
+    }
+
+
+    GridYee layout                     = NDlayout<dim, Base::interp>::create();
+    PHARE::initializer::PHAREDict dict = createTwoPopulationDict(pops);
+
+    UsableVecField<dim> J, Ve, Vi, chargeFlux, pressureTerm;
+    UsableTensorField<dim> ionTensor;
+    GridND ionChargeDensity, ionMassDensity, Pe;
+    std::array<PopulationBuffers, nbrPops> popBuffers;
+
+    IonsT ions;
+    Electrons<IonsT> electrons;
+};
+
+
+TYPED_TEST_SUITE(TwoPopulationElectronsTest, ElectronsTupleInfos, );
+
+
+TYPED_TEST(TwoPopulationElectronsTest, ThatElectronVelocityIsChargeWeighted)
+{
+    auto& ions      = this->ions;
+    auto& electrons = this->electrons;
+    auto& layout    = this->layout;
+
+    ions.computeChargeDensity();
+    ions.computeBulkVelocity();
+    ions.computeChargeFlux();
+    electrons.update(layout);
+
+    double Ne = 0;
+    std::array<double, 3> chargeFlux{0., 0., 0.};
+    for (auto const& pop : this->pops)
+    {
+        Ne += pop.charge * pop.density;
+        for (std::size_t c = 0; c < 3; ++c)
+            chargeFlux[c] += pop.charge * pop.density * pop.velocity[c];
+    }
+
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        auto const expected = (chargeFlux[c] - this->current[c]) / Ne;
+        auto& Vecomp        = this->Ve[c];
+        layout.evalOnBox(Vecomp, [&](auto const&... args) {
+            EXPECT_DOUBLE_EQ(Vecomp(args...), expected) << "component " << c;
+        });
     }
 }
 

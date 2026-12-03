@@ -1,6 +1,3 @@
-#!/usr/bin/env python3
-
-
 import numpy as np
 
 from .box import Box
@@ -14,6 +11,9 @@ yee_centering = {
         "Bx": "primal",
         "By": "dual",
         "Bz": "dual",
+        "B0x": "primal",
+        "B0y": "dual",
+        "B0z": "dual",
         "Ex": "dual",
         "Ey": "primal",
         "Ez": "primal",
@@ -26,6 +26,9 @@ yee_centering = {
         "Fx": "primal",
         "Fy": "primal",
         "Fz": "primal",
+        "CFx": "primal",
+        "CFy": "primal",
+        "CFz": "primal",
         "rho": "primal",
         "P": "primal",
         "Vthx": "primal",
@@ -63,6 +66,9 @@ yee_centering = {
         "Bx": "dual",
         "By": "primal",
         "Bz": "dual",
+        "B0x": "dual",
+        "B0y": "primal",
+        "B0z": "dual",
         "Ex": "primal",
         "Ey": "dual",
         "Ez": "primal",
@@ -75,6 +81,9 @@ yee_centering = {
         "Fx": "primal",
         "Fy": "primal",
         "Fz": "primal",
+        "CFx": "primal",
+        "CFy": "primal",
+        "CFz": "primal",
         "rho": "primal",
         "P": "primal",
         "Vthx": "primal",
@@ -111,6 +120,9 @@ yee_centering = {
         "Bx": "dual",
         "By": "dual",
         "Bz": "primal",
+        "B0x": "dual",
+        "B0y": "dual",
+        "B0z": "primal",
         "Ex": "primal",
         "Ey": "primal",
         "Ez": "dual",
@@ -123,6 +135,9 @@ yee_centering = {
         "Fx": "primal",
         "Fy": "primal",
         "Fz": "primal",
+        "CFx": "primal",
+        "CFy": "primal",
+        "CFz": "primal",
         "rho": "primal",
         "P": "primal",
         "Vthx": "primal",
@@ -168,7 +183,7 @@ def yee_element_is_primal(key, direction="x"):
     return yee_centering[direction][key] == "primal"
 
 
-class YeeCentering(object):
+class YeeCentering:
     def __init__(self):
         self.centerX = yee_centering["x"]
         self.centerY = yee_centering["y"]
@@ -257,7 +272,7 @@ def mhdGhostNbrFromReconstruction(reconstruction):
     }.get(reconstruction)
 
 
-class GridLayout(object):
+class GridLayout:
     """
     initialized default to -1 as an invalid value allowing the override mechanism. Using None
     results in a pylint error elsewhere
@@ -305,6 +320,9 @@ class GridLayout(object):
             "Fx",
             "Fy",
             "Fz",
+            "CFx",
+            "CFy",
+            "CFz",
         ]
 
         self.yeeCentering = YeeCentering()

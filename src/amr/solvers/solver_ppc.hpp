@@ -2,6 +2,7 @@
 #define PHARE_SOLVER_PPC_HPP
 
 #include "phare_mpi.hpp" // IWYU pragma: keep
+#include "core/models/quantities/hybrid_quantities.hpp"
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/utilities/algorithm.hpp"
 #include "mpi/mpi_utils.hpp"
@@ -42,6 +43,7 @@ private:
     using ParticleArray    = Ions::particle_array_type;
     using VecFieldT        = HybridModel::vecfield_type;
     using GridLayout       = HybridModel::gridlayout_type;
+    using Scalar           = GridLayout::Scalar;
     using ResourcesManager = HybridModel::resources_manager_type;
     using IPhysicalModel_t = IPhysicalModel<AMR_Types>;
     using IMessenger       = amr::IMessenger<IPhysicalModel_t>;
@@ -351,17 +353,16 @@ double SolverPPC<HybridModel, AMR_Types>::computeStableDt(IPhysicalModel_t& mode
             core::MeshIndex<dimension> const index{args...};
 
             auto const rho = n(index);
-            auto const bx  = GridLayout::template project<GridLayout::BxToMoments>(Bx, index);
-            auto const by  = GridLayout::template project<GridLayout::ByToMoments>(By, index);
-            auto const bz  = GridLayout::template project<GridLayout::BzToMoments>(Bz, index);
+            auto const bx  = GridLayout::template project<Scalar::Bx, Scalar::rho>(Bx, index);
+            auto const by  = GridLayout::template project<Scalar::By, Scalar::rho>(By, index);
+            auto const bz  = GridLayout::template project<Scalar::Bz, Scalar::rho>(Bz, index);
 
             auto const BdotB = bx * bx + by * by + bz * bz;
 
             double invDtWhistler = 0;
             for (std::size_t d = 0; d < dimension; ++d)
-                invDtWhistler += std::numbers::pi
-                                 * core::compute_whistler_(1.0 / meshSize[d], rho, BdotB)
-                                 / meshSize[d];
+                invDtWhistler
+                    += core::compute_whistler_(1.0 / meshSize[d], rho, BdotB) / meshSize[d];
 
             dt = std::min(dt, wave / invDtWhistler);
         });
@@ -399,6 +400,8 @@ void SolverPPC<HybridModel, AMR_Types>::advanceLevel(hierarchy_t const& hierarch
     moveIons_(level, model, fromCoarser, currentTime, newTime, core::UpdaterMode::all);
 
     corrector_(level, model, fromCoarser, currentTime, newTime);
+
+    model.updateExternalField(level, newTime);
 }
 
 
@@ -615,6 +618,11 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
     // this needs to be done before calling the messenger
     setTime(ions);
 
+    // level ghost particles are deposited by one patch each, the border sums then add them up
+    {
+        PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::fillIonPopMomentGhosts");
+        fromCoarser.fillIonPopMomentGhosts(ions, level, newTime);
+    }
     {
         PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::fillFluxBorders");
         fromCoarser.fillFluxBorders(ions, level, newTime);
@@ -622,10 +630,6 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
     {
         PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::fillDensityBorders");
         fromCoarser.fillDensityBorders(ions, level, newTime);
-    }
-    {
-        PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::fillIonPopMomentGhosts");
-        fromCoarser.fillIonPopMomentGhosts(ions, level, newTime);
     }
 
     if (mode != core::UpdaterMode::domain_only)
@@ -656,14 +660,7 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
     for (auto& patch : rm.enumerate(level, ions))
         ionUpdater_.updateIons(ions);
 
-    {
-        PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::fillIonBorders");
-        fromCoarser.fillIonBorders(ions, level, newTime);
-    }
     // no need to update time, since it has been done before
-    // now Ni and Vi are calculated we can fill pure ghost nodes
-    // these were not completed by the deposition of patch and levelghost particles
-    // fromCoarser.fillIonMomentGhosts(model.state.ions, level, newTime);
 }
 
 

@@ -52,7 +52,8 @@ void declareSimulator(PyClass&& sim)
         .def("cell_width", &Simulator::cellWidth)
         .def("dump_diagnostics", &Simulator::dump_diagnostics, py::arg("timestamp"),
              py::arg("timestep"))
-        .def("dump_restarts", &Simulator::dump_restarts, py::arg("timestamp"), py::arg("timestep"));
+        .def("dump_restarts", &Simulator::dump_restarts, py::arg("timestamp"), py::arg("timestep"))
+        .def("flush_diagnostics", &Simulator::flush_diagnostics);
 }
 
 template<auto opts>
@@ -65,7 +66,6 @@ void inline declare_etc_hybrid(py::module& m)
 
     py::class_<DW, py::smart_holder>(m, name.c_str(), py::module_local())
         .def(py::init<std::shared_ptr<Sim> const&, std::shared_ptr<amr::Hierarchy> const&>())
-        .def(py::init<std::shared_ptr<ISimulator> const&, std::shared_ptr<amr::Hierarchy> const&>())
         .def("sync_merge", &DW::sync_merge)
         .def("getPatchLevel", &DW::getPatchLevel)
         .def("getNumberOfLevels", &DW::getNumberOfLevels);
@@ -82,6 +82,9 @@ void inline declare_etc_hybrid(py::module& m)
         .def("getEx", &PL::getEx)
         .def("getEy", &PL::getEy)
         .def("getEz", &PL::getEz)
+        .def("getB0x", &PL::getB0x)
+        .def("getB0y", &PL::getB0y)
+        .def("getB0z", &PL::getB0z)
         .def("getVix", &PL::getVix)
         .def("getViy", &PL::getViy)
         .def("getViz", &PL::getViz)

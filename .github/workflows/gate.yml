@@ -8,8 +8,10 @@
 #
 # The scripts that judge a PR (res/ci/gate/) are taken from the base branch (master), never
 # from the PR: a PR cannot change the rules it is judged by. gate-selftest runs the PR's own
-# scripts on their fixtures. This file itself comes from the PR (pull_request event): .github/**
-# and res/ci/** are in CODEOWNERS, so a PR that changes them needs a code owner's approval.
+# scripts on their fixtures. This file itself comes from the PR (pull_request event), and so does
+# pyproject.toml (its "lint" group pins clang-format and ruff, [tool.ruff] configures ruff):
+# .github/**, res/ci/** and pyproject.toml are in CODEOWNERS, so a PR that changes them needs a
+# code owner's approval.
 
 name: gate
 
@@ -30,9 +32,8 @@ env:
   BASE_REF: ${{ github.event.pull_request.base.ref }}
   GATE_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
   # tool versions: one version for everyone, results differ between versions
+  # (clang-format and ruff: the "lint" dependency group of pyproject.toml)
   REVIEWDOG_VERSION: v0.21.2
-  CLANG_FORMAT_VERSION: 20.1.8
-  RUFF_VERSION: 0.16.10
   PYLINT_VERSION: 4.1.3
   JSCPD_VERSION: 5.4.0
   ACTIONLINT_VERSION: 1.7.12
@@ -40,15 +41,15 @@ env:
 
 jobs:
   scripts:
-    # res/ci/gate/*.py: tests removed (label tests-removed-ok), skips/layering/conventions
-    # (tests-skip-ok, convention-ok), loosened tolerances (test-values-ok), pharein keywords (api-break-ok)
+    # res/ci/gate/*.py: skips/layering/conventions (tests-skip-ok, convention-ok),
+    # loosened tolerances (test-values-ok), pharein keywords (api-break-ok)
     name: ${{ matrix.check }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        check: [tests_removed, added_lines, assert_scan, pharein_keywords]
+        check: [added_lines, assert_scan, pharein_keywords]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +61,34 @@ jobs:
       - env:
           CHECK: ${{ matrix.check }}
         run: python3 "$RUNNER_TEMP/res/ci/gate/${CHECK}.py" "$BASE" "$HEAD"
+
+  tests_removed:
+    # tests the PR removes (label tests-removed-ok). Compares what ctest and unittest would run at the
+    # merge base and at the PR head: configure only (no build), with every level and MPI on, and
+    # import the Python test scripts (no test runs). Same image as cmake_ubuntu.yml.
+    runs-on: ubuntu-latest
+    container: ghcr.io/pharchive/phare_dep/ubuntu:24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: list tests
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          . /.venv/bin/activate
+          git worktree add -q "$RUNNER_TEMP/base" "$(git merge-base "$BASE" "$HEAD")"
+          for side in base head; do
+            tree=$([ "$side" = base ] && echo "$RUNNER_TEMP/base" || echo "$GITHUB_WORKSPACE")
+            cmake -S "$tree" -B "$RUNNER_TEMP/build-$side" -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+                  -DSAMRAI_ROOT=/usr/local -DCMAKE_BUILD_TYPE=Debug -Dphare_configurator=ON \
+                  -DtestMPI=ON -DforceSerialTests=ON -DPHARE_EXEC_LEVEL_MIN=1 -DPHARE_EXEC_LEVEL_MAX=1000 \
+                  > "$RUNNER_TEMP/configure-$side.log" 2>&1 || { cat "$RUNNER_TEMP/configure-$side.log"; exit 1; }
+            python3 res/ci/gate/list_tests.py "$tree" "$RUNNER_TEMP/build-$side" > "$RUNNER_TEMP/$side.json"
+          done
+      - run: python3 res/ci/gate/tests_removed.py "$BASE" "$HEAD" --listed "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json"
 
   gate-selftest:
     # the scripts' own fixtures
@@ -99,13 +128,13 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - uses: reviewdog/action-setup@d8a7baabd7f3e8544ee4dbde3ee41d0011c3a93f # v1.5.0
         with:
           reviewdog_version: ${{ env.REVIEWDOG_VERSION }}
-      - run: pip install "clang-format==$CLANG_FORMAT_VERSION"
+      - run: python -m pip install "pip>=25.1" && python -m pip install --group lint
       - env:
           REVIEWDOG_GITHUB_API_TOKEN: ${{ github.token }}
           FAIL_LEVEL: ${{ contains(github.event.pull_request.labels.*.name, 'format-ok') && 'none' || 'any' }}
@@ -134,13 +163,13 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - uses: reviewdog/action-setup@d8a7baabd7f3e8544ee4dbde3ee41d0011c3a93f # v1.5.0
         with:
           reviewdog_version: ${{ env.REVIEWDOG_VERSION }}
-      - run: pip install "ruff==$RUFF_VERSION"
+      - run: python -m pip install "pip>=25.1" && python -m pip install --group lint
       - continue-on-error: true # warning only (step level: the job stays green)
         env:
           REVIEWDOG_GITHUB_API_TOKEN: ${{ github.token }}
@@ -159,7 +188,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - run: pip install "pylint==$PYLINT_VERSION"
@@ -258,7 +287,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
           base-ref: ${{ github.event.pull_request.base.sha }}

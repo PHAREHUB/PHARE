@@ -32,10 +32,10 @@ public:
 
     using Box               = PHARE::core::Box<int, dimension>;
     using Interpolator      = PHARE::core::Interpolator<dimension, interp_order>;
-    using VecField          = typename Ions::vecfield_type;
-    using ParticleArray     = typename Ions::particle_array_type;
-    using Particle_t        = typename ParticleArray::Particle_t;
-    using PartIterator      = typename ParticleArray::iterator;
+    using VecField          = Ions::vecfield_type;
+    using ParticleArray     = Ions::particle_array_type;
+    using Particle_t        = ParticleArray::Particle_t;
+    using PartIterator      = ParticleArray::iterator;
     using ParticleRange     = IndexRange<ParticleArray>;
     using BoundaryCondition = PHARE::core::BoundaryCondition<dimension, interp_order>;
     using Pusher = PHARE::core::Pusher<dimension, ParticleRange, Electromag, Interpolator,
@@ -113,6 +113,7 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateIons(Ions& ions)
 {
     ions.computeChargeDensity();
     ions.computeBulkVelocity();
+    ions.computeChargeFlux();
 }
 
 // this is to detach how we partition particles from the updater directly
@@ -163,10 +164,12 @@ struct UpdaterSelectionBoxing
               });
           };
 
-    Selector_t const inGhostLayer
-        = [ghostBox = ghostBox, domainBox = domainBox](auto& particleRange) {
+    // ghost cells outside the level: cells of a same-level neighbour's domain are excluded, a
+    // level ghost particle entering one is that neighbour's (it holds its own copy)
+    Selector_t const inLevelGhostLayer
+        = [ghostBox = ghostBox, nonLevelGhostBox = nonLevelGhostBox](auto& particleRange) {
               return particleRange.array().partition(particleRange, [&](auto const& cell) {
-                  return isIn(cell, ghostBox) and !isIn(cell, domainBox);
+                  return isIn(cell, ghostBox) and !isIn(cell, nonLevelGhostBox);
               });
           };
 
@@ -197,10 +200,11 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositDomain_(Ions& ion
         // first push all domain particles twice
         // accumulate those inNonLevelGhostBox
         auto outRange = makeIndexRange(domain);
-        auto allowed = outRange = pusher_->move(outRange, outRange, em, pop.mass(), interpolator_,
-                                                layout, boxing.noop, boxing.inNonLevelGhostBox);
+        auto allowed  = outRange
+            = pusher_->move(outRange, outRange, em, pop.charge(), pop.mass(), interpolator_, layout,
+                            boxing.noop, boxing.inNonLevelGhostBox);
 
-        interpolator_(allowed, pop.particleDensity(), pop.chargeDensity(), pop.flux(), layout);
+        interpolator_(allowed, pop.particleDensity(), pop.flux(), layout);
 
 
         // push those in the ghostArea (i.e. stop pushing if they're not out of it)
@@ -211,11 +215,11 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositDomain_(Ions& ion
 
             auto outRange = makeIndexRange(tmp_particles_);
 
-            auto enteredInDomain = pusher_->move(outRange, outRange, em, pop.mass(), interpolator_,
-                                                 layout, boxing.inGhostBox, boxing.inOwnedDomain);
+            auto enteredInDomain
+                = pusher_->move(outRange, outRange, em, pop.charge(), pop.mass(), interpolator_,
+                                layout, boxing.inGhostBox, boxing.inOwnedDomain);
 
-            interpolator_(enteredInDomain, pop.particleDensity(), pop.chargeDensity(), pop.flux(),
-                          layout);
+            interpolator_(enteredInDomain, pop.particleDensity(), pop.flux(), layout);
         };
 
         // After this function is done domain particles overlaping ghost layers of neighbor patches
@@ -223,9 +227,10 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositDomain_(Ions& ion
         // After being pushed, some patch ghost particles may enter the domain. These need to be
         // copied into the domain array so they are transfered to the neighbor patch
         // ghost array and contribute to moments there too.
-        // On the contrary level ghost particles entering the domain here do not need to be copied
-        // since they contribute to nodes that are not shared with neighbor patches an since
-        // level border nodes will receive contributions from levelghost old and new particles
+        // On the contrary level ghost particles entering the domain here do not need to be copied:
+        // this pass only computes moments, they are deposited and the particle arrays are left
+        // as they are. Level border nodes also receive the contributions of levelghost old and
+        // new particles.
 
         if (pop.levelGhostParticles().size())
             pushAndAccumulateGhosts(pop.levelGhostParticles());
@@ -256,8 +261,9 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositAll_(Ions& ions,
         auto& domainParticles = pop.domainParticles();
         auto domainPartRange  = makeIndexRange(domainParticles);
 
-        auto inDomain = pusher_->move(domainPartRange, domainPartRange, em, pop.mass(),
-                                      interpolator_, layout, boxing.noop, boxing.inOwnedDomain);
+        auto inDomain
+            = pusher_->move(domainPartRange, domainPartRange, em, pop.charge(), pop.mass(),
+                            interpolator_, layout, boxing.noop, boxing.inOwnedDomain);
 
         auto now_ghosts = makeRange(domainParticles, inDomain.iend(), domainParticles.size());
         auto const not_level_ghosts = boxing.inNonLevelGhostBox(now_ghosts);
@@ -275,10 +281,9 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositAll_(Ions& ions,
                 auto const nearbyBox = grow(Box(particle.iCell, particle.iCell), 3);
                 for (auto const& xyz : em.E)
                     if (auto const overlap = nearbyBox * layout.AMRGhostBoxFor(xyz))
-                        for (auto const [bix, lix] : layout.amr_lcl_idx(*overlap))
-                        {
+                        layout.amr_lcl_idx(*overlap, [&](auto const& bix, auto const& lix) {
                             PHARE_LOG_LINE_SS(xyz.name() << " at:" << bix << ":" << xyz(lix));
-                        }
+                        });
             }
             if (outsideGhostBox.size())
                 throw core::DictionaryException{}("ID", "Updater::outsideGhostBox");
@@ -290,8 +295,8 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositAll_(Ions& ions,
         {
             auto particleRange = makeIndexRange(pop.levelGhostParticles());
             auto inGhostLayerRange
-                = pusher_->move(particleRange, particleRange, em, pop.mass(), interpolator_, layout,
-                                boxing.inGhostBox, boxing.inGhostLayer);
+                = pusher_->move(particleRange, particleRange, em, pop.charge(), pop.mass(),
+                                interpolator_, layout, boxing.inGhostBox, boxing.inLevelGhostLayer);
 
             auto& particleArray = particleRange.array();
             particleArray.export_particles(domainParticles,
@@ -302,9 +307,9 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositAll_(Ions& ions,
         }
 
         interpolator_( //
-            domainParticles, pop.particleDensity(), pop.chargeDensity(), pop.flux(), layout);
+            domainParticles, pop.particleDensity(), pop.flux(), layout);
         interpolator_( //
-            patchGhost, pop.particleDensity(), pop.chargeDensity(), pop.flux(), layout);
+            patchGhost, pop.particleDensity(), pop.flux(), layout);
     }
 }
 

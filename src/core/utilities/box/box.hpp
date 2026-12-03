@@ -1,14 +1,11 @@
 #ifndef PHARE_CORE_UTILITIES_BOX_BOX_HPP
 #define PHARE_CORE_UTILITIES_BOX_BOX_HPP
 
-
 #include "core/def.hpp"
 #include "core/utilities/span.hpp"
-#include "core/utilities/types.hpp"
+#include "core/utilities/numeric.hpp"
 #include "core/utilities/point/point.hpp"
-#include "core/utilities/meta/meta_utilities.hpp"
 
-#include <tuple>
 #include <cstddef>
 #include <optional>
 #include <iostream>
@@ -16,11 +13,6 @@
 
 namespace PHARE::core
 {
-template<typename Type, std::size_t dim>
-class box_iterator;
-
-
-
 /** Represents a 1D, 2D or 3D box of integer or floating point
  * points.
  */
@@ -28,7 +20,6 @@ template<typename Type, std::size_t dim>
 struct Box
 {
     using value_type                = Type;
-    using iterator                  = box_iterator<Type, dim>;
     static constexpr auto dimension = dim;
 
 
@@ -75,70 +66,25 @@ struct Box
     }
 
 
-    void grow(Type const& size)
-    {
-        for (auto& c : lower)
-        {
-            c -= size;
-        }
-        for (auto& c : upper)
-        {
-            c += size;
-        }
-    }
-
-    template<typename Size>
-    auto& grow(std::array<Size, dim> const& size)
+    template<typename Modifier>
+    auto& grow(Modifier const& size)
     {
         lower -= size;
         upper += size;
         return *this;
     }
 
+    template<typename Modifier>
+    auto& shrink(Modifier const& size)
+    {
+        lower += size;
+        upper -= size;
+        return *this;
+    }
+
 
     NO_DISCARD auto shape() const { return upper - lower + 1; }
     NO_DISCARD auto size() const { return core::product(shape(), std::size_t{1}); }
-
-    NO_DISCARD auto begin() { return iterator{this, lower}; }
-
-    //   // since the 1D scan of the multidimensional box is done assuming C ordering
-    //   // the end (in the sense of container.end()) is one beyond last for the last
-    //   // direction only, previous dimensions have not reached the end.
-    NO_DISCARD auto begin() const { return iterator{this, lower}; }
-    NO_DISCARD auto end()
-    {
-        static_assert(dim <= 3 and dim > 0);
-        // following could maybe be a one liner?
-        if constexpr (dim == 1)
-        {
-            return iterator{this, {upper[0] + 1}};
-        }
-        else if constexpr (dim == 2)
-        {
-            return iterator{this, {upper[0] + 1, upper[1] + 1}};
-        }
-        else
-        {
-            return iterator{this, {upper[0] + 1, upper[1] + 1, upper[2] + 1}};
-        }
-    }
-
-    NO_DISCARD auto end() const
-    {
-        static_assert(dim <= 3 and dim > 0);
-        if constexpr (dim == 1)
-        {
-            return iterator{this, {upper[0] + 1}};
-        }
-        else if constexpr (dim == 2)
-        {
-            return iterator{this, {upper[0] + 1, upper[1] + 1}};
-        }
-        else
-        {
-            return iterator{this, {upper[0] + 1, upper[1] + 1, upper[2] + 1}};
-        }
-    }
 
 
     NO_DISCARD constexpr static std::size_t nbrRemainBoxes()
@@ -156,113 +102,15 @@ struct Box
     }
 };
 
-template<typename Type, std::size_t dim>
-class box_iterator
-{
-public:
-    box_iterator(Box<Type, dim> const* box, Point<Type, dim> index = Point<Type, dim>{})
-        : box_{box}
-        , index_{index}
-    {
-    }
-
-public:
-    auto& operator*() const { return index_; }
-    auto operator->() const { return &index_; }
-
-    void increment(std::size_t idim)
-    {
-        index_[idim]++;
-        if (idim == 0)
-            return;
-        if (index_[idim] == box_->upper[idim] + 1)
-        {
-            increment(idim - 1);
-            if (index_[idim - 1] <= box_->upper[idim - 1])
-                index_[idim] = box_->lower[idim];
-        }
-    }
-
-    box_iterator& operator++()
-    {
-        increment(dim - 1);
-        return *this;
-    }
-
-
-    bool operator!=(box_iterator const& other) const
-    {
-        return box_ != other.box_ or index_ != other.index_;
-    }
-
-
-private:
-    Box<Type, dim> const* box_;
-    Point<Type, dim> index_;
-};
-
 
 template<typename T, std::size_t s>
 Box(Point<T, s> lower, Point<T, s> upper) -> Box<T, s>;
 
-template<typename... Boxes>
-struct boxes_iterator
-{
-    auto constexpr static N = sizeof...(Boxes);
-
-    boxes_iterator(Boxes const&... boxes)
-        : boxes{std::make_tuple(boxes...)}
-    {
-    }
-
-    struct iterator
-    {
-        using Tuple_t = std::tuple<typename Boxes::iterator...>;
-        static_assert(N == std::tuple_size_v<Tuple_t>);
-
-        iterator(std::tuple<typename Boxes::iterator...> iterators)
-            : its{iterators}
-        {
-        }
-
-        iterator& operator++()
-        {
-            for_N<N>([&](auto i) { ++std::get<i>(its); });
-            return *this;
-        }
-
-        auto operator*()
-        {
-            return for_N<N>([&](auto i) { return *std::get<i>(its); });
-        }
-
-        auto operator!=(iterator const& that) const
-        {
-            return for_N_any<N>([&](auto i) { return std::get<i>(its) != std::get<i>(that.its); });
-        }
-
-        Tuple_t its;
-    };
 
 
 
-    auto begin()
-    {
-        return iterator{for_N<N>([&](auto i) { return std::get<i>(boxes).begin(); })};
-    }
-    auto end()
-    {
-        return iterator{for_N<N>([&](auto i) { return std::get<i>(boxes).end(); })};
-    }
-
-    std::tuple<Boxes...> boxes;
-};
-
-
-
-
-template<template<typename, std::size_t> typename Point, typename Type, std::size_t SIZE>
-NO_DISCARD bool isIn(Point<Type, SIZE> const& point, Box<Type, SIZE> const& box)
+template<template<typename, std::size_t> typename Point_t, typename Type, std::size_t SIZE>
+NO_DISCARD bool isIn(Point_t<Type, SIZE> const& point, Box<Type, SIZE> const& box)
 {
     for (std::size_t iDim = 0; iDim < SIZE; ++iDim)
         if (point[iDim] < box.lower[iDim] || point[iDim] > box.upper[iDim])
@@ -289,6 +137,15 @@ Box<Type, dim> grow(Box<Type, dim> const& box, OType const& size)
     return copy;
 }
 
+template<typename Type, std::size_t dim, typename T2>
+NO_DISCARD Box<Type, dim> shrink(Box<Type, dim> const& box, T2 const& size)
+{
+    auto copy{box};
+    copy.shrink(size);
+    return copy;
+}
+
+
 template<typename Type, std::size_t dim, typename Shifter>
 NO_DISCARD Box<Type, dim> shift(Box<Type, dim> const& box, Shifter const& offset)
 {
@@ -296,6 +153,17 @@ NO_DISCARD Box<Type, dim> shift(Box<Type, dim> const& box, Shifter const& offset
     copy.lower += offset;
     copy.upper += offset;
     return copy;
+}
+
+
+// lexicographic order of the lower, then upper corners: a total order on distinct boxes that a
+// common translation of both boxes preserves
+template<typename Type, std::size_t dim>
+NO_DISCARD bool lexicographicLess(Box<Type, dim> const& a, Box<Type, dim> const& b)
+{
+    if (a.lower != b.lower)
+        return std::ranges::lexicographical_compare(a.lower, b.lower);
+    return std::ranges::lexicographical_compare(a.upper, b.upper);
 }
 
 

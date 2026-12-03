@@ -1,5 +1,5 @@
 
-#include "core/utilities/types.hpp"
+#include "core/utilities/array.hpp"
 #include "core/data/particles/particle.hpp"
 #include "core/data/particles/particle_array.hpp"
 #include "core/data/particles/particle_packer.hpp"
@@ -30,7 +30,6 @@ TYPED_TEST(ParticleListTest, SoAandAoSInterop)
     {
         auto view   = contiguous[i];
         view.weight = 1 + i;
-        view.charge = 1 + i;
         view.iCell  = ConstArray<int, dim>(i);
         view.delta  = ConstArray<double, dim>(i + 1);
         view.v      = ConstArray<double, 3>(view.weight + 2);

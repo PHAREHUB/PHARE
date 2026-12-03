@@ -4,7 +4,7 @@
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "core/logger.hpp"
-#include "core/data/vector.hpp"
+#include "core/data/field/field_scratch.hpp"
 #include "core/data/field/field_box.hpp"
 
 #include "amr/samrai.hpp" // restarts
@@ -44,6 +44,8 @@ namespace amr
         static constexpr std::size_t dimension = GridLayoutT::dimension;
         using Geometry                         = FieldGeometry<GridLayoutT, PhysicalQuantity>;
         using gridlayout_type                  = GridLayoutT;
+        using grid_type                        = Grid_t;
+        using physical_quantity_type           = PhysicalQuantity;
 
 
         /*** \brief Construct a FieldData from information associated to a patch
@@ -214,15 +216,28 @@ namespace amr
         {
             PHARE_LOG_SCOPE(3, "packStream");
 
+            auto const buffer_size = getDataStreamSize_(overlap) / sizeof(value_type);
+            core::ScratchWrite scratch;
+            auto& buffer = scratch.get().get_no_copy(buffer_size)();
+
+            packTo(buffer, overlap);
+
+            stream.pack(buffer.data(), buffer.size());
+        }
+
+
+        /*** \brief Writes into `buffer` what packStream puts on the stream for `overlap`;
+         * `buffer` holds getDataStreamSize(overlap) / sizeof(value_type) values.
+         */
+        void packTo(auto&& buffer, SAMRAI::hier::BoxOverlap const& overlap) const
+        {
             auto& fieldOverlap = dynamic_cast<FieldOverlap const&>(overlap);
 
             SAMRAI::hier::Transformation const& transformation = fieldOverlap.getTransformation();
             if (transformation.getRotation() != NO_ROTATE)
                 throw std::runtime_error("Rotations are not supported in PHARE");
 
-            auto const buffer_size = getDataStreamSize_(overlap) / sizeof(value_type);
-            auto& buffer           = tmp.reserve_and_clear(buffer_size)();
-
+            std::size_t seek = 0;
             for (auto const& box : fieldOverlap.getDestinationBoxContainer())
             {
                 SAMRAI::hier::Box packBox{box};
@@ -235,11 +250,9 @@ namespace amr
 
                 core::FieldBox<Grid_t const> src{field, gridLayout,
                                                  phare_box_from<dimension>(packBox)};
-                src.append_to(buffer);
+                src.copy_to(buffer, seek);
+                seek += src.lcl_box.size();
             }
-
-            // Once we have fill the buffer, we send it on the stream
-            stream.pack(buffer.data(), buffer.size());
         }
 
 
@@ -259,16 +272,35 @@ namespace amr
         {
             PHARE_LOG_SCOPE(3, "unpackStream");
 
+            // For unpacking we need to know how much element we will need to extract
+            core::ScratchWrite scratch;
+            auto& buffer
+                = scratch.get().get_no_copy(getDataStreamSize(overlap) / sizeof(value_type))();
+
+            // We flush a portion of the stream on the buffer.
+            stream.unpack(buffer.data(), buffer.size());
+
+            unpackFrom<Operator>(buffer, overlap, dst_grid);
+        }
+
+
+        /*** \brief Applies Operator to `dst_grid` (this patch data's field by default) and
+         * `buffer`, laid out as packStream puts it on the stream, over the overlap boxes.
+         */
+        template<typename Operator>
+        void unpackFrom(auto const& buffer, SAMRAI::hier::BoxOverlap const& overlap)
+        {
+            unpackFrom<Operator>(buffer, overlap, field);
+        }
+
+        template<typename Operator>
+        void unpackFrom(auto const& buffer, SAMRAI::hier::BoxOverlap const& overlap,
+                        Grid_t& dst_grid)
+        {
             auto& fieldOverlap = dynamic_cast<FieldOverlap const&>(overlap);
 
             if (fieldOverlap.getTransformation().getRotation() != NO_ROTATE)
                 throw std::runtime_error("Rotations are not supported in PHARE");
-
-            // For unpacking we need to know how much element we will need to extract
-            auto& buffer = tmp.get_no_copy(getDataStreamSize(overlap) / sizeof(value_type))();
-
-            // We flush a portion of the stream on the buffer.
-            stream.unpack(buffer.data(), buffer.size());
 
             // Here the seek counter will be used to index buffer
             std::size_t seek = 0;
@@ -303,13 +335,20 @@ namespace amr
 
         static Grid_t& getField(SAMRAI::hier::Patch const& patch, int id)
         {
-            auto const& patchData
-                = std::dynamic_pointer_cast<FieldData<GridLayoutT, Grid_t>>(patch.getPatchData(id));
-            if (!patchData)
+            auto const& patchData = patch.getPatchData(id);
+            if (patchData == nullptr)
+            {
+                throw std::runtime_error("no patch data for the corresponding id "
+                                         + std::to_string(id) + " on patch "
+                                         + std::to_string(patch.getLocalId().getValue()));
+            }
+            auto const& fieldData
+                = std::dynamic_pointer_cast<FieldData<GridLayoutT, Grid_t>>(patchData);
+            if (!fieldData)
             {
                 throw std::runtime_error("cannot cast to FieldData");
             }
-            return patchData->field;
+            return fieldData->field;
         }
 
 
@@ -327,7 +366,6 @@ namespace amr
 
     private:
         PhysicalQuantity quantity_; ///! PhysicalQuantity used for this field data
-        static inline core::MinimizingVector<value_type> tmp; // LESS ALLOCATIONS
 
 
 

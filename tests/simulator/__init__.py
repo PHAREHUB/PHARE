@@ -1,10 +1,8 @@
-#
-#
-
 import os
 import unittest
-import numpy as np
 from datetime import datetime
+
+import numpy as np
 
 import pyphare.pharein as ph
 from pyphare.pharein import ElectronModel
@@ -29,12 +27,11 @@ class NoOverwriteDict(dict):
         if k in self.keys():
             raise ValueError("Key is already present")
         else:
-            return super(NoOverwriteDict, self).__setitem__(k, v)
+            return super().__setitem__(k, v)
 
 
 def basicSimulatorArgs(dim: int, interp: int, **kwargs):
-    from pyphare.pharein.simulation import valid_refined_particle_nbr
-    from pyphare.pharein.simulation import check_patch_size
+    from pyphare.pharein.simulation import check_patch_size, valid_refined_particle_nbr
 
     cells = kwargs.get("cells", [20 for i in range(dim)])
     if not isinstance(cells, (list, tuple)):
@@ -49,7 +46,6 @@ def basicSimulatorArgs(dim: int, interp: int, **kwargs):
         "largest_patch_size": [20] * dim,
         "time_step_nbr": 1000,
         "final_time": 1.0,
-        "boundary_types": ["periodic"] * dim,
         "cells": cells,
         "dl": dl,
         "refinement_boxes": {"L0": {"B0": b0}},
@@ -66,7 +62,7 @@ def basicSimulatorArgs(dim: int, interp: int, **kwargs):
 
 
 def meshify(*xyz):
-    if all([isinstance(v, np.ndarray) for v in xyz]):
+    if all(isinstance(v, np.ndarray) for v in xyz):
         return xyz
     return np.meshgrid(*xyz, indexing="ij")
 
@@ -80,14 +76,19 @@ def fn_periodic(sim, *xyz):
 
     L = sim.simulation_domain()
     return np.asarray(
-        [0.1 * np.cos(2 * np.pi * xyz[i] / L[i]) for i, v in enumerate(xyz)]
+        [0.1 * np.cos(2 * np.pi * v / L[i]) for i, v in enumerate(xyz)]
     ).prod(axis=0)
+
+
+def periodic_offset(x, L):
+    """offset from the domain center, ~ x - L/2 near the center but periodic over L"""
+    return L / np.pi * np.sin(np.pi * (x - 0.5 * L) / L)
 
 
 def density_1d_periodic(sim, x):
     xmax = sim.simulation_domain()[0]
     background_particles = 0.3  # avoids 0 density
-    return 1.0 / np.cosh((x - xmax * 0.5) ** 2 + background_particles)
+    return 1.0 / np.cosh(periodic_offset(x, xmax) ** 2 + background_particles)
 
 
 def density_2d_periodic(sim, x, y):
@@ -95,7 +96,8 @@ def density_2d_periodic(sim, x, y):
     background_particles = 0.3  # avoids 0 density
     xx, yy = meshify(x, y)
     return (
-        np.exp(-((xx - 0.5 * xmax) ** 2)) * np.exp(-((yy - ymax / 2.0) ** 2))
+        np.exp(-(periodic_offset(xx, xmax) ** 2))
+        * np.exp(-(periodic_offset(yy, ymax) ** 2))
         + background_particles
     )
 
@@ -105,9 +107,9 @@ def density_3d_periodic(sim, x, y, z):
     background_particles = 0.3  # avoids 0 density
     xx, yy, zz = meshify(x, y, z)
     r = (
-        np.exp(-((xx - 0.5 * xmax) ** 2))
-        * np.exp(-((yy - ymax / 2.0) ** 2))
-        * np.exp(-((zz - zmax / 2.0) ** 2))
+        np.exp(-(periodic_offset(xx, xmax) ** 2))
+        * np.exp(-(periodic_offset(yy, ymax) ** 2))
+        * np.exp(-(periodic_offset(zz, zmax) ** 2))
         + background_particles
     )
     return r
@@ -126,7 +128,9 @@ def defaultPopulationSettings(sim, density_fn, vbulk_fn):
     }
 
 
-def makeBasicModel(extra_pops={}):
+def makeBasicModel(extra_pops=None):
+    if extra_pops is None:
+        extra_pops = {}
     sim = ph.global_vars.sim
     _density_fn_periodic = globals()["density_" + str(sim.ndim) + "d_periodic"]
 
@@ -206,7 +210,7 @@ def diff_boxes(slice1, slice2, box, atol=None):
 
 
 class SimulatorTest(unittest.TestCase):
-    test_kwargs = ["rethrow"]
+    test_kwargs = ("rethrow",)
 
     def tearDown(self):
         self.clean_up_diags_dirs()
@@ -242,7 +246,7 @@ class SimulatorTest(unittest.TestCase):
         self.diag_dirs += [diag_dir]
 
     def __init__(self, *args, **kwargs):
-        super(SimulatorTest, self).__init__(*args, **SimulatorTest.pop(kwargs.copy()))
+        super().__init__(*args, **SimulatorTest.pop(kwargs.copy()))
         self.rethrow_ = True
         for key in SimulatorTest.test_kwargs:
             if key in kwargs:

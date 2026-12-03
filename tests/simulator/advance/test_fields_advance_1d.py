@@ -4,21 +4,23 @@ This file exists independently from test_advance.py to isolate dimension
 """
 
 import unittest
+
 from ddt import data, ddt, unpack
 
 import pyphare.pharein as ph
-from pyphare.core.box import Box1D
 from pyphare.core import phare_utilities as phut
-
-from tests.simulator.advance.test_advance_mhd import MHDAdvanceTest
+from pyphare.core.box import Box1D
 from tests.simulator.advance.test_advance_hybrid import HybridAdvanceTest
+from tests.simulator.advance.test_advance_mhd import MHDAdvanceTest
 
 ph.NO_GUI()
 ndim = 1
 interp_orders = [1, 2, 3]
 
 
-def permute_hybrid(boxes={}):
+def permute_hybrid(boxes=None):
+    if boxes is None:
+        boxes = {}
     return [
         dict(
             super_class=HybridAdvanceTest,
@@ -29,7 +31,9 @@ def permute_hybrid(boxes={}):
     ]
 
 
-def permute_mhd(boxes={}):
+def permute_mhd(boxes=None):
+    if boxes is None:
+        boxes = {}
     return [
         dict(
             super_class=MHDAdvanceTest,
@@ -40,7 +44,7 @@ def permute_mhd(boxes={}):
     ]
 
 
-def permute(boxes={}, hybrid=True, mhd=False):
+def permute(boxes=None, hybrid=True, mhd=False):
     return (permute_hybrid(boxes) if hybrid else []) + (
         permute_mhd(boxes) if mhd else []
     )
@@ -66,19 +70,17 @@ class AdvanceTest1D(HybridAdvanceTest, MHDAdvanceTest):
         self._test_overlaped_fields_are_equal(datahier, time_step_nbr, time_step)
 
     @data(
-        *permute(({"L0": {"B0": Box1D(10, 19)}})),
-        *permute(({"L0": {"B0": Box1D(10, 14), "B1": Box1D(15, 19)}})),
-        *permute(({"L0": {"B0": Box1D(6, 23)}})),
-        *permute(({"L0": {"B0": Box1D(2, 12), "B1": Box1D(13, 25)}})),
-        *permute(({"L0": {"B0": Box1D(5, 20)}, "L1": {"B0": Box1D(15, 19)}})),
+        *permute({"L0": {"B0": Box1D(10, 19)}}),
+        *permute({"L0": {"B0": Box1D(10, 14), "B1": Box1D(15, 19)}}),
+        *permute({"L0": {"B0": Box1D(6, 23)}}),
+        *permute({"L0": {"B0": Box1D(2, 12), "B1": Box1D(13, 25)}}),
+        *permute({"L0": {"B0": Box1D(5, 20)}, "L1": {"B0": Box1D(15, 19)}}),
         *permute(
-            (
-                {
-                    "L0": {"B0": Box1D(5, 20)},
-                    "L1": {"B0": Box1D(12, 38)},
-                    "L2": {"B0": Box1D(30, 52)},
-                }
-            )
+            {
+                "L0": {"B0": Box1D(5, 20)},
+                "L1": {"B0": Box1D(12, 38)},
+                "L2": {"B0": Box1D(30, 52)},
+            }
         ),
     )
     @unpack
@@ -89,9 +91,9 @@ class AdvanceTest1D(HybridAdvanceTest, MHDAdvanceTest):
 
     @unittest.skip("should change to work on moments")
     @data(  # only supports a hierarchy with 2 levels
-        *permute(({"L0": [Box1D(5, 9)]})),
-        *permute(({"L0": [Box1D(5, 24)]})),
-        *permute(({"L0": [Box1D(5, 9), Box1D(20, 24)]})),
+        *permute({"L0": [Box1D(5, 9)]}),
+        *permute({"L0": [Box1D(5, 24)]}),
+        *permute({"L0": [Box1D(5, 9), Box1D(20, 24)]}),
     )
     @unpack
     def test_field_level_ghosts_via_subcycles_and_coarser_interpolation(

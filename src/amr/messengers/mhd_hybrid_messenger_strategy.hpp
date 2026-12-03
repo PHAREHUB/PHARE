@@ -16,7 +16,7 @@ namespace amr
     {
         using IonsT          = decltype(std::declval<HybridModel>().state.ions);
         using VecFieldT      = decltype(std::declval<HybridModel>().state.electromag.E);
-        using IPhysicalModel = typename HybridModel::Interface;
+        using IPhysicalModel = HybridModel::Interface;
         using amr_types      = HybridModel::amr_types;
         using patch_t        = amr_types::patch_t;
         using level_t        = amr_types::level_t;
@@ -59,6 +59,11 @@ namespace amr
         {
         }
 
+        void onHierarchyChanged(hierarchy_ptr const& /*hierarchy*/,
+                                int const /*levelNumber*/) override
+        {
+        }
+
         std::unique_ptr<IMessengerInfo> emptyInfoFromCoarser() override
         {
             return std::make_unique<MHDMessengerInfo>();
@@ -80,8 +85,8 @@ namespace amr
 
         std::string coarseModelName() const override { return MHDModel::model_name; }
 
-        void initLevel(IPhysicalModel& /*model*/, level_t& /*level*/,
-                       double const /*initDataTime*/) override
+        void initLevel(hierarchy_ptr const& /*hierarchy*/, IPhysicalModel& /*model*/,
+                       level_t& /*level*/, double const /*initDataTime*/) override
         {
         }
 
@@ -105,11 +110,7 @@ namespace amr
                                     double const /*fillTime*/) override
         {
         }
-
-        // void fillIonMomentGhosts(IonsT& /*ions*/, level_t& /*level*/,
-        //                          double const /*fillTime*/) override
-        // {
-        // }
+        void depositLevelGhostParticlesOld(IonsT& /*ions*/, level_t& /*level*/) override {}
 
 
         void fillFluxBorders(IonsT& /*ions*/, level_t& /*level*/,
@@ -118,9 +119,6 @@ namespace amr
         }
         void fillDensityBorders(IonsT& /*ions*/, level_t& /*level*/,
                                 double const /*fillTime*/) override
-        {
-        }
-        void fillIonBorders(IonsT& /*ions*/, level_t& /*level*/, double const /*fillTime*/) override
         {
         }
 

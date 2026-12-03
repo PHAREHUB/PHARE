@@ -4,6 +4,7 @@
 #include "core/def.hpp"
 #include "core/models/quantities/hybrid_quantities.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
+#include "core/numerics/pressure_term/pressure_term.hpp"
 
 #include "initializer/data_provider.hpp"
 
@@ -16,9 +17,10 @@ template<typename Ions>
 class StandardHybridElectronFluxComputer
 {
 public:
-    using VecField   = typename Ions::vecfield_type;
-    using Field      = typename Ions::field_type;
-    using GridLayout = typename Ions::gridlayout_type;
+    using VecField   = Ions::vecfield_type;
+    using Field      = Ions::field_type;
+    using GridLayout = Ions::gridlayout_type;
+    using Scalar     = GridLayout::Scalar;
 
     StandardHybridElectronFluxComputer(Ions& ions, VecField& J)
         : ions_{ions}
@@ -56,58 +58,27 @@ public:
 
 
 
-    NO_DISCARD Field const& density() const
-    {
-        if (isUsable())
-        {
-            return ions_.chargeDensity();
-        }
-        else
-        {
-            throw std::runtime_error("Error, cannot return density because "
-                                     "StandardHybridElectronFluxComputer is not usable");
-        }
-    }
+    NO_DISCARD Field const& density() const { return ions_.chargeDensity(); }
 
-    NO_DISCARD Field& density()
-    {
-        if (isUsable())
-        {
-            return ions_.chargeDensity();
-        }
-        else
-        {
-            throw std::runtime_error("Error, cannot return density because "
-                                     "StandardHybridElectronFluxComputer is not usable");
-        }
-    }
+    NO_DISCARD Field& density() { return ions_.chargeDensity(); }
 
 
-    NO_DISCARD VecField& velocity()
-    {
-        if (isUsable())
-        {
-            return Ve_;
-        }
-        else
-        {
-            throw std::runtime_error("Error, cannot return velocity because "
-                                     "StandardHybridElectronFluxComputer is not usable");
-        }
-    }
+    NO_DISCARD VecField& velocity() { return Ve_; }
 
 
     void computeDensity() {}
 
     void computeBulkVelocity(GridLayout const& layout)
     {
-        auto const& Jx  = J_(Component::X);
-        auto const& Jy  = J_(Component::Y);
-        auto const& Jz  = J_(Component::Z);
-        auto const& Vix = ions_.velocity()(Component::X);
-        auto const& Viy = ions_.velocity()(Component::Y);
-        auto const& Viz = ions_.velocity()(Component::Z);
-        auto const& Ne  = ions_.chargeDensity();
+        auto const& Jx = J_(Component::X);
+        auto const& Jy = J_(Component::Y);
+        auto const& Jz = J_(Component::Z);
+        // Ve = (sum_s q_s F_s - J) / Ne, with Ne the total ion charge density.
+        // The ion bulk velocity is mass weighted and cannot be used here, see #1466
+        auto const& Fx = ions_.chargeFlux()(Component::X);
+        auto const& Fy = ions_.chargeFlux()(Component::Y);
+        auto const& Fz = ions_.chargeFlux()(Component::Z);
+        auto const& Ne = ions_.chargeDensity();
 
         auto& Vex = Ve_(Component::X);
         auto& Vey = Ve_(Component::Y);
@@ -117,13 +88,13 @@ public:
         layout.evalOnBox(Ne, [&](auto const&... args) {
             auto arr = std::array{args...};
 
-            auto const JxOnVx = GridLayout::template project<GridLayout::JxToMoments>(Jx, arr);
-            auto const JyOnVy = GridLayout::template project<GridLayout::JyToMoments>(Jy, arr);
-            auto const JzOnVz = GridLayout::template project<GridLayout::JzToMoments>(Jz, arr);
+            auto const JxOnVx = GridLayout::template project<Scalar::Jx, Scalar::Vx>(Jx, arr);
+            auto const JyOnVy = GridLayout::template project<Scalar::Jy, Scalar::Vy>(Jy, arr);
+            auto const JzOnVz = GridLayout::template project<Scalar::Jz, Scalar::Vz>(Jz, arr);
 
-            Vex(arr) = Vix(arr) - JxOnVx / Ne(arr);
-            Vey(arr) = Viy(arr) - JyOnVy / Ne(arr);
-            Vez(arr) = Viz(arr) - JzOnVz / Ne(arr);
+            Vex(arr) = (Fx(arr) - JxOnVx) / Ne(arr);
+            Vey(arr) = (Fy(arr) - JyOnVy) / Ne(arr);
+            Vez(arr) = (Fz(arr) - JzOnVz) / Ne(arr);
         });
     }
 
@@ -141,9 +112,9 @@ private:
 template<typename Ions>
 class IsothermalElectronPressureClosure
 {
-    using GridLayout = typename Ions::gridlayout_type;
-    using VecField   = typename Ions::vecfield_type;
-    using Field      = typename Ions::field_type;
+    using GridLayout = Ions::gridlayout_type;
+    using VecField   = Ions::vecfield_type;
+    using Field      = Ions::field_type;
 
 public:
     using field_type = Field;
@@ -152,6 +123,8 @@ public:
         : ions_{ions}
         , Te_{dict["Te"].template to<double>()}
         , Pe_{"Pe", HybridQuantity::Scalar::P}
+        , pressureTerm_{"pressureTerm", HybridQuantity::Vector::E}
+        , isothermalPressureTerm_{Te_}
     {
     }
 
@@ -161,24 +134,27 @@ public:
     //-------------------------------------------------------------------------
 
 
-    NO_DISCARD bool isUsable() const { return Pe_.isUsable() and ions_.isUsable(); }
+    NO_DISCARD bool isUsable() const { return core::isUsable(Pe_, pressureTerm_, ions_); }
 
-    NO_DISCARD bool isSettable() const { return Pe_.isSettable(); }
+    NO_DISCARD bool isSettable() const { return core::isSettable(Pe_, pressureTerm_); }
 
     struct PressureProperty
     {
         std::string name;
-        typename HybridQuantity::Scalar qty;
+        HybridQuantity::Scalar qty;
     };
 
     using PressureProperties = std::vector<PressureProperty>;
 
     NO_DISCARD auto getCompileTimeResourcesViewList() const
     {
-        return std::forward_as_tuple(ions_, Pe_);
+        return std::forward_as_tuple(ions_, Pe_, pressureTerm_);
     }
 
-    NO_DISCARD auto getCompileTimeResourcesViewList() { return std::forward_as_tuple(ions_, Pe_); }
+    NO_DISCARD auto getCompileTimeResourcesViewList()
+    {
+        return std::forward_as_tuple(ions_, Pe_, pressureTerm_);
+    }
 
     //-------------------------------------------------------------------------
     //                  ends the ResourcesUser interface
@@ -186,18 +162,11 @@ public:
 
 
 
-    NO_DISCARD Field& pressure()
-    {
-        if (!Pe_.isUsable())
-            throw std::runtime_error("Error - isothermal closure pressure not usable");
-        return Pe_;
-    }
-    NO_DISCARD Field const& pressure() const
-    {
-        if (!Pe_.isUsable())
-            throw std::runtime_error("Error - isothermal closure pressure not usable");
-        return Pe_;
-    }
+    // Ohm does not read Pe: its pressure term comes from computePressureTerm, which only needs n
+    // and Te here. Pe is kept for now for further internal use by non-isothermal pressure laws, and
+    // for the upcoming electron pressure diagnostics (#1548).
+    NO_DISCARD Field& pressure() { return Pe_; }
+    NO_DISCARD Field const& pressure() const { return Pe_; }
 
     void computePressure(GridLayout const& /*layout*/)
     {
@@ -211,10 +180,22 @@ public:
                        [this](auto n) { return n * Te_; });
     }
 
+    // Ohm's electron pressure term on the E edges of this patch (see pressure_term.hpp).
+    // Electrons::update calls it after computePressure; code that runs the electron steps one by
+    // one must call it too.
+    void computePressureTerm(GridLayout const& layout)
+    {
+        isothermalPressureTerm_(layout, ions_.chargeDensity(), pressureTerm_);
+    }
+
+    NO_DISCARD VecField const& pressureTerm() const { return pressureTerm_; }
+
 private:
     Ions ions_;
     double const Te_ = 0;
     Field Pe_;
+    VecField pressureTerm_;
+    IsothermalPressureTerm<GridLayout> isothermalPressureTerm_;
 };
 
 
@@ -223,9 +204,9 @@ private:
 template<typename Ions>
 class ElectronMomentModel
 {
-    using VecField     = typename Ions::vecfield_type;
-    using Field        = typename Ions::field_type;
-    using GridLayout   = typename Ions::gridlayout_type;
+    using VecField     = Ions::vecfield_type;
+    using Field        = Ions::field_type;
+    using GridLayout   = Ions::gridlayout_type;
     using FluxComputer = StandardHybridElectronFluxComputer<Ions>;
 
 public:
@@ -280,6 +261,13 @@ public:
     void computeBulkVelocity(GridLayout const& layout) { fluxComput_.computeBulkVelocity(layout); }
     void computePressure(GridLayout const& layout) { pressureClosure_.computePressure(layout); }
 
+    void computePressureTerm(GridLayout const& layout)
+    {
+        pressureClosure_.computePressureTerm(layout);
+    }
+
+    NO_DISCARD VecField const& pressureTerm() const { return pressureClosure_.pressureTerm(); }
+
 private:
     FluxComputer fluxComput_;
     IsothermalElectronPressureClosure<Ions> pressureClosure_;
@@ -290,9 +278,9 @@ private:
 template<typename Ions>
 class Electrons
 {
-    using VecField   = typename Ions::vecfield_type;
-    using Field      = typename Ions::field_type;
-    using GridLayout = typename Ions::gridlayout_type;
+    using VecField   = Ions::vecfield_type;
+    using Field      = Ions::field_type;
+    using GridLayout = Ions::gridlayout_type;
 
 public:
     Electrons(PHARE::initializer::PHAREDict const& dict, Ions& ions, VecField& J)
@@ -303,14 +291,13 @@ public:
 
     void update(GridLayout const& layout)
     {
-        if (isUsable())
-        {
-            momentModel_.computeDensity();
-            momentModel_.computeBulkVelocity(layout);
-            momentModel_.computePressure(layout);
-        }
-        else
-            throw std::runtime_error("Error - Electron  is not usable");
+        if (!isUsable())
+            throw std::runtime_error("Error - Electron is not usable");
+
+        momentModel_.computeDensity();
+        momentModel_.computeBulkVelocity(layout);
+        momentModel_.computePressure(layout);
+        momentModel_.computePressureTerm(layout);
     }
 
 
@@ -349,6 +336,9 @@ public:
     NO_DISCARD Field& density() { return momentModel_.density(); }
     NO_DISCARD VecField& velocity() { return momentModel_.velocity(); }
     NO_DISCARD Field& pressure() { return momentModel_.pressure(); }
+
+    void computePressureTerm(GridLayout const& layout) { momentModel_.computePressureTerm(layout); }
+    NO_DISCARD VecField const& pressureTerm() const { return momentModel_.pressureTerm(); }
 
 private:
     ElectronMomentModel<Ions> momentModel_;

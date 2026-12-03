@@ -131,6 +131,18 @@ def _curl(ndim, dl, ax, ay, az, b_name, coords):
     return d(A["y"], 0) - d(A["x"], 1)
 
 
+def magnetic_component(ndim, dl, model_dict, axis):
+    c = _components[axis]
+    if "vector_potential" not in model_dict:
+        return model_dict["b" + c]
+    if c in model_dict["direct_b"]:
+        return model_dict["direct_b"][c]
+    vecpot = model_dict["vector_potential"]
+    return lambda *coords: _curl(
+        ndim, dl, vecpot["ax"], vecpot["ay"], vecpot["az"], "B" + c, coords
+    )
+
+
 def _ghost_ranges(sim, layout, idir):
     nbrGhosts = layout.nbrGhostsPrimal(sim.interp_order)
     length = sim.simulation_domain()[idir]
@@ -157,7 +169,7 @@ def curl_non_periodic(sim, ax, ay, az, atol, curl_rtol=1e-10):
     not_periodic = []
 
     for idir in range(sim.ndim):
-        if sim.boundary_types[idir] != "periodic":
+        if not sim.periodicities[idir]:
             continue
         dual, primal = _ghost_ranges(sim, layout, idir)
 
@@ -194,7 +206,7 @@ def direct_non_periodic(sim, direct, atol):
     not_periodic = []
 
     for idir in range(sim.ndim):
-        if sim.boundary_types[idir] != "periodic":
+        if not sim.periodicities[idir]:
             continue
         dual, primal = _ghost_ranges(sim, layout, idir)
 

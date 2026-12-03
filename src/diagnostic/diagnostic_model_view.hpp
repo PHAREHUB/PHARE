@@ -76,7 +76,11 @@ public:
                                         model_);
     }
 
-    NO_DISCARD auto boundaryConditions() const { return hierarchy_.boundaryConditions(); }
+    NO_DISCARD auto periodicities() const
+    {
+        auto const& periodicities = hierarchy_.periodicities();
+        return std::vector<int>(periodicities.begin(), periodicities.end());
+    }
     NO_DISCARD auto domainBox() const { return hierarchy_.domainBox(); }
     NO_DISCARD auto origin() const { return std::vector<double>(dimension, 0); }
     NO_DISCARD auto cellWidth() const { return hierarchy_.cellWidth(); }
@@ -141,12 +145,13 @@ private:
 };
 
 
-template<typename Hierarchy, typename Model, typename Enable = void>
+template<typename Hierarchy, typename Model>
 class ModelView;
 
 
 template<typename Hierarchy, typename Model>
-class ModelView<Hierarchy, Model, std::enable_if_t<solver::is_hybrid_model_v<Model>>>
+    requires solver::is_hybrid_model_v<Model>
+class ModelView<Hierarchy, Model>
     : public BaseModelView<ModelView<Hierarchy, Model>, Hierarchy, Model>
 {
     using Super        = BaseModelView<ModelView<Hierarchy, Model>, Hierarchy, Model>;
@@ -167,6 +172,8 @@ public:
     NO_DISCARD VecField& getB() const { return this->model_.state.electromag.B; }
 
     NO_DISCARD VecField& getE() const { return this->model_.state.electromag.E; }
+
+    NO_DISCARD VecField& getB0() const { return this->model_.externalFieldManager.state().B0(); }
 
     NO_DISCARD auto& getIons() const { return this->model_.state.ions; }
 
@@ -283,7 +290,8 @@ protected:
 
 
 template<typename Hierarchy, typename Model>
-class ModelView<Hierarchy, Model, std::enable_if_t<solver::is_mhd_model_v<Model>>>
+    requires solver::is_mhd_model_v<Model>
+class ModelView<Hierarchy, Model>
     : public BaseModelView<ModelView<Hierarchy, Model>, Hierarchy, Model>
 {
     using Field    = Model::field_type;
@@ -300,6 +308,11 @@ public:
 
     NO_DISCARD const VecField& getB() const { return this->model_.state.B; }
 
+    NO_DISCARD const VecField& getB0() const
+    {
+        return this->model_.externalFieldManager.state().B0();
+    }
+
     NO_DISCARD const Field& getEtot() const { return this->model_.state.Etot; }
 
     NO_DISCARD const VecField& getE() const
@@ -313,6 +326,8 @@ public:
     NO_DISCARD VecField& getRhoV() { return this->model_.state.rhoV; }
 
     NO_DISCARD VecField& getB() { return this->model_.state.B; }
+
+    NO_DISCARD VecField& getB0() { return this->model_.externalFieldManager.state().B0(); }
 
     NO_DISCARD Field& getEtot() { return this->model_.state.Etot; }
 

@@ -1,5 +1,7 @@
 #include "phare_core.hpp"
-#include "core/utilities/types.hpp"
+#include "simulator/simulator_def.hpp"
+
+#include "core/utilities/array.hpp"
 #include "core/data/particles/particle_array.hpp"
 
 #include "tests/core/data/gridlayout/test_gridlayout.hpp"
@@ -18,7 +20,6 @@ template<std::size_t dim, typename ICell>
 PHARE::core::Particle<dim> particle(ICell const& icell)
 {
     return {/*.weight = */ 0,
-            /*.charge = */ 1,
             /*.iCell  = */ icell,
             /*.delta  = */ PHARE::core::ConstArray<double, dim>(.5),
             /*.v      = */ {{.00001, .00001, .00001}}};
@@ -27,9 +28,10 @@ PHARE::core::Particle<dim> particle(ICell const& icell)
 template<typename ParticleArray_t, typename Box_t>
 void add_particles_in(ParticleArray_t& particles, Box_t const& box)
 {
-    for (auto const& amr_idx : box)
+    for_each_point(box, [&](auto const& amr_idx) {
         for (std::size_t i = 0; i < ppc; ++i)
             particles.emplace_back(particle<ParticleArray_t::dimension>(*amr_idx));
+    });
 }
 
 

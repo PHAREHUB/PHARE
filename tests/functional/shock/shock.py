@@ -3,11 +3,10 @@
 
 import numpy as np
 
-from pyphare import cpp
 import pyphare.pharein as ph
+from pyphare import cpp
 from pyphare.pharesee.run import Run
 from pyphare.simulator.simulator import Simulator, startMPI
-
 
 ph.NO_GUI()
 
@@ -23,7 +22,6 @@ def config(interp_order):
         largest_patch_size=20,
         time_step=0.005,  # number of time steps (not specified if time_step and final_time provided)
         final_time=30,  # simulation final time (not specified if time_step and time_step_nbr provided)
-        boundary_types="periodic",  # boundary condition, string or tuple, length == len(cell) == len(dl)
         cells=2500,  # integer or tuple length == dimension
         dl=0.2,  # mesh size of the root level, float or tuple
         # max_nbr_levels=1,          # (default=1) max nbr of levels in the AMR hierarchy
@@ -33,7 +31,7 @@ def config(interp_order):
         # refinement_boxes = {"L0":{"B0":[(125,), (750,)]}},
         diag_options={
             "format": "phareh5",
-            "options": {"dir": "shock_{}".format(interp_order), "mode": "overwrite"},
+            "options": {"dir": f"shock_{interp_order}", "mode": "overwrite"},
         },
     )
 
@@ -107,16 +105,17 @@ def config(interp_order):
     for quantity in ["charge_density", "bulkVelocity"]:
         ph.FluidDiagnostics(quantity=quantity, write_timestamps=timestamps)
 
-    ph.LoadBalancer(active=True, auto=True, mode="nppc", tol=0.05)
+    ph.LoadBalancer(auto=True, mode="nppc", tol=0.05)
 
     return sim
 
 
 def main():
-    import os
     import glob
+    import os
     import shlex
     import subprocess
+
     import matplotlib.pyplot as plt
 
     dry_run = False
@@ -129,11 +128,11 @@ def main():
             dt = 10 * sim.time_stepper.time_step
             nt = sim.time_stepper.final_time / dt + 1
             times = dt * np.arange(nt)
-            r = Run("shock_{}".format(interp_order))
+            r = Run(f"shock_{interp_order}")
             for it, t in enumerate(times):
                 fig, ax = plt.subplots()
                 B = r.GetB(t, merged=True)
-                title = "interp order {} - t = {:06.3f}".format(interp_order, t)
+                title = f"interp order {interp_order} - t = {t:06.3f}"
                 x = B["By"][1][0]
                 By = B["By"][0]
                 ax.plot(x, By(x), color="k")
@@ -141,15 +140,11 @@ def main():
                 ax.set_ylim((-0.2, 5))
                 ax.set_xlim((0, 250))
                 fig.savefig(
-                    "shock_{}/shock_By_{}_{:04d}.png".format(
-                        interp_order, interp_order, it
-                    )
+                    f"shock_{interp_order}/shock_By_{interp_order}_{it:04d}.png"
                 )
                 plt.close(fig)
             cmd = shlex.split(
-                "ffmpeg -r 10 -y -pattern_type glob -i 'shock_{}/shock_By_{}_*.png' -c:v libx264 -crf 0 shock_interp{}.mp4".format(
-                    interp_order, interp_order, interp_order
-                )
+                f"ffmpeg -r 10 -y -pattern_type glob -i 'shock_{interp_order}/shock_By_{interp_order}_*.png' -c:v libx264 -crf 0 shock_interp{interp_order}.mp4"
             )
             try:
                 subprocess.call(cmd)
@@ -161,7 +156,9 @@ def main():
     if dry_run:
         return
 
-    if cpp.mpi_rank() == 0:  # only rank 0 writes the pngs, others would race to remove them
+    if (
+        cpp.mpi_rank() == 0
+    ):  # only rank 0 writes the pngs, others would race to remove them
         for png in glob.glob("shock*/*.png"):
             os.remove(png)
 
@@ -175,7 +172,7 @@ def main():
             x = B["By"][1][0]
             By = B["By"][0]
             ax.plot(x, By(x), color=color, label=f"interp order {interp_order}")
-        title = "interp order {} - t = {:06.3f}".format(interp_order, t)
+        title = f"interp order {interp_order} - t = {t:06.3f}"
         ax.set_title(title)
         ax.set_ylim((-0.2, 5))
         ax.set_xlim((0, 250))

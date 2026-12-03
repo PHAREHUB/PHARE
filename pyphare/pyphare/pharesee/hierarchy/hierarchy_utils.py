@@ -1,19 +1,18 @@
-from dataclasses import dataclass, field
 from copy import deepcopy
+from dataclasses import dataclass, field
+from typing import Any
+
 import numpy as np
 
-from typing import Any, List, Tuple
+from pyphare.core import phare_utilities as phut
 
-from .hierarchy import PatchHierarchy, format_timestamp
-from .patchdata import FieldData, ParticleData
-from .patchlevel import PatchLevel
-from .patch import Patch
 from ...core.box import Box
 from ...core.gridlayout import GridLayout
 from ...core.phare_utilities import listify
-from ...core.phare_utilities import refinement_ratio
-from pyphare.core import phare_utilities as phut
-
+from .hierarchy import PatchHierarchy, format_timestamp
+from .patch import Patch
+from .patchdata import FieldData, ParticleData
+from .patchlevel import PatchLevel
 
 field_qties = {
     "EM_B_x": "Bx",
@@ -22,12 +21,18 @@ field_qties = {
     "EM_E_x": "Ex",
     "EM_E_y": "Ey",
     "EM_E_z": "Ez",
+    "EM_B0_x": "B0x",
+    "EM_B0_y": "B0y",
+    "EM_B0_z": "B0z",
     "flux_x": "Fx",
     "flux_y": "Fy",
     "flux_z": "Fz",
     "bulkVelocity_x": "Vx",
     "bulkVelocity_y": "Vy",
     "bulkVelocity_z": "Vz",
+    "charge_flux_x": "CFx",
+    "charge_flux_y": "CFy",
+    "charge_flux_z": "CFz",
     "momentum_tensor_xx": "Mxx",
     "momentum_tensor_xy": "Mxy",
     "momentum_tensor_xz": "Mxz",
@@ -56,11 +61,10 @@ def nbr_ranks(hier):
     """
     max_rank = 0
     t0 = hier.times()[0]
-    for _, lvl in hier.levels(t0).items():
+    for lvl in hier.levels(t0).values():
         for patch in lvl.patches:
             rank = patch.attrs["mpi_rank"]
-            if rank > max_rank:
-                max_rank = rank
+            max_rank = max(max_rank, rank)
     return max_rank
 
 
@@ -71,8 +75,8 @@ def patch_per_rank(hier):
     nbranks = nbr_ranks(hier)
     ppr = {}
     for t in hier.times():
-        ppr[t] = {ir: 0 for ir in np.arange(nbranks + 1)}
-        for _, lvl in hier.levels(t).items():
+        ppr[t] = dict.fromkeys(np.arange(nbranks + 1), 0)
+        for lvl in hier.levels(t).values():
             for patch in lvl.patches:
                 ppr[t][patch.attrs["mpi_rank"]] += 1
 
@@ -94,13 +98,13 @@ def are_compatible_hierarchies(hierarchies):
 
 
 def merge_particles(hierarchy):
-    for time, patch_levels in hierarchy.time_hier.items():
-        for ilvl, plvl in patch_levels.items():
-            for ip, patch in enumerate(plvl.patches):
+    for patch_levels in hierarchy.time_hier.values():
+        for plvl in patch_levels.values():
+            for patch in plvl.patches:
                 pdatas = patch.patch_datas
-                domain_pdata = [
+                domain_pdata = next(
                     (pdname, pd) for pdname, pd in pdatas.items() if "domain" in pdname
-                ][0]
+                )
 
                 lghost_pdatas = [
                     (pdname, pd)
@@ -126,7 +130,7 @@ def getPatch(hier, point):
     {ilevel:patch}  for patches in which the given point is
     """
     patches = {}
-    counts = {ilvl: 0 for ilvl in hier.levels().keys()}
+    counts = dict.fromkeys(hier.levels(), 0)
     for ilvl, lvl in hier.levels().items():
         for p in lvl.patches:
             px, py = point
@@ -164,7 +168,6 @@ def compute_hier_from(compute, hierarchies, **kwargs):
     return PatchHierarchy(
         time_hier,
         domain_box,
-        refinement_ratio,
         data_files=reference_hier.data_files,
         selection_box=reference_hier.selection_box,
     )
@@ -227,6 +230,9 @@ def quantidic(ilvl, wrangler):
         "EM_E_x": pl.getEx,
         "EM_E_y": pl.getEy,
         "EM_E_z": pl.getEz,
+        "EM_B0_x": pl.getB0x,
+        "EM_B0_y": pl.getB0y,
+        "EM_B0_z": pl.getB0z,
         "flux_x": pl.getFx,
         "flux_y": pl.getFy,
         "flux_z": pl.getFz,
@@ -246,6 +252,9 @@ def isFieldQty(qty):
         "EM_E_x",
         "EM_E_y",
         "EM_E_z",
+        "EM_B0_x",
+        "EM_B0_y",
+        "EM_B0_z",
         "flux_x",
         "flux_y",
         "flux_z",
@@ -581,7 +590,7 @@ def _compute_scalardiv(patch_datas, **kwargs):
     scalar = kwargs["scalar"]
     pd_attrs = []
 
-    left_ops = {k: v for k, v in patch_datas.items()}
+    left_ops = dict(patch_datas.items())
     for name, left_op in zip(names, left_ops.values()):
         pd_attrs.append(
             {
@@ -596,7 +605,7 @@ def _compute_scalardiv(patch_datas, **kwargs):
 
 @dataclass
 class EqualityReport:
-    failed: List[Tuple[str, Any, Any]] = field(default_factory=lambda: [])
+    failed: list[tuple[str, Any, Any]] = field(default_factory=list)
 
     def __bool__(self):
         return not self.failed
@@ -625,6 +634,22 @@ class EqualityReport:
         return reversed(self.failed)
 
 
+def _paired_time_keys(this, that):
+    """``[(time key of this, time key of that)]`` in time order, or None if the times differ.
+
+    Times are compared as numbers (master's keys are "%.10f" strings, the new reader's
+    fields have float keys), within the readers' tolerance (amr.io.rawio.time_tolerance).
+    """
+    from pyphare.pharesee.amr.io.rawio import time_tolerance
+
+    a = sorted((float(k), k) for k in this.time_hier)
+    b = sorted((float(k), k) for k in that.time_hier)
+    if len(a) != len(b) or any(abs(ta - tb) > time_tolerance(ta)
+                               for (ta, _), (tb, _) in zip(a, b)):
+        return None
+    return [(ka, kb) for (_, ka), (_, kb) in zip(a, b)]
+
+
 def hierarchy_compare(this, that, atol=1e-16):
     eqr = EqualityReport()
 
@@ -634,17 +659,18 @@ def hierarchy_compare(this, that, atol=1e-16):
     if this.ndim != that.ndim or this.domain_box != that.domain_box:
         return eqr("dimensional mismatch")
 
-    if this.time_hier.keys() != that.time_hier.keys():
+    time_pairs = _paired_time_keys(this, that)
+    if time_pairs is None:
         return eqr("timesteps mismatch")
 
-    for tidx in this.times():
-        patch_levels_ref = this.time_hier[tidx]
-        patch_levels_cmp = that.time_hier[tidx]
+    for tidx_this, tidx_that in time_pairs:
+        patch_levels_ref = this.time_hier[tidx_this]
+        patch_levels_cmp = that.time_hier[tidx_that]
 
         if patch_levels_ref.keys() != patch_levels_cmp.keys():
             return eqr("levels mismatch")
 
-        for level_idx in patch_levels_cmp.keys():
+        for level_idx in patch_levels_cmp:
             patch_level_ref = patch_levels_ref[level_idx]
             patch_level_cmp = patch_levels_cmp[level_idx]
 
@@ -655,7 +681,7 @@ def hierarchy_compare(this, that, atol=1e-16):
                 if patch_ref.patch_datas.keys() != patch_cmp.patch_datas.keys():
                     return eqr("data keys mismatch")
 
-                for patch_data_key in patch_ref.patch_datas.keys():
+                for patch_data_key in patch_ref.patch_datas:
                     patch_data_ref = patch_ref.patch_datas[patch_data_key]
                     patch_data_cmp = patch_cmp.patch_datas[patch_data_key]
 
@@ -715,7 +741,7 @@ def single_patch_for_LO(hier, qties=None, skip=None):
             elif isinstance(v, ParticleData):
                 l0_pds[k] = deepcopy(v)
             else:
-                raise RuntimeError("unexpected state")
+                raise TypeError("unexpected state")
 
         for patch in hier.level(0, t).patches[1:]:
             for k, v in patch.patch_datas.items():
@@ -726,5 +752,5 @@ def single_patch_for_LO(hier, qties=None, skip=None):
                 elif isinstance(v, ParticleData):
                     l0_pds[k].dataset.add(v.dataset)
                 else:
-                    raise RuntimeError("unexpected state")
+                    raise TypeError("unexpected state")
     return cier
