@@ -735,6 +735,9 @@ void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, Hy
         ionUpdater_.updatePopulations(
             ions,
             [&](auto const& pop) -> Electromag const& {
+                // no particle of pop to push on this patch: its field is never read
+                if (pop.domainParticles().size() == 0 and pop.levelGhostParticles().size() == 0)
+                    return electromagAvg_;
                 friction(pop, ions, frictionKappa_, Javg_, frictionPopTerm_, electromagAvg_.E,
                          electromagIons_.E);
                 return electromagIons_;

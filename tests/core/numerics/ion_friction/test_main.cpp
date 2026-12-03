@@ -63,6 +63,7 @@ struct IonFrictionTest : public ::testing::Test
         Grid_t ne;
         VecField_t Fq;
 
+        auto size() const { return pops.size(); }
         auto begin() const { return pops.begin(); }
         auto end() const { return pops.end(); }
         auto& chargeDensity() const { return ne; }
@@ -194,6 +195,33 @@ TYPED_TEST(IonFrictionTest, OnePopulationFeelsEMinusEtaJ)
                                         }),
                       1e-13);
     }
+}
+
+
+
+// a single population takes the short path: kappa and the population term are never read
+TYPED_TEST(IonFrictionTest, OnePopulationDoesNotReadKappaNorMoments)
+{
+    auto const ionsPtr = this->ions({1.});
+    auto& ions         = *ionsPtr;
+    auto const nan     = std::numeric_limits<double>::quiet_NaN();
+    this->fill(this->kappa, nan);
+    this->fill(ions.pops[0].n, nan);
+    for (auto const c : {Component::X, Component::Y, Component::Z})
+        this->fill(this->popTerm(c), nan);
+
+    IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout, TestFixture::eta};
+    friction.kappa(ions, this->kappa);
+    friction(ions.pops[0], ions, this->kappa, this->J, this->popTerm, this->E, this->Es);
+
+    for (auto const c : {Component::X, Component::Y, Component::Z})
+        EXPECT_LT(this->maxAbsInner(this->Es(c),
+                                    [&](auto... ijk) {
+                                        return this->Es(c)(ijk...)
+                                               - (this->E(c)(ijk...)
+                                                  - TestFixture::eta * this->J(c)(ijk...));
+                                    }),
+                  1e-14);
 }
 
 
@@ -336,11 +364,14 @@ TYPED_TEST(IonFrictionTest, EmptyNodesGiveFiniteFields)
     }
 
     // all populations empty: E is left as it is
-    auto const vacuumPtr = this->ions({1.});
+    auto const vacuumPtr = this->ions({1., 2.});
     auto& vacuum         = *vacuumPtr;
-    this->fill(vacuum.pops[0].n, 0.);
-    for (auto const c : {Component::X, Component::Y, Component::Z})
-        this->fill(vacuum.pops[0].F(c), 0.);
+    for (auto& pop : vacuum.pops)
+    {
+        this->fill(pop.n, 0.);
+        for (auto const c : {Component::X, Component::Y, Component::Z})
+            this->fill(pop.F(c), 0.);
+    }
     this->sumMoments(vacuum);
     friction.kappa(vacuum, this->kappa);
     friction(vacuum.pops[0], vacuum, this->kappa, this->J, this->popTerm, this->E, this->Es);
