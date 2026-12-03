@@ -68,7 +68,7 @@ private:
     // and allocated only when Ohm's law is resistive
     Electromag electromagIons_{"EMIons"};
     VecFieldT Javg_{this->name() + "_Javg", core::HybridQuantity::Vector::J};
-    FieldT frictionKappa_{this->name() + "_frictionKappa", core::HybridQuantity::Scalar::rho};
+    FieldT frictionWeight_{this->name() + "_frictionWeight", core::HybridQuantity::Scalar::rho};
     VecFieldT frictionPopTerm_{this->name() + "_frictionPopTerm", core::HybridQuantity::Vector::V};
     std::unordered_map<std::size_t, double> oldTime_;
 
@@ -232,7 +232,7 @@ void SolverPPC<HybridModel, AMR_Types>::registerResources(IPhysicalModel_t& mode
 
     hmodel.resourcesManager->registerResources(electromagIons_);
     hmodel.resourcesManager->registerResources(Javg_);
-    hmodel.resourcesManager->registerResources(frictionKappa_);
+    hmodel.resourcesManager->registerResources(frictionWeight_);
     hmodel.resourcesManager->registerResources(frictionPopTerm_);
 }
 
@@ -254,7 +254,7 @@ void SolverPPC<HybridModel, AMR_Types>::allocate(IPhysicalModel_t& model, patch_
     {
         hmodel.resourcesManager->allocate(electromagIons_, patch, allocateTime);
         hmodel.resourcesManager->allocate(Javg_, patch, allocateTime);
-        hmodel.resourcesManager->allocate(frictionKappa_, patch, allocateTime);
+        hmodel.resourcesManager->allocate(frictionWeight_, patch, allocateTime);
         hmodel.resourcesManager->allocate(frictionPopTerm_, patch, allocateTime);
     }
 }
@@ -719,7 +719,7 @@ void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, Hy
     auto& ions = model.state.ions;
 
     for (auto& patch : rm.enumerate(level, ions, electromagAvg_, electromagIons_, Javg_,
-                                    frictionKappa_, frictionPopTerm_))
+                                    frictionWeight_, frictionPopTerm_))
     {
         auto const& boxing = levelBoxing.at(amr::to_string(patch->getGlobalId()));
         auto const& layout = boxing.layout;
@@ -729,7 +729,7 @@ void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, Hy
             electromagAvg_.B, Javg_);
 
         core::IonFriction<GridLayout> const friction{layout, ohm_info.eta};
-        friction.kappa(ions, frictionKappa_);
+        friction.frictionWeight(ions, frictionWeight_);
         electromagIons_.B.copyData(electromagAvg_.B);
 
         ionUpdater_.updatePopulations(
@@ -738,7 +738,7 @@ void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, Hy
                 // no particle of pop to push on this patch: its field is never read
                 if (pop.domainParticles().size() == 0 and pop.levelGhostParticles().size() == 0)
                     return electromagAvg_;
-                friction(pop, ions, frictionKappa_, Javg_, frictionPopTerm_, electromagAvg_.E,
+                friction(pop, ions, frictionWeight_, Javg_, frictionPopTerm_, electromagAvg_.E,
                          electromagIons_.E);
                 return electromagIons_;
             },

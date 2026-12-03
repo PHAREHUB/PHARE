@@ -138,7 +138,7 @@ struct IonFrictionTest : public ::testing::Test
     VecField_t J       = vector("J", HybridQuantity::Vector::J);
     VecField_t Es      = vector("Es", HybridQuantity::Vector::E);
     VecField_t popTerm = vector("popTerm", HybridQuantity::Vector::V);
-    Grid_t kappa       = scalar("kappa");
+    Grid_t weight      = scalar("weight");
 
     IonFrictionTest()
     {
@@ -183,8 +183,8 @@ TYPED_TEST(IonFrictionTest, OnePopulationFeelsEMinusEtaJ)
         auto const& ions   = *ionsPtr;
         IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout,
                                                                        TestFixture::eta};
-        friction.kappa(ions, this->kappa);
-        friction(ions.pops[0], ions, this->kappa, this->J, this->popTerm, this->E, this->Es);
+        friction.frictionWeight(ions, this->weight);
+        friction(ions.pops[0], ions, this->weight, this->J, this->popTerm, this->E, this->Es);
 
         for (auto const c : {Component::X, Component::Y, Component::Z})
             EXPECT_LT(this->maxAbsInner(this->Es(c),
@@ -199,20 +199,21 @@ TYPED_TEST(IonFrictionTest, OnePopulationFeelsEMinusEtaJ)
 
 
 
-// a single population takes the short path: kappa and the population term are never read
-TYPED_TEST(IonFrictionTest, OnePopulationDoesNotReadKappaNorMoments)
+// a single population takes the short path: the friction weight and the population term are never
+// read
+TYPED_TEST(IonFrictionTest, OnePopulationDoesNotReadWeightNorMoments)
 {
     auto const ionsPtr = this->ions({1.});
     auto& ions         = *ionsPtr;
     auto const nan     = std::numeric_limits<double>::quiet_NaN();
-    this->fill(this->kappa, nan);
+    this->fill(this->weight, nan);
     this->fill(ions.pops[0].n, nan);
     for (auto const c : {Component::X, Component::Y, Component::Z})
         this->fill(this->popTerm(c), nan);
 
     IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout, TestFixture::eta};
-    friction.kappa(ions, this->kappa);
-    friction(ions.pops[0], ions, this->kappa, this->J, this->popTerm, this->E, this->Es);
+    friction.frictionWeight(ions, this->weight);
+    friction(ions.pops[0], ions, this->weight, this->J, this->popTerm, this->E, this->Es);
 
     for (auto const c : {Component::X, Component::Y, Component::Z})
         EXPECT_LT(this->maxAbsInner(this->Es(c),
@@ -236,8 +237,8 @@ TYPED_TEST(IonFrictionTest, OnePopulationFeelsLocalEta)
     };
     IonFriction<typename TestFixture::GridLayout_t, decltype(etaAt)> const friction{this->layout,
                                                                                     etaAt};
-    friction.kappa(ions, this->kappa);
-    friction(ions.pops[0], ions, this->kappa, this->J, this->popTerm, this->E, this->Es);
+    friction.frictionWeight(ions, this->weight);
+    friction(ions.pops[0], ions, this->weight, this->J, this->popTerm, this->E, this->Es);
 
     for (auto const c : {Component::X, Component::Y, Component::Z})
         EXPECT_LT(this->maxAbsInner(this->Es(c),
@@ -299,12 +300,12 @@ TYPED_TEST(IonFrictionTest, UniformPopulationsFeelTheirOwnDrag)
 
         IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout,
                                                                        TestFixture::eta};
-        friction.kappa(ions, this->kappa);
+        friction.frictionWeight(ions, this->weight);
 
         auto total = std::array{0., 0., 0.};
         for (std::size_t s = 0; s < cs.q.size(); ++s)
         {
-            friction(ions.pops[s], ions, this->kappa, this->J, this->popTerm, this->E, this->Es);
+            friction(ions.pops[s], ions, this->weight, this->J, this->popTerm, this->E, this->Es);
             for (std::size_t c = 0; c < 3; ++c)
             {
                 auto const comp     = static_cast<Component>(c);
@@ -353,10 +354,10 @@ TYPED_TEST(IonFrictionTest, EmptyNodesGiveFiniteFields)
     this->sumMoments(ions);
 
     IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout, TestFixture::eta};
-    friction.kappa(ions, this->kappa);
+    friction.frictionWeight(ions, this->weight);
     for (auto const& pop : ions.pops)
     {
-        friction(pop, ions, this->kappa, this->J, this->popTerm, this->E, this->Es);
+        friction(pop, ions, this->weight, this->J, this->popTerm, this->E, this->Es);
         for (auto const c : {Component::X, Component::Y, Component::Z})
             this->layout.evalOnGhostBox(this->Es(c), [&](auto const&... ijk) {
                 EXPECT_TRUE(std::isfinite(this->Es(c)(ijk...)));
@@ -373,8 +374,8 @@ TYPED_TEST(IonFrictionTest, EmptyNodesGiveFiniteFields)
             this->fill(pop.F(c), 0.);
     }
     this->sumMoments(vacuum);
-    friction.kappa(vacuum, this->kappa);
-    friction(vacuum.pops[0], vacuum, this->kappa, this->J, this->popTerm, this->E, this->Es);
+    friction.frictionWeight(vacuum, this->weight);
+    friction(vacuum.pops[0], vacuum, this->weight, this->J, this->popTerm, this->E, this->Es);
     for (auto const c : {Component::X, Component::Y, Component::Z})
         this->layout.evalOnGhostBox(this->Es(c), [&](auto const&... ijk) {
             EXPECT_EQ(this->Es(c)(ijk...), this->E(c)(ijk...));
