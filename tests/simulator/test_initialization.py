@@ -63,10 +63,11 @@ def _yee_coords(patch):
     return primal, dual
 
 
-def _curl_of_edge_sampled(patch, vecpot):
+def _curl_of_edge_sampled(patch, vecpot, m=1):
     """
-    numpy discrete curl of A sampled once on the Yee edge lattice of the patch
-    (ghosts included), with the solver's two-point stencil. Returns
+    numpy discrete curl of A on the Yee edge lattice of the patch (ghosts
+    included), with the solver's two-point stencil, each in-plane component being
+    the mean of m points spread along its edge. Returns
     {"Bx", "By", "Bz"} on the B ghost boxes.
     """
     primal, dual = _yee_coords(patch)
@@ -76,7 +77,15 @@ def _curl_of_edge_sampled(patch, vecpot):
     def on_edges(comp):  # A_comp is dual along comp, primal elsewhere
         coords = [dual[d] if d == comp else primal[d] for d in range(ndim)]
         mesh = np.meshgrid(*coords, indexing="ij")
-        return np.zeros(mesh[0].shape) + vecpot["a" + "xyz"[comp]](*mesh)
+        fn = vecpot["a" + "xyz"[comp]]
+        if comp >= ndim:
+            return np.zeros(mesh[0].shape) + fn(*mesh)
+        total = np.zeros(mesh[0].shape)
+        for k in range(m):
+            shifted = list(mesh)
+            shifted[comp] = mesh[comp] + ((k + 0.5) / m - 0.5) * dl[comp]
+            total = total + fn(*shifted)
+        return total / m
 
     Ax, Ay, Az = (on_edges(c) for c in range(3))
 
@@ -232,9 +241,11 @@ class InitializationTest(SimulatorTest):
         levels = hier.levels()
         self.assertTrue(len(levels) > 1)
 
+        sim = ph.global_vars.sim
+        m = 2 ** (sim.max_nbr_levels - 1) if isinstance(model, ph.MHDModel) else 1
         a_max, b_max, curl_err = 0.0, 0.0, 0.0
         for patch in levels[0].patches:
-            curl = _curl_of_edge_sampled(patch, vecpot)
+            curl = _curl_of_edge_sampled(patch, vecpot, m)
             primal, dual = _yee_coords(patch)
             a_max = max(
                 a_max,

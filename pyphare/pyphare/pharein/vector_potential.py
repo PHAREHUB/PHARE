@@ -65,7 +65,7 @@ def magnetic_model_dict(ndim, defaulter, bx, by, bz, ax, ay, az):
     return {"vector_potential": vector_potential, "direct_b": direct_b}
 
 
-def populate_magnetic_initializer(dp, ndim, maginit_path, model_dict):
+def populate_magnetic_initializer(dp, ndim, maginit_path, model_dict, finest_level=0):
     """
     B mode: x/y/z_component from bx, by, bz.
     A mode: all three vector_potential/x/y/z_component, plus the x/y/z_component
@@ -79,6 +79,7 @@ def populate_magnetic_initializer(dp, ndim, maginit_path, model_dict):
         return
 
     vecpot_path = maginit_path + "vector_potential/"
+    dp.add_int(vecpot_path + "finest_level", finest_level)
     for c in _components:
         dp.add_init_function(
             ndim,

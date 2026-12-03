@@ -54,7 +54,11 @@ def _populate_state(dp, sim):
             sim.ndim, velinit_path + f"{k}_component", modelDict[f"v{k}"]
         )
     populate_magnetic_initializer(
-        dp, sim.ndim, "simulation/mhd_state/magnetic/initializer/", modelDict
+        dp,
+        sim.ndim,
+        "simulation/mhd_state/magnetic/initializer/",
+        modelDict,
+        sim.max_nbr_levels - 1,
     )
 
     dp.add_init_function(

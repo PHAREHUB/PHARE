@@ -25,6 +25,7 @@ public:
         : potential_{dict["vector_potential"]["x_component"].template to<InitFn>(),
                      dict["vector_potential"]["y_component"].template to<InitFn>(),
                      dict["vector_potential"]["z_component"].template to<InitFn>()}
+        , finestLevel_{read_finest_level_(dict)}
         , direct_z_{read_direct_z_(dict)}
     {
         if constexpr (dimension == 1)
@@ -56,8 +57,17 @@ private:
     template<typename VecField, typename GridLayout>
     void sample_potential_(VecField& A, GridLayout const& layout) const
     {
+        auto const level = layout.levelNumber();
+        if (level > finestLevel_)
+            throw std::runtime_error("VectorPotentialInitializer: level above finest_level");
+
+        std::size_t const m = std::size_t{1} << (finestLevel_ - level);
+
         for (std::size_t c = 0; c < 3; ++c)
-            FieldUserFunctionInitializer::initialize(A[c], layout, potential_[c]);
+            if (c < dimension)
+                FieldUserFunctionInitializer::initializeAsMean(A[c], layout, potential_[c], c, m);
+            else
+                FieldUserFunctionInitializer::initialize(A[c], layout, potential_[c]);
     }
 
     // B along a simulated direction is the curl of A: only Bz in 2D may be given directly
@@ -75,7 +85,15 @@ private:
         return dict["z_component"].template to<InitFn>();
     }
 
+    static int read_finest_level_(initializer::PHAREDict const& dict)
+    {
+        if (!dict["vector_potential"].contains("finest_level"))
+            return 0;
+        return dict["vector_potential"]["finest_level"].template to<int>();
+    }
+
     std::array<InitFn, 3> potential_;
+    int finestLevel_;
     std::optional<InitFn> direct_z_;
 };
 
