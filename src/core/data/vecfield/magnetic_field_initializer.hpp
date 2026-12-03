@@ -5,6 +5,7 @@
 #include "core/data/vecfield/vector_potential_initializer.hpp"
 #include "initializer/data_provider.hpp"
 
+#include <array>
 #include <cstddef>
 #include <variant>
 
@@ -35,6 +36,13 @@ public:
     void initialize(VecField& B, GridLayout const& layout)
     {
         std::visit([&](auto& init) { init.initialize(B, layout); }, impl_);
+    }
+
+    std::array<bool, 3> fromPotential() const
+    {
+        if (auto const* potential = std::get_if<VectorPotential>(&impl_))
+            return potential->fromPotential();
+        return {false, false, false};
     }
 
 private:

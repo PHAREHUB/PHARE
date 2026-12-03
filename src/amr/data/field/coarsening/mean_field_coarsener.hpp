@@ -9,6 +9,7 @@
 #include <SAMRAI/hier/Box.h>
 
 #include <array>
+#include <cassert>
 #include <cstddef>
 
 namespace PHARE::amr

@@ -32,6 +32,8 @@ class MHDInitializationTest(InitializationTest):
         max_mhd_level=1,
         vecpot=False,
         mhd_quantities=("rho", "V", "P"),
+        magnetic=None,
+        simulation_kwargs=None,
         **kwargs,
     ):
         # the shared hybrid+MHD base passes this positionally: an MHD-only run
@@ -79,6 +81,7 @@ class MHDInitializationTest(InitializationTest):
             hall=hall,
             model_options=["MHDModel"],
             max_mhd_level=max_mhd_level,
+            **(simulation_kwargs or {}),
         )
         diag_outputs = sim.diag_options["options"]["dir"]
         L = sim.simulation_domain()
@@ -120,9 +123,10 @@ class MHDInitializationTest(InitializationTest):
         def p(*xyz):
             return 1.0
 
-        magnetic = (
-            vector_potential_init(ndim, L) if vecpot else dict(bx=bx, by=by, bz=bz)
-        )
+        if magnetic is None:
+            magnetic = (
+                vector_potential_init(ndim, L) if vecpot else dict(bx=bx, by=by, bz=bz)
+            )
 
         ph.MHDModel(density=density or _density, vx=vx, vy=vy, vz=vz, p=p, **magnetic)
 

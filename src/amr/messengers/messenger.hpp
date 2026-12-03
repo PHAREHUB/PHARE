@@ -232,6 +232,16 @@ namespace amr
 
         virtual void postSynchronize(IPhysicalModel& model, level_t& level, double const time) = 0;
 
+        virtual void synchronizeInitialData(hierarchy_ptr const&, level_t&, IPhysicalModel&,
+                                            level_t&, double const)
+        {
+        }
+
+        virtual void refreshInitialLevel(hierarchy_ptr const&, IPhysicalModel&, level_t&,
+                                         double const)
+        {
+        }
+
 
         /**
          * @brief fineModelName returns the name of the fine model involved in the messenger

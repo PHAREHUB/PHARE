@@ -11,6 +11,7 @@
 
 #include "initializer/data_provider.hpp"
 
+#include <array>
 #include <string>
 #include <sstream>
 
@@ -124,6 +125,8 @@ namespace core
                 rho, V, B, P, rhoV, Etot); // initial to conservative conversion because we
                                            // store conservative quantities on the grid
         }
+
+        std::array<bool, 3> magneticFromPotential() const { return Binit_.fromPotential(); }
 
         field_type rho;
         VecFieldT V;

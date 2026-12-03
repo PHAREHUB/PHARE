@@ -53,6 +53,8 @@ public:
         }
     }
 
+    std::array<bool, 3> fromPotential() const { return {true, true, !direct_z_}; }
+
 private:
     template<typename VecField, typename GridLayout>
     void sample_potential_(VecField& A, GridLayout const& layout) const

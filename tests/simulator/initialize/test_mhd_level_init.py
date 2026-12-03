@@ -6,9 +6,15 @@ from ddt import data, ddt, unpack
 import pyphare.pharein as ph
 from pyphare.core import box as boxm
 from pyphare.core.box import nDBox
+from pyphare.pharesee.geometry import hierarchy_overlaps
 from pyphare.pharesee.hierarchy import hierarchy_from
 from tests.simulator.initialize.test_init_mhd import MHDInitializationTest
-from tests.simulator.test_initialization import _curl_of_edge_sampled, _domain
+from tests.simulator.test_initialization import (
+    _curl_of_edge_sampled,
+    _divB_domain,
+    _domain,
+    vector_potential_init,
+)
 
 ph.NO_GUI()
 
@@ -29,6 +35,76 @@ def density_fn(ndim):
         return 1.0 + 0.5 * np.prod([trig[i](k * xyz[i]) for i in range(ndim)], axis=0)
 
     return density
+
+
+magnetic_cases = (
+    (1, "b"),
+    (2, "b"),
+    (2, "a"),
+    (2, "a_bz"),
+    (3, "b"),
+    (3, "a"),
+)
+vecpot_cases = ((2, "a"), (2, "a_bz"), (3, "a"))
+
+
+def magnetic_init(ndim, mode):
+    if mode == "b":
+        return None
+    L = [cells * dl] * ndim
+    if mode == "a_bz" or ndim == 3:
+        return vector_potential_init(ndim, L)
+    k = 2 * np.pi / np.asarray(L)
+
+    def ax(x, y):
+        return 0.05 * np.cos(k[0] * x) * np.sin(k[1] * y)
+
+    def ay(x, y):
+        return 0.05 * np.sin(2 * k[0] * x) * np.cos(k[1] * y)
+
+    return dict(ax=ax, ay=ay, az=vector_potential_init(ndim, L)["az"])
+
+
+tagged_on_rho = {
+    "refinement": "tagging",
+    "max_nbr_levels": nbr_levels,
+    "tagging": {"method": "default", "quantities": {"rho": 0.4}},
+}
+
+
+def bump(u, sharpness):
+    return np.exp(sharpness * (np.cos(2 * np.pi * u / (cells * dl)) - 1))
+
+
+def curl_components(mode):
+    return {"b": (), "a": ("Bx", "By", "Bz"), "a_bz": ("Bx", "By")}[mode]
+
+
+def level_array(level, name, ndim, ilvl):
+    centerings = level.patches[0].patch_datas[name].centerings
+    shape = [cells * 2**ilvl + (c == "primal") for c in centerings]
+    out = np.full(shape, np.nan)
+    for patch in level.patches:
+        values = _domain(patch.patch_datas[name]).astype(np.float64)
+        lower = patch.box.lower
+        out[tuple(slice(lower[d], lower[d] + values.shape[d]) for d in range(ndim))] = (
+            values
+        )
+    return out, centerings
+
+
+def mean_of_finer(fine, centerings):
+    out = fine
+    for d, centering in enumerate(centerings):
+        if centering == "primal":
+            out = np.take(out, range(0, out.shape[d], 2), axis=d)
+        else:
+            n = out.shape[d] // 2
+            out = 0.5 * (
+                np.take(out, range(0, 2 * n, 2), axis=d)
+                + np.take(out, range(1, 2 * n, 2), axis=d)
+            )
+    return out
 
 
 def covered_cells(box, finer_patches):
@@ -127,6 +203,155 @@ class MHDLevelInitTest(MHDInitializationTest):
                     self._assert_uncovered_close(
                         pd, values, covered, atol, f"L{ilvl} p{ip} {name}"
                     )
+
+    def _run(self, ndim, magnetic, density=None, **kwargs):
+        if "simulation_kwargs" not in kwargs:
+            kwargs["refinement_boxes"] = refinement_boxes(ndim)
+        b_hier = self.getHierarchy(
+            ndim,
+            None,
+            qty="b",
+            density=density or density_fn(ndim),
+            cells=cells,
+            dl=dl,
+            max_mhd_level=nbr_levels,
+            magnetic=magnetic,
+            mhd_quantities=("rho", "rhoV", "Etot"),
+            diag_outputs=f"mhd_level_init/{ndim}/{self.ddt_test_id()}",
+            **kwargs,
+        )
+        diag_dir = ph.global_vars.sim.diag_options["options"]["dir"]
+        hiers = {"B": b_hier}
+        for qty in ("rho", "rhoV", "Etot"):
+            hiers[qty] = hierarchy_from(h5_filename=f"{diag_dir}/mhd_{qty}.h5")
+        for hier in hiers.values():
+            self.assertEqual(sorted(hier.levels().keys()), list(range(nbr_levels)))
+        return hiers
+
+    def _assert_coarse_is_mean_of_fine(self, hiers, ndim, curl_names=()):
+        compared = {}
+        for hier in hiers.values():
+            levels = hier.levels()
+            for ilvl in range(nbr_levels - 1):
+                for name in levels[ilvl].patches[0].patch_datas:
+                    coarse, centerings = level_array(levels[ilvl], name, ndim, ilvl)
+                    fine, _ = level_array(levels[ilvl + 1], name, ndim, ilvl + 1)
+                    expected = mean_of_finer(fine, centerings)
+                    keep = np.isfinite(expected)
+                    self.assertTrue(np.any(keep), f"L{ilvl} {name}")
+                    self.assertTrue(
+                        np.all(np.isfinite(coarse[keep])), f"L{ilvl} {name}"
+                    )
+                    dtype = levels[ilvl].patches[0].patch_datas[name].dataset.dtype
+                    scale = np.max(np.abs(expected[keep]))
+                    rtol = 1e-12 if name in curl_names else 1e-13
+                    atol = max(rtol, 4 * np.finfo(dtype).eps) * scale
+                    err = np.max(np.abs(coarse - expected)[keep])
+                    print(
+                        f"L{ilvl} {name} coarse - mean of fine {err:.3e} ({atol:.3e})"
+                    )
+                    self.assertLessEqual(err, atol, f"L{ilvl} {name}")
+                    compared[(ilvl, name)] = keep
+        return compared
+
+    def _assert_divB_round_off(self, b_hier, ndim):
+        for ilvl, level in b_hier.levels().items():
+            dtype = level.patches[0].patch_datas["Bx"].dataset.dtype
+            for ip, patch in enumerate(level.patches):
+                pds = [patch.patch_datas[f"B{c}"] for c in "xyz"]
+                b_max = max(np.max(np.abs(_domain(pd))) for pd in pds)
+                divB = np.max(np.abs(_divB_domain(patch))) * min(pds[0].dl)
+                tol = max(1e-12, 4 * np.finfo(dtype).eps) * b_max
+                print(f"L{ilvl} p{ip} max|divB| dx {divB:.3e} ({tol:.3e})")
+                self.assertLessEqual(divB, tol, f"L{ilvl} p{ip}")
+
+    def _assert_shared_faces_agree(self, b_hier, non_periodic=()):
+        overlaps = hierarchy_overlaps(b_hier, 0)
+        self.assertEqual(sorted(overlaps), list(range(nbr_levels)))
+        for ilvl, level_overlaps in overlaps.items():
+            for overlap in level_overlaps:
+                box, offsets = overlap["box"], overlap["offset"]
+                if any(o[d] for o in offsets for d in non_periodic):
+                    continue
+                values = [
+                    boxm.select(
+                        pd.dataset, boxm.amr_to_local(box, boxm.shift(pd.ghost_box, o))
+                    )
+                    for pd, o in zip(overlap["pdatas"], offsets)
+                ]
+                np.testing.assert_array_equal(*values, err_msg=f"L{ilvl} on {box}")
+
+    @data(*magnetic_cases)
+    @unpack
+    def test_coarse_is_mean_of_fine(self, ndim, mode):
+        print(f"\n{self._testMethodName} {ndim}d {mode}")
+        hiers = self._run(ndim, magnetic_init(ndim, mode))
+        self._assert_coarse_is_mean_of_fine(hiers, ndim, curl_components(mode))
+
+    @data(*vecpot_cases)
+    @unpack
+    def test_divB_round_off_every_level(self, ndim, mode):
+        print(f"\n{self._testMethodName} {ndim}d {mode}")
+        self._assert_divB_round_off(
+            self._run(ndim, magnetic_init(ndim, mode))["B"], ndim
+        )
+
+    @data(*magnetic_cases)
+    @unpack
+    def test_shared_faces_agree(self, ndim, mode):
+        print(f"\n{self._testMethodName} {ndim}d {mode}")
+        self._assert_shared_faces_agree(self._run(ndim, magnetic_init(ndim, mode))["B"])
+
+    def test_periodic_non_periodic_A(self):
+        print(f"\n{self._testMethodName}")
+        k = 2 * np.pi / (cells * dl)
+
+        def az(x, y):
+            return 0.5 * y + 0.1 * np.cos(k * x) * np.cos(k * y)
+
+        def density(x, y):
+            return density_fn(2)(x, y) + 2 * bump(x - cells * dl / 2, 2) * bump(y, 8)
+
+        hiers = self._run(2, dict(az=az), density, simulation_kwargs=tagged_on_rho)
+        upper = 2 * cells - 1
+        self.assertTrue(
+            any(p.box.upper[1] == upper for p in hiers["B"].level(1).patches)
+        )
+        self._assert_divB_round_off(hiers["B"], 2)
+        compared = self._assert_coarse_is_mean_of_fine(hiers, 2, ("Bx", "By", "Bz"))
+        self.assertTrue(np.any(compared[(0, "By")][:, -1]))
+        self._assert_shared_faces_agree(hiers["B"])
+
+    def test_level_touching_open_boundary(self):
+        print(f"\n{self._testMethodName}")
+
+        def density(x, y):
+            return density_fn(2)(x, y) + 2 * bump(y - cells * dl / 2, 2) * bump(
+                x - cells * dl, 8
+            )
+
+        open_x = {"xlower": {"type": "open"}, "xupper": {"type": "open"}}
+        hiers = self._run(
+            2,
+            None,
+            density,
+            simulation_kwargs=tagged_on_rho | {"domain_boundaries": open_x},
+        )
+        upper = 2 * cells - 1
+        self.assertTrue(
+            any(p.box.upper[0] == upper for p in hiers["B"].level(1).patches)
+        )
+        for qty in ("rho", "B"):
+            for ilvl, level in hiers[qty].levels().items():
+                for ip, patch in enumerate(level.patches):
+                    for name, pd in patch.patch_datas.items():
+                        self.assertTrue(
+                            np.all(np.isfinite(pd.dataset[:])),
+                            f"L{ilvl} p{ip} {name}",
+                        )
+        compared = self._assert_coarse_is_mean_of_fine(hiers, 2)
+        self.assertTrue(np.any(compared[(0, "Bx")][-1, :]))
+        self._assert_shared_faces_agree(hiers["B"], non_periodic=(0,))
 
     def _vecpot_B(self, patch, model, m):
         curl = _curl_of_edge_sampled(patch, model.model_dict["vector_potential"], m)
