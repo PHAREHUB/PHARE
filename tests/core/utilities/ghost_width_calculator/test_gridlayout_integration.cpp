@@ -36,11 +36,7 @@ TEST(GridLayoutIntegration, UsesGhostWidthOrder3)
 // SimOpts::mhd_axes_consistent() holds. Only reconstruction_type feeds the ghost width.
 constexpr SimOpts mhdOpts(MHDOpts::ReconstructionType reconstruction)
 {
-    return SimOpts{1,
-                   0,
-                   0,
-                   reconstruction,
-                   MHDOpts::SlopeLimiterType::None,
+    return SimOpts{1, 0, reconstruction, MHDOpts::SlopeLimiterType::None,
                    MHDOpts::RiemannSolverType::Rusanov};
 }
 

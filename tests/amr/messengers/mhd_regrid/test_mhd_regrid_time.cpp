@@ -17,7 +17,7 @@
  * they differ between the regrid times, and the regrid at the midpoint gives their average.
  */
 
-using MHDSimulator = SimulatorTestParam<SimOpts{2, 0, 0, MHDOpts::ReconstructionType::WENOZ,
+using MHDSimulator = SimulatorTestParam<SimOpts{2, 0, MHDOpts::ReconstructionType::WENOZ,
                                                 MHDOpts::SlopeLimiterType::None,
                                                 MHDOpts::RiemannSolverType::Rusanov}>;
 

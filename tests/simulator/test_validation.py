@@ -45,6 +45,15 @@ class SimulatorValidation(SimulatorTest):
         )
         self.assertEqual(sim.count_diagnostics("fluid"), 1)
 
+    def test_refined_particle_nbr_outside_the_allowed_list(self):
+        for dim, interp, nbr, allowed in (
+            (3, 1, 7, "[6, 12, 27]"),
+            (2, 1, 16, "[4, 5, 8, 9]"),
+        ):
+            with self.assertRaises(ValueError) as ctx:
+                populate_simulation(dim, interp, refined_particle_nbr=nbr)
+            self.assertIn(allowed, str(ctx.exception))
+
     def _do_dim(self, dim, input, valid: bool = False):
         for interp in range(1, 4):
             try:

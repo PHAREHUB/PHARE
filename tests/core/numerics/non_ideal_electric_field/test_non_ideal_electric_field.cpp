@@ -21,10 +21,7 @@ namespace PHARE::core
 template<std::size_t dim>
 struct MHDParam
 {
-    static constexpr SimOpts opts{dim,
-                                  0,
-                                  0,
-                                  MHDOpts::ReconstructionType::Constant,
+    static constexpr SimOpts opts{dim, 0, MHDOpts::ReconstructionType::Constant,
                                   MHDOpts::SlopeLimiterType::None,
                                   MHDOpts::RiemannSolverType::Rusanov};
     using Model = PHARE_Types<opts>::MHD;

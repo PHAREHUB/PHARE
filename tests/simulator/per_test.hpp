@@ -17,20 +17,20 @@ using PHARE::has_hybrid_v;
 using PHARE::has_mhd_v;
 namespace MHDOpts = PHARE::MHDOpts;
 
-static_assert(has_hybrid_v<SimOpts{}> && !has_mhd_v<SimOpts{}>); // 3-field
+static_assert(has_hybrid_v<SimOpts{}> && !has_mhd_v<SimOpts{}>); // 2-field
 
-static_assert(has_hybrid_v<SimOpts{2, 1, 4, MHDOpts::ReconstructionType::WENOZ,
-                                   MHDOpts::SlopeLimiterType::None,
-                                   MHDOpts::RiemannSolverType::Rusanov}>); // 7-field
 static_assert(
-    has_mhd_v<SimOpts{2, 1, 4, MHDOpts::ReconstructionType::WENOZ, MHDOpts::SlopeLimiterType::None,
+    has_hybrid_v<SimOpts{2, 1, MHDOpts::ReconstructionType::WENOZ, MHDOpts::SlopeLimiterType::None,
+                         MHDOpts::RiemannSolverType::Rusanov}>); // 5-field
+static_assert(
+    has_mhd_v<SimOpts{2, 1, MHDOpts::ReconstructionType::WENOZ, MHDOpts::SlopeLimiterType::None,
                       MHDOpts::RiemannSolverType::Rusanov}>);
 
-static_assert(!has_hybrid_v<SimOpts{2, 0, 0, MHDOpts::ReconstructionType::WENOZ,
-                                    MHDOpts::SlopeLimiterType::None,
-                                    MHDOpts::RiemannSolverType::Rusanov}>); // 5-field
 static_assert(
-    has_mhd_v<SimOpts{2, 0, 0, MHDOpts::ReconstructionType::WENOZ, MHDOpts::SlopeLimiterType::None,
+    !has_hybrid_v<SimOpts{2, 0, MHDOpts::ReconstructionType::WENOZ, MHDOpts::SlopeLimiterType::None,
+                          MHDOpts::RiemannSolverType::Rusanov}>); // 5-field
+static_assert(
+    has_mhd_v<SimOpts{2, 0, MHDOpts::ReconstructionType::WENOZ, MHDOpts::SlopeLimiterType::None,
                       MHDOpts::RiemannSolverType::Rusanov}>);
 
 static_assert(SimOpts{}.mhd_axes_consistent());
@@ -127,13 +127,12 @@ struct SimulatorTest : public ::testing::Test
 {
 };
 
-using Simulators = testing::Types<SimulatorTestParam<SimOpts{1, 1, 2}>>;
+using Simulators = testing::Types<SimulatorTestParam<SimOpts{1, 1}>>;
 TYPED_TEST_SUITE(SimulatorTest, Simulators);
 
 
-template<std::size_t dim, std::size_t interp, std::size_t... nbRefinedParts>
-using SimulatorTestParams
-    = testing::Types<SimulatorTestParam<SimOpts{dim, interp, nbRefinedParts}>...>;
+template<std::size_t dim, std::size_t interp>
+using SimulatorTestParams = testing::Types<SimulatorTestParam<SimOpts{dim, interp}>>;
 
 // one set per dim/interp so each test binary instantiates only a few simulators
 //  to prevent OOM when compiling, all permutations of a dim in a single source file can
@@ -142,17 +141,17 @@ template<std::size_t dim, std::size_t interp>
 struct SimulatorPermutations;
 
 // clang-format off
-template<> struct SimulatorPermutations<1, 1> { using type = SimulatorTestParams<1, 1, 2, 3>; };
-template<> struct SimulatorPermutations<1, 2> { using type = SimulatorTestParams<1, 2, 2, 3, 4>; };
-template<> struct SimulatorPermutations<1, 3> { using type = SimulatorTestParams<1, 3, 2, 3, 4, 5>; };
+template<> struct SimulatorPermutations<1, 1> { using type = SimulatorTestParams<1, 1>; };
+template<> struct SimulatorPermutations<1, 2> { using type = SimulatorTestParams<1, 2>; };
+template<> struct SimulatorPermutations<1, 3> { using type = SimulatorTestParams<1, 3>; };
 
-template<> struct SimulatorPermutations<2, 1> { using type = SimulatorTestParams<2, 1, 4, 5, 8, 9>; };
-template<> struct SimulatorPermutations<2, 2> { using type = SimulatorTestParams<2, 2, 4, 5, 8, 9, 16>; };
-template<> struct SimulatorPermutations<2, 3> { using type = SimulatorTestParams<2, 3, 4, 5, 8, 25>; };
+template<> struct SimulatorPermutations<2, 1> { using type = SimulatorTestParams<2, 1>; };
+template<> struct SimulatorPermutations<2, 2> { using type = SimulatorTestParams<2, 2>; };
+template<> struct SimulatorPermutations<2, 3> { using type = SimulatorTestParams<2, 3>; };
 
-template<> struct SimulatorPermutations<3, 1> { using type = SimulatorTestParams<3, 1, 6>; };
-template<> struct SimulatorPermutations<3, 2> { using type = SimulatorTestParams<3, 2, 6>; };
-template<> struct SimulatorPermutations<3, 3> { using type = SimulatorTestParams<3, 3, 6>; };
+template<> struct SimulatorPermutations<3, 1> { using type = SimulatorTestParams<3, 1>; };
+template<> struct SimulatorPermutations<3, 2> { using type = SimulatorTestParams<3, 2>; };
+template<> struct SimulatorPermutations<3, 3> { using type = SimulatorTestParams<3, 3>; };
 // clang-format on
 
 

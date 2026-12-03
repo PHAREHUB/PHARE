@@ -211,21 +211,18 @@ def check_path(**kwargs):
 # ------------------------------------------------------------------------------
 
 
-
 # See: https://github.com/PHAREHUB/PHARE/wiki/exactSplitting
-# This should match possibleSimulators() in src/simulator/simulator_def.hpp
+# This should match refinedParticleCounts() in src/amr/data/particles/refine/refined_particle_counts.hpp
 valid_refined_particle_nbr = {
     # dim : {interp : [valid list refined_particle_nbr]}
     1: {1: [2, 3], 2: [2, 3, 4], 3: [2, 3, 4, 5]},
     2: {1: [4, 5, 8, 9], 2: [4, 5, 8, 9, 16], 3: [4, 5, 8, 9, 25]},
-    3: {
-        1: [6, 7, 8, 9, 12, 13, 14, 15, 18, 19, 20, 21, 26, 27],
-        2: [6, 7, 8, 9, 12, 13, 14, 15, 18, 19, 20, 21, 26, 27, 64],
-        3: [6, 7, 8, 9, 12, 13, 14, 15, 18, 19, 20, 21, 26, 27, 125],
-    },
+    3: {1: [6, 12, 27], 2: [6, 12, 27], 3: [6, 12, 27]},
 }  # Default refined_particle_nbr per dim/interp is considered index 0 of list
 
-no_refined_particle_nbr = 0  # internal, C++-facing counterpart of no_hybrid_interp_order
+no_refined_particle_nbr = (
+    0  # internal, C++-facing counterpart of no_hybrid_interp_order
+)
 
 
 def check_refined_particle_nbr(ndim, **kwargs):
@@ -768,8 +765,8 @@ def checker(func):
         ndim = compute_dimension(cells)
         kwargs["diag_options"] = check_diag_options(**kwargs)
 
-        kwargs["periodicities"], kwargs["domain_boundaries"] = boundary.resolve_boundaries(
-            ndim, **kwargs
+        kwargs["periodicities"], kwargs["domain_boundaries"] = (
+            boundary.resolve_boundaries(ndim, **kwargs)
         )
 
         kwargs["refined_particle_nbr"] = check_refined_particle_nbr(ndim, **kwargs)
@@ -1129,10 +1126,10 @@ class Simulation:
 
         * **refined_particle_nbr** (``ìnt``), number of refined particles per coarse particle. This is not a
           free parameter: only a handful of values are valid, and which ones depends on `ndim` and
-          `interp_order`. The authoritative list of valid combinations is `possibleSimulators()` in
-          `src/simulator/simulator_def.hpp`, since each combination corresponds to a distinct
-          pre-compiled instantiation of the code - passing a value outside that list raises an error at
-          `Simulation` construction time (mirrored on the Python side in `valid_refined_particle_nbr`,
+          `interp_order`. The authoritative list is `refinedParticleCounts()` in
+          `src/amr/data/particles/refine/refined_particle_counts.hpp`; the value is read at run time,
+          and passing a value outside that list raises an error at `Simulation` construction time
+          (mirrored on the Python side in `valid_refined_particle_nbr`,
           `pyphare/pharein/simulation.py`). If omitted, the first valid value for the given
           `ndim`/`interp_order` is used as the default.
 

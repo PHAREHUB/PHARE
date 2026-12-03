@@ -32,7 +32,7 @@ using namespace PHARE::amr;
 
 TEST(test_tagger, fromFactoryValid)
 {
-    auto static constexpr opts = PHARE::SimOpts{1ul, 1ul, 2ul};
+    auto static constexpr opts = PHARE::SimOpts{1ul, 1ul};
     using phare_types          = PHARE::solver::PHARE_Types<opts>;
     using hybrid_model         = phare_types::Hybrid::Model_t;
     PHARE::initializer::PHAREDict dict;
@@ -44,7 +44,7 @@ TEST(test_tagger, fromFactoryValid)
 
 TEST(test_tagger, fromFactoryInvalid)
 {
-    auto static constexpr opts = PHARE::SimOpts{1ul, 1ul, 2ul};
+    auto static constexpr opts = PHARE::SimOpts{1ul, 1ul};
     using phare_types          = PHARE::solver::PHARE_Types<opts>;
     using hybrid_model         = phare_types::Hybrid::Model_t;
     PHARE::initializer::PHAREDict dict;
@@ -206,22 +206,20 @@ PHARE::initializer::PHAREDict createDict()
 
 
 
-template<std::size_t dim_, std::size_t interp_, std::size_t refinedPartNbr_>
+template<std::size_t dim_, std::size_t interp_>
 struct TaggingTestInfo
 {
-    auto static constexpr dim            = dim_;
-    auto static constexpr interp         = interp_;
-    auto static constexpr refinedPartNbr = refinedPartNbr_;
+    auto static constexpr dim    = dim_;
+    auto static constexpr interp = interp_;
 };
 
 
 template<typename TaggingTestInfo_t>
 struct TestTagger : public ::testing::Test
 {
-    auto static constexpr dim            = TaggingTestInfo_t::dim;
-    auto static constexpr interp_order   = TaggingTestInfo_t::interp;
-    auto static constexpr refinedPartNbr = TaggingTestInfo_t::refinedPartNbr;
-    auto static constexpr opts           = PHARE::SimOpts{dim, interp_order, refinedPartNbr};
+    auto static constexpr dim          = TaggingTestInfo_t::dim;
+    auto static constexpr interp_order = TaggingTestInfo_t::interp;
+    auto static constexpr opts         = PHARE::SimOpts{dim, interp_order};
 
     using phare_types = PHARE::core::PHARE_Types<opts>;
     using Electromag  = phare_types::Hybrid::Electromag_t;
@@ -257,7 +255,7 @@ struct TestTagger : public ::testing::Test
     }
 };
 
-using TaggingTestInfos = testing::Types<TaggingTestInfo<1, 1, 2> /*, TaggingTestInfo<2, 1, 4>*/>;
+using TaggingTestInfos = testing::Types<TaggingTestInfo<1, 1> /*, TaggingTestInfo<2, 1>*/>;
 TYPED_TEST_SUITE(TestTagger, TaggingTestInfos);
 
 // TODOmaybe find a way to test the tagging?
@@ -305,10 +303,7 @@ using HybridLayout = PHARE::core::PHARE_Types<PHARE::SimOpts{dim, interp}>::Hybr
 
 constexpr PHARE::SimOpts mhdOpts(std::size_t dim)
 {
-    return PHARE::SimOpts{dim,
-                          0,
-                          0,
-                          PHARE::MHDOpts::ReconstructionType::Linear,
+    return PHARE::SimOpts{dim, 0, PHARE::MHDOpts::ReconstructionType::Linear,
                           PHARE::MHDOpts::SlopeLimiterType::VanLeer,
                           PHARE::MHDOpts::RiemannSolverType::Rusanov};
 }
@@ -1781,7 +1776,7 @@ TEST(GradientScale, PerQuantityRefMagnitudes)
 
 TEST(TaggerFactory, hybridAndMHDMethods)
 {
-    using hybrid_model = PHARE::solver::PHARE_Types<PHARE::SimOpts{1ul, 1ul, 2ul}>::Hybrid::Model_t;
+    using hybrid_model = PHARE::solver::PHARE_Types<PHARE::SimOpts{1ul, 1ul}>::Hybrid::Model_t;
     using mhd_model    = PHARE::solver::PHARE_Types<mhdOpts(1)>::MHD::Model_t;
 
     for (std::string const method : {"default", "lohner-per-direction", "lohner-cross-derivatives"})

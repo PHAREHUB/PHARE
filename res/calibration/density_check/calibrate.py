@@ -15,7 +15,7 @@ whenever the test's setup changes (cells, particles per cell, masses, charges, d
 This is not a test and is not run by ctest.
 
 usage, from the repository root (BUILD = a PHARE build directory with the 1D and 2D
-interp-1 modules, e.g. cpp_1_1_2 and cpp_2_1_4):
+interp-1 modules, e.g. cpp_1_1 and cpp_2_1):
 
     python3 res/calibration/density_check/calibrate.py --build-dir BUILD --runs-1d 1000 --runs-2d 100 --jobs 10 [--write]
 """

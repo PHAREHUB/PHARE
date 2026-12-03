@@ -10,7 +10,7 @@ def _simulator_id_parts(sim):
     parts = [str(sim.ndim)]
 
     if sim.interp_order:
-        parts += [str(sim.interp_order), str(sim.refined_particle_nbr)]
+        parts.append(str(sim.interp_order))
 
     if sim.mhd_timestepper:
         parts += [sim.reconstruction, sim.limiter, sim.riemann]
@@ -87,12 +87,9 @@ def build_config_as_json():
     return json.dumps(build_config())
 
 
-def splitter_type(sim):
-    return cpp_lib(sim).Splitter
-
-
 def split_pyarrays_fn(sim):
-    return cpp_lib(sim).split_pyarray_particles
+    split = cpp_lib(sim).split_pyarray_particles
+    return lambda particles: split(particles, sim.refined_particle_nbr)
 
 
 def mpi_rank():
