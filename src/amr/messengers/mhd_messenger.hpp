@@ -4,6 +4,8 @@
 #include "phare_mpi.hpp"
 #include "core/data/ndarray/ndarray_vector.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
+#include "core/numerics/primite_conservative_converter/to_conservative_converter.hpp"
+#include "core/numerics/primite_conservative_converter/to_primitive_converter.hpp"
 
 #include "amr/data/field/coarsening/electric_field_coarsener.hpp"
 #include "amr/data/field/coarsening/field_coarsen_operator.hpp"
@@ -13,6 +15,7 @@
 #include "amr/data/field/refine/composite_field_refiner.hpp"
 #include "amr/data/field/refine/magnetic_composite_refiner.hpp"
 #include "amr/messengers/refinement_config.hpp"
+#include "amr/resources_manager/amr_utils.hpp"
 #include "amr/data/field/time_interpolate/field_linear_time_interpolate.hpp"
 #include "amr/messengers/refiner.hpp"
 #include "amr/messengers/composite_refine_patch_strategy.hpp"
@@ -379,12 +382,14 @@ namespace amr
         }
 
         bool synchronizeInitialData(hierarchy_ptr const& hierarchy, level_t& fineLevel,
-                                    IPhysicalModel&, level_t& coarseLevel, double const) override
+                                    IPhysicalModel& coarseModel, level_t& coarseLevel,
+                                    double const) override
         {
             initialCoarsenAlgo_
                 .createSchedule(hierarchy->getPatchLevel(coarseLevel.getLevelNumber()),
                                 hierarchy->getPatchLevel(fineLevel.getLevelNumber()))
                 ->coarsenData();
+            rebuildTotalEnergy_(static_cast<MHDModel&>(coarseModel), coarseLevel);
             return true;
         }
 
@@ -639,10 +644,10 @@ namespace amr
 
             auto const rho  = id(info->modelDensity);
             auto const rhoV = id(info->modelMomentum);
-            auto const Etot = id(info->modelTotalEnergy);
+            auto const P    = id(info->modelPressure);
             initialCoarsenAlgo_.registerCoarsen(rho, rho, meanFieldCoarseningOp_);
             initialCoarsenAlgo_.registerCoarsen(rhoV, rhoV, meanVecFieldCoarseningOp_);
-            initialCoarsenAlgo_.registerCoarsen(Etot, Etot, meanFieldCoarseningOp_);
+            initialCoarsenAlgo_.registerCoarsen(P, P, meanFieldCoarseningOp_);
 
             auto const& fromPotential = info->magneticFromPotential;
             std::array<bool, 3> const averaged{!fromPotential[0], !fromPotential[1],
@@ -654,6 +659,33 @@ namespace amr
                 initialCoarsenAlgo_.registerCoarsen(
                     B, B, meanVecFieldCoarseningOp_,
                     std::make_shared<TensorFieldComponentsFillPattern<>>(averaged));
+            }
+        }
+
+
+
+        void rebuildTotalEnergy_(MHDModel& model, level_t& level)
+        {
+            auto& state = model.state;
+            for (auto& patch : level)
+            {
+                auto const layout = layoutFromPatch<GridLayoutT>(*patch);
+                auto _ = resourcesManager_->setOnPatch(*patch, state.rho, state.V, state.B, state.P,
+                                                       state.rhoV, state.Etot);
+
+                layout.evalOnBox(state.rho, [&](auto const... args) {
+                    core::MeshIndex<dimension> const index{args...};
+                    auto const [vx, vy, vz]
+                        = core::rhoVToV(state.rho(index), state.rhoV(core::Component::X)(index),
+                                        state.rhoV(core::Component::Y)(index),
+                                        state.rhoV(core::Component::Z)(index));
+                    state.V(core::Component::X)(index) = vx;
+                    state.V(core::Component::Y)(index) = vy;
+                    state.V(core::Component::Z)(index) = vz;
+                });
+
+                core::ToConservativeConverter{layout, model.gamma_}(
+                    state.rho, state.V, state.B, state.P, state.rhoV, state.Etot);
             }
         }
 
