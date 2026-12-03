@@ -76,10 +76,13 @@ public:
     }
 
 
-    // kappa = n_e / sum_k q_k^2 n_k on every node, 0 where there is no ion
+    // kappa = n_e / sum_k q_k^2 n_k on every node, 0 where there is no ion. Not needed (left
+    // untouched) with a single population, see operator()
     template<typename Ions, typename Field>
     void kappa(Ions const& ions, Field& kappa) const
     {
+        if (ions.size() == 1)
+            return;
         kappa.zero();
         for (auto const& pop : ions)
         {
@@ -97,11 +100,20 @@ public:
     /* Es = E + F_s / q_s for the population pop, on the whole ghost box of E.
      * kappa from kappa(), J = curl B on the ghost box of J shrunk by one, popTerm a primal
      * scratch vector field (overwritten). Reads the moments of pop: call before they are reset.
+     * A single population feels E - eta J exactly: kappa, popTerm and the moments are not read.
      */
     template<typename Pop, typename Ions, typename Field, typename VecField>
     void operator()(Pop const& pop, Ions const& ions, Field const& kappa, VecField const& J,
                     VecField& popTerm, VecField const& E, VecField& Es) const
     {
+        if (ions.size() == 1)
+        {
+            minusEtaJ_<Component::X>(J, E, Es);
+            minusEtaJ_<Component::Y>(J, E, Es);
+            minusEtaJ_<Component::Z>(J, E, Es);
+            return;
+        }
+
         populationTerm_(pop, ions, kappa, popTerm);
 
         auto const q = pop.charge();
@@ -131,6 +143,25 @@ private:
             for (std::size_t i = 0; i < ns.size(); ++i)
                 out[i] = nsp[i] > 0 ? kp[i] * (nep[i] * fs[i] / nsp[i] - fq[i]) : 0.;
         }
+    }
+
+
+    // the field of a single population, E - eta J
+    template<auto component, typename VecField>
+    void minusEtaJ_(VecField const& J, VecField const& E, VecField& Es) const
+    {
+        auto const& Ec   = E(component);
+        auto const& Jc   = J(component);
+        auto& Esc        = Es(component);
+        auto const inner = shrink(layout_.ghostBoxFor(Esc), 1);
+
+        layout_.evalOnGhostBox(Esc, [&](auto const&... ijk) {
+            std::array<std::uint32_t, dimension> const at{static_cast<std::uint32_t>(ijk)...};
+            std::array<std::uint32_t, dimension> clamped;
+            for (std::size_t d = 0; d < dimension; ++d)
+                clamped[d] = std::clamp(at[d], inner.lower[d], inner.upper[d]);
+            Esc(ijk...) = Ec(ijk...) - etaAt_(Esc, ijk...) * Jc(clamped);
+        });
     }
 
 
