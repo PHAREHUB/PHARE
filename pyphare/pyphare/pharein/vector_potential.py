@@ -157,7 +157,7 @@ def curl_non_periodic(sim, ax, ay, az, atol, curl_rtol=1e-10):
     not_periodic = []
 
     for idir in range(sim.ndim):
-        if sim.boundary_types[idir] != "periodic":
+        if not sim.periodicities[idir]:
             continue
         dual, primal = _ghost_ranges(sim, layout, idir)
 
@@ -194,7 +194,7 @@ def direct_non_periodic(sim, direct, atol):
     not_periodic = []
 
     for idir in range(sim.ndim):
-        if sim.boundary_types[idir] != "periodic":
+        if not sim.periodicities[idir]:
             continue
         dual, primal = _ghost_ranges(sim, layout, idir)
 

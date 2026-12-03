@@ -35,9 +35,8 @@ public:
     // Butcher fluxes are used to accumulate fluxes over multiple stages, the corresponding buffer
     // should only contain the fluxes over one time step. The accumulation over all substeps is
     // delegated to the solver.
-    void operator()(MHDModel& model, Super::MHDStateT& state,
-                    Super::FluxT& fluxes, Super::Messenger& bc,
-                    Super::level_t& level, double const currentTime,
+    void operator()(MHDModel& model, Super::MHDStateT& state, Super::FluxT& fluxes,
+                    Super::Messenger& bc, Super::level_t& level, double const currentTime,
                     double const newTime) override
     {
         auto& state1 = this->extra_states_[0];
@@ -64,8 +63,7 @@ public:
         // where it time-interpolates at U2's own abscissa.
         double const stageTime = currentTime + 0.5 * (newTime - currentTime);
         TimeSetter{level, model, stageTime}(state2.rho, state2.rhoV, state2.Etot, state2.B);
-        bc.fillMagneticGhosts(state2.B, level, stageTime);
-        bc.fillMomentsGhosts(state2, level, stageTime);
+        bc.fillStateGhosts(state2, level, stageTime);
 
         // U2 = Euler(U2)
         euler_(model, state2, state2, fluxes, bc, level, currentTime, newTime);

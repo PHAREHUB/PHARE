@@ -24,10 +24,15 @@
 #include <SAMRAI/tbox/InputManager.h>
 #include <SAMRAI/tbox/MemoryDatabase.h>
 
+#include <limits>
+#include <stdexcept>
+
 
 #include "initializer/data_provider.hpp"
+#include "core/utilities/timestamps.hpp"
 
 #include "amr/load_balancing/load_balancer_details.hpp"
+#include "amr/load_balancing/coarsest_rebalance_check.hpp"
 
 
 namespace PHARE::amr
@@ -43,36 +48,53 @@ class Integrator
                == std::string{"auto"};
     }
 
+    // L0 is MHD if there are any MHD levels, only a hybrid L0 is ever rebalanced explicitly
+    bool static _is_hybrid_coarsest(initializer::PHAREDict const& dict)
+    {
+        return cppdict::get_value(dict, "simulation/AMR/max_mhd_level", 0) == 0;
+    }
+
 
 public:
     static constexpr std::size_t dimension = _dimension;
 
-    double advance(double dt)
+    double currentTime() const { return timeRefIntegrator_->getIntegratorTime(); }
+
+    void advanceTo(double const newTime)
     {
+        auto const t                = currentTime();
         bool rebalance_coarsest_now = _should_rebalance_now();
 
-        auto new_time = timeRefIntegrator_->advanceHierarchy(dt, rebalance_coarsest_now);
+        // pass the dt such that SAMRAI's internal time follows exactly the PHARE one.
+        timeRefIntegrator_->advanceHierarchy(core::dt_between(t, newTime), rebalance_coarsest_now);
         ++time_step_idx;
-        return new_time;
+
+        // forbid PHARE and SAMRAI's times to drift apart.
+        if (!core::reaches_target(currentTime(), newTime))
+            throw std::runtime_error(
+                "Integrator::advanceTo: SAMRAI time " + core::to_string_exact(currentTime())
+                + " did not land on the new time " + core::to_string_exact(newTime)
+                + " from t = " + core::to_string_exact(t));
     }
 
     void initialize() { timeRefIntegrator_->initializeHierarchy(); }
+
+    auto griddingAlgorithm() const { return timeRefIntegrator_->getGriddingAlgorithm(); }
 
     Integrator(PHARE::initializer::PHAREDict const& dict,
                std::shared_ptr<SAMRAI::hier::PatchHierarchy> hierarchy,
                std::shared_ptr<SAMRAI::algs::TimeRefinementLevelStrategy> timeRefLevelStrategy,
                std::shared_ptr<SAMRAI::mesh::StandardTagAndInitStrategy> tagAndInitStrategy,
                std::shared_ptr<SAMRAI::mesh::CascadePartitioner> loadBalancer, //
-               double startTime, double endTime, amr::LoadBalancerDetails const& lb_info,
-               int loadBalancerPatchId);
+               double endTime, amr::LoadBalancerDetails const& lb_info, int loadBalancerPatchId);
 
 private:
     amr::LoadBalancerDetails const lb_info_;
-    bool const is_tagging_refinement                = false;
-    int loadBalancerPatchId_                        = -1;
-    std::size_t rebalance_coarsest_auto_back_off    = 0;
-    std::size_t time_step_idx                       = 0;
-    std::size_t rebalance_coarsest_auto_back_off_by = 1;
+    bool const is_tagging_refinement = false;
+    bool const is_hybrid_coarsest    = false;
+    int loadBalancerPatchId_         = -1;
+    std::size_t time_step_idx        = 0;
+    CoarsestRebalanceCheck auto_rebalance_check_;
 
 
     std::shared_ptr<SAMRAI::algs::TimeRefinementIntegrator> timeRefIntegrator_;
@@ -103,35 +125,11 @@ private:
 
     bool tolerance_rebalance_check()
     {
-        if (rebalance_coarsest_auto_back_off == 0)
-        {
+        return auto_rebalance_check_([&] {
             PHARE_LOG_SCOPE(1, "Integrator::_should_rebalance_now::automatic");
-
-            auto workLoads       = mpi::collect(computeNonUniformWorkLoadForLevel0());
-            auto const max_value = *std::max_element(workLoads.begin(), workLoads.end());
-            for (auto& workload : workLoads)
-                workload /= max_value;
-            auto const min_value = *std::min_element(workLoads.begin(), workLoads.end());
-            assert(min_value <= 1);
-
-            if ((1 - min_value) > lb_info_.tolerance)
-            {
-                rebalance_coarsest_auto_back_off_by = lb_info_.next_rebalance;
-                rebalance_coarsest_auto_back_off    = rebalance_coarsest_auto_back_off_by;
-                return true;
-            }
-
-            rebalance_coarsest_auto_back_off_by *= lb_info_.next_rebalance_backoff_multiplier;
-            rebalance_coarsest_auto_back_off = rebalance_coarsest_auto_back_off_by;
-
-            if (rebalance_coarsest_auto_back_off > lb_info_.max_next_rebalance)
-                rebalance_coarsest_auto_back_off_by = rebalance_coarsest_auto_back_off
-                    = lb_info_.max_next_rebalance;
-        }
-
-        --rebalance_coarsest_auto_back_off;
-        return false;
-    };
+            return mpi::collect(computeNonUniformWorkLoadForLevel0());
+        });
+    }
 
     std::function<bool()> _rebalance_check;
 };
@@ -157,12 +155,13 @@ Integrator<_dimension>::Integrator(
     std::shared_ptr<SAMRAI::hier::PatchHierarchy> hierarchy,
     std::shared_ptr<SAMRAI::algs::TimeRefinementLevelStrategy> timeRefLevelStrategy,
     std::shared_ptr<SAMRAI::mesh::StandardTagAndInitStrategy> tagAndInitStrategy,
-    std::shared_ptr<SAMRAI::mesh::CascadePartitioner> loadBalancer, double startTime,
-    double endTime, amr::LoadBalancerDetails const& lb_info, int loadBalancerPatchId)
+    std::shared_ptr<SAMRAI::mesh::CascadePartitioner> loadBalancer, double endTime,
+    amr::LoadBalancerDetails const& lb_info, int loadBalancerPatchId)
     : lb_info_{lb_info}
     , is_tagging_refinement{_is_tagging_refinement(dict)}
+    , is_hybrid_coarsest{_is_hybrid_coarsest(dict)}
     , loadBalancerPatchId_{loadBalancerPatchId}
-    , rebalance_coarsest_auto_back_off{lb_info_.on_init ? 0 : lb_info_.next_rebalance}
+    , auto_rebalance_check_{lb_info_}
     , _rebalance_check{lb_info_.automatic ? std::bind(&Integrator::tolerance_rebalance_check, this)
                                           : std::bind(&Integrator::cadence_rebalance_check, this)}
 {
@@ -203,12 +202,26 @@ Integrator<_dimension>::Integrator(
         = std::make_shared<SAMRAI::tbox::MemoryDatabase>("TRIdb");
 
 
-    db->putDouble("start_time", startTime);
+    db->putDouble("start_time", 0.0);
     db->putDouble("end_time", endTime);
-    db->putInteger("max_integrator_steps", 1000000);
+
+    // PHARE never asks SAMRAI whether steps remain, so this limit must not bind. With
+    // read_on_restart, SAMRAI refuses a restart whose level-0 step count is above it.
+    db->putInteger("max_integrator_steps", std::numeric_limits<int>::max());
+
     db->putIntegerVector(
         "tag_buffer", std::vector<int>(hierarchy->getMaxNumberOfLevels(),
                                        dict["simulation"]["AMR"]["tag_buffer"].template to<int>()));
+
+    // After each substep of a refined level, SAMRAI caps the bound on the next one at grow_dt
+    // times the previous bound. SAMRAI's default is 1: the bound could then only shrink. 1e3 is
+    // large enough for the cap never to act, so that the substep follows the bound PHARE
+    // returns (MultiPhysicsIntegrator::advanceLevel) upwards as well as downwards.
+    db->putDouble("grow_dt", 1e3);
+
+    // On a restart, SAMRAI takes end_time, grow_dt, max_integrator_steps and tag_buffer from the
+    // restart file and ignores the values above, unless read_on_restart is set.
+    db->putBool("read_on_restart", true);
 
 
     timeRefIntegrator_ = std::make_shared<SAMRAI::algs::TimeRefinementIntegrator>(
@@ -218,7 +231,7 @@ Integrator<_dimension>::Integrator(
 template<std::size_t _dimension>
 bool Integrator<_dimension>::_should_rebalance_now()
 {
-    if (is_tagging_refinement and lb_info_.active)
+    if (is_tagging_refinement and is_hybrid_coarsest and lb_info_.active)
         return _rebalance_check();
 
     return false;

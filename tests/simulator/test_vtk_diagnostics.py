@@ -1,19 +1,17 @@
-#
-
-import unittest
+import glob
 import itertools
-import numpy as np
+import unittest
 from copy import deepcopy
+
+import numpy as np
 from ddt import data, ddt, unpack
 
-from pyphare import cpp
 import pyphare.pharein as ph
+from pyphare import cpp
 from pyphare.core import phare_utilities as phut
-from pyphare.simulator.simulator import startMPI
-from pyphare.simulator.simulator import Simulator
-
-from tests.simulator import SimulatorTest
+from pyphare.simulator.simulator import Simulator, startMPI
 from tests.diagnostic import dump_all_diags
+from tests.simulator import SimulatorTest
 
 # only in 2d for now
 ppc_per_dim = [100, 25, 10]
@@ -120,7 +118,7 @@ def config(sim):
         },
         alpha={
             "mass": 4,
-            "charge": 1,
+            "charge": 2,
             "density": density,
             **vvv,
             "nbr_part_per_cell": ppc,
@@ -134,7 +132,6 @@ def config(sim):
 simArgs = {
     "time_step_nbr": 1,
     "final_time": 0.001,
-    "boundary_types": "periodic",
     "cells": 40,
     "dl": 0.3,
     "diag_options": {
@@ -158,14 +155,76 @@ def permute(dic):
     ]
 
 
+def assert_vtkhdf_layout(test, path, ndim):
+    import h5py
+
+    x_times = {1: 4, 2: 2, 3: 1}[ndim]
+    with h5py.File(path, "r") as h5_file:
+        root = h5_file["VTKHDF"]
+        nsteps = int(root["Steps"].attrs["NSteps"])
+        test.assertEqual(nsteps, root["Steps/Values"].shape[0])
+
+        ilvl = 0
+        while f"Level{ilvl}/PointData/data" in root:
+            data = root[f"Level{ilvl}/PointData/data"][:]
+            boxes = root[f"Level{ilvl}/AMRBox"][:]
+            steps = root[f"Steps/Level{ilvl}"]
+            n_boxes = steps["NumberOfAMRBox"][:]
+            box_offsets = steps["AMRBoxOffset"][:]
+            data_offsets = steps["PointDataOffset/data"][:]
+            data_ends = np.append(data_offsets[1:], data.shape[0])
+
+            for step in range(nsteps):
+                step_boxes = boxes[
+                    box_offsets[step] : box_offsets[step] + n_boxes[step]
+                ]
+                test.assertTrue((step_boxes[:, 2 * ndim :] == 0).all())
+                lower = step_boxes[:, 0 : 2 * ndim : 2]
+                shapes = step_boxes[:, 1 : 2 * ndim : 2] - lower + 2
+                values = data[data_offsets[step] : data_ends[step]]
+                test.assertEqual(
+                    values.shape[0], np.prod(shapes, axis=1).sum() * x_times
+                )
+                if n_boxes[step] == 0:
+                    continue
+
+                origin = lower.min(axis=0)
+                extent = (lower + shapes).max(axis=0) - origin
+                nodes = np.full(tuple(extent) + (data.shape[1],), np.nan)
+                row = 0
+                for box_lower, shape in zip(lower, shapes):
+                    size = int(np.prod(shape))
+                    block = values[row : row + size]
+                    for copy in range(1, x_times):
+                        np.testing.assert_array_equal(
+                            values[row + copy * size : row + (copy + 1) * size], block
+                        )
+                    row += size * x_times
+
+                    block = block.reshape(tuple(shape[::-1]) + (data.shape[1],))
+                    block = np.moveaxis(
+                        block, list(range(ndim)), list(range(ndim))[::-1]
+                    )
+                    region = tuple(
+                        slice(lo - o, lo - o + n)
+                        for lo, o, n in zip(box_lower, origin, shape)
+                    )
+                    shared = ~np.isnan(nodes[region])
+                    np.testing.assert_allclose(
+                        block[shared], nodes[region][shared], atol=1e-5
+                    )
+                    nodes[region] = block
+            ilvl += 1
+
+
 @ddt
 class VTKDiagnosticsTest(SimulatorTest):
     def __init__(self, *args, **kwargs):
-        super(VTKDiagnosticsTest, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
         self.simulator = None
 
     def _run(self, ndim, interp, simInput, diag_dir="", **kwargs):
-        for key in ["cells", "dl", "boundary_types"]:
+        for key in ["cells", "dl"]:
             simInput[key] = list(phut.np_array_ify(simInput[key], ndim))
         simulation = config(self.simulation(interp_order=interp, **simInput))
         self.assertTrue(len(simulation.cells) == ndim)
@@ -176,13 +235,25 @@ class VTKDiagnosticsTest(SimulatorTest):
     @data(*permute({}))
     @unpack
     def test_dump_diags(self, ndim, interp, simInput):
-        print("test_dump_diags dim/interp:{}/{}".format(ndim, interp))
+        print(f"test_dump_diags dim/interp:{ndim}/{interp}")
 
         b0 = [[10 for i in range(ndim)], [19 for i in range(ndim)]]
         simInput["refinement_boxes"] = {"L0": {"B0": b0}}
         local_out = self._run(ndim, interp, simInput)
 
         if cpp.mpi_rank() == 0:
+            import h5py
+
+            for pop, mass, charge in [("protons", 1, 1), ("alpha", 4, 2)]:
+                for qty in ["density", "charge_density", "flux"]:
+                    file = f"{local_out}/ions_pop_{pop}_{qty}.vtkhdf"
+                    with h5py.File(file, "r") as h5_file:
+                        self.assertEqual(h5_file.attrs["pop_mass"], mass)
+                        self.assertEqual(h5_file.attrs["pop_charge"], charge)
+
+            for path in sorted(glob.glob(f"{local_out}/*.vtkhdf")):
+                assert_vtkhdf_layout(self, path, ndim)
+
             try:
                 from pyphare.pharesee.phare_vtk import plot as plot_vtk
 
@@ -190,6 +261,23 @@ class VTKDiagnosticsTest(SimulatorTest):
                 plot_vtk(local_out + "/EM_E.vtkhdf", f"E{ndim}d_interp{interp}.vtk.png")
             except ModuleNotFoundError:
                 print("WARNING: vtk python module not found - cannot make plots")
+
+    def test_level_without_patches_on_some_ranks(self):
+        ndim, interp = 2, 1
+        simInput = deepcopy(simArgs)
+        simInput["refinement_boxes"] = {"L0": {"B0": [[10] * ndim, [12] * ndim]}}
+        local_out = self._run(ndim, interp, simInput)
+
+        if cpp.mpi_rank() == 0:
+            import h5py
+
+            with h5py.File(f"{local_out}/EM_B.vtkhdf", "r") as h5_file:
+                n_boxes = h5_file["VTKHDF/Steps/Level1/NumberOfAMRBox"][:]
+            if cpp.mpi_size() > 1:
+                self.assertLess(n_boxes.max(), cpp.mpi_size())
+
+            for path in sorted(glob.glob(f"{local_out}/*.vtkhdf")):
+                assert_vtkhdf_layout(self, path, ndim)
 
 
 if __name__ == "__main__":

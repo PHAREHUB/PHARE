@@ -5,7 +5,7 @@
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "core/data/grid/gridlayoutdefs.hpp"
-#include "core/utilities/types.hpp"
+#include "core/utilities/numeric.hpp"
 
 #include "coarse_cell_round_out.hpp"
 #include "composite_field_refiner.hpp"
@@ -70,7 +70,9 @@ private:
      * With one, round out to whole coarse cells (coarse_cell_round_out.hpp), then re-clip: the
      * overlap arrives already clipped to the allocation, so rounding can push it back out. Widening
      * the gather is safe because the fill writes only still-NaN fine indices, and the fine indices
-     * rounded in share the coarse anchors, and the stencil reach, of those already gathered.
+     * rounded in share the coarse anchors, and the stencil reach, of those already gathered. Faces
+     * a rounded B copy already wrote (copiesWholeCoarseCells) are kept, so the touch-up reads
+     * same-level data wherever it exists.
      */
     static SAMRAI::hier::Box
     gatherRegion_(SAMRAI::hier::Box const& overlap,

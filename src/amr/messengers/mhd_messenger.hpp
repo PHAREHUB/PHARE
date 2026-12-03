@@ -14,11 +14,13 @@
 #include "amr/messengers/refinement_config.hpp"
 #include "amr/data/field/time_interpolate/field_linear_time_interpolate.hpp"
 #include "amr/messengers/refiner.hpp"
+#include "amr/messengers/composite_refine_patch_strategy.hpp"
 #include "amr/messengers/refiner_pool.hpp"
 #include "amr/messengers/synchronizer_pool.hpp"
 #include "amr/messengers/messenger.hpp"
 #include "amr/messengers/messenger_info.hpp"
 #include "amr/messengers/mhd_messenger_info.hpp"
+#include "amr/data/field/refine/field_refine_patch_strategy.hpp"
 #include "amr/data/field/refine/magnetic_refine_patch_strategy.hpp"
 #include "amr/data/field/field_variable_fill_pattern.hpp"
 
@@ -29,6 +31,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace PHARE
 {
@@ -51,6 +54,8 @@ namespace amr
         using GridLayoutT       = MHDModel::gridlayout_type;
         using GridT             = MHDModel::grid_type;
         using ResourcesManagerT = MHDModel::resources_manager_type;
+        using BoundaryManagerT  = MHDModel::boundary_manager_type;
+        using FieldDataT        = FieldData<GridLayoutT, GridT, core::MHDQuantity::Scalar>;
         using VectorFieldDataT  = TensorFieldData<1, GridLayoutT, GridT, core::MHDQuantity>;
 
         static constexpr auto dimension = MHDModel::dimension;
@@ -60,16 +65,16 @@ namespace amr
         static inline std::string const stratName    = "MHDModel-MHDModel";
 
         MHDMessenger(std::shared_ptr<typename MHDModel::resources_manager_type> resourcesManager,
-                     int const firstLevel, RefinementConfig const& refinementConfig = {})
+                     std::shared_ptr<BoundaryManagerT> boundaryManager, int const firstLevel,
+                     RefinementConfig const& refinementConfig = {})
             : resourcesManager_{std::move(resourcesManager)}
+            , boundaryManager_{std::move(boundaryManager)}
             , firstLevel_{firstLevel}
         {
             makeRefineOperators_(refinementConfig);
 
             // moment ghosts are primitive quantities
             resourcesManager_->registerResources(rhoOld_);
-            resourcesManager_->registerResources(Vold_);
-            resourcesManager_->registerResources(Pold_);
 
             resourcesManager_->registerResources(rhoVold_);
             resourcesManager_->registerResources(EtotOld_);
@@ -84,8 +89,6 @@ namespace amr
         void allocate(patch_t& patch, double const allocateTime) const override
         {
             resourcesManager_->allocate(rhoOld_, patch, allocateTime);
-            resourcesManager_->allocate(Vold_, patch, allocateTime);
-            resourcesManager_->allocate(Pold_, patch, allocateTime);
 
             resourcesManager_->allocate(rhoVold_, patch, allocateTime);
             resourcesManager_->allocate(EtotOld_, patch, allocateTime);
@@ -109,13 +112,7 @@ namespace amr
                     "MHDMessengerStrategy: missing magnetic field variable IDs");
             }
 
-            magneticRefinePatchStrategy_.registerIDs(*b_id);
-
-            BalgoInit.registerRefine(*b_id, *b_id, *b_id, BfieldRegridOp_,
-                                     overwriteInteriorTFfillPattern);
-
-            BregridAlgo.registerRefine(*b_id, *b_id, *b_id, BfieldRegridOp_,
-                                       overwriteInteriorTFfillPattern);
+            magneticRefinePatchStrategy_->registerIDs(*b_id);
 
             auto e_id = resourcesManager_->getID(mhdInfo->modelElectric);
 
@@ -124,9 +121,6 @@ namespace amr
                 throw std::runtime_error(
                     "MHDMessengerStrategy: missing electric field variable IDs");
             }
-
-            // EalgoPatchGhost.registerRefine(*e_id, *e_id, *e_id, EfieldRefineOp_,
-            //                                nonOverwriteInteriorTFfillPattern);
 
             // refluxing
             // we first want to coarsen the flux sum onto the coarser level
@@ -152,26 +146,10 @@ namespace amr
             }
 
 
-            // all of the fluxes fx are defined on the same faces no matter the component, so we
-            // just need a different fill pattern per direction
-            HydroXrefluxAlgo.registerCoarsen(*rho_fx_reflux_id, *rho_fx_fluxsum_id,
-                                             mhdFluxCoarseningOp_);
-            HydroXrefluxAlgo.registerCoarsen(*rhoV_fx_reflux_id, *rhoV_fx_fluxsum_id,
-                                             mhdVecFluxCoarseningOp_);
-            HydroXrefluxAlgo.registerCoarsen(*Etot_fx_reflux_id, *Etot_fx_fluxsum_id,
-                                             mhdFluxCoarseningOp_);
-
-            // we then need to refill the ghosts so that they agree with the newly refluxed
-            // cells
-            HydroXpatchGhostRefluxedAlgo.registerRefine(*rho_fx_reflux_id, *rho_fx_reflux_id,
-                                                        *rho_fx_reflux_id, mhdFluxRefineOp_,
-                                                        nonOverwriteInteriorTFfillPattern);
-            HydroXpatchGhostRefluxedAlgo.registerRefine(*rhoV_fx_reflux_id, *rhoV_fx_reflux_id,
-                                                        *rhoV_fx_reflux_id, mhdVecFluxRefineOp_,
-                                                        nonOverwriteInteriorTFfillPattern);
-            HydroXpatchGhostRefluxedAlgo.registerRefine(*Etot_fx_reflux_id, *Etot_fx_reflux_id,
-                                                        *Etot_fx_reflux_id, mhdFluxRefineOp_,
-                                                        nonOverwriteInteriorTFfillPattern);
+            // fluxes, flux sums and E of all directions share the refluxing algorithms: their
+            // factory types differ by centering
+            registerFluxReflux_(*rho_fx_reflux_id, *rhoV_fx_reflux_id, *Etot_fx_reflux_id,
+                                *rho_fx_fluxsum_id, *rhoV_fx_fluxsum_id, *Etot_fx_fluxsum_id);
 
             if constexpr (dimension >= 2)
             {
@@ -195,22 +173,8 @@ namespace amr
                         "MHDMessenger: missing flux sum variable IDs for fluxes in y direction");
                 }
 
-                HydroYrefluxAlgo.registerCoarsen(*rho_fy_reflux_id, *rho_fy_fluxsum_id,
-                                                 mhdFluxCoarseningOp_);
-                HydroYrefluxAlgo.registerCoarsen(*rhoV_fy_reflux_id, *rhoV_fy_fluxsum_id,
-                                                 mhdVecFluxCoarseningOp_);
-                HydroYrefluxAlgo.registerCoarsen(*Etot_fy_reflux_id, *Etot_fy_fluxsum_id,
-                                                 mhdFluxCoarseningOp_);
-
-                HydroYpatchGhostRefluxedAlgo.registerRefine(*rho_fy_reflux_id, *rho_fy_reflux_id,
-                                                            *rho_fy_reflux_id, mhdFluxRefineOp_,
-                                                            nonOverwriteInteriorTFfillPattern);
-                HydroYpatchGhostRefluxedAlgo.registerRefine(*rhoV_fy_reflux_id, *rhoV_fy_reflux_id,
-                                                            *rhoV_fy_reflux_id, mhdVecFluxRefineOp_,
-                                                            nonOverwriteInteriorTFfillPattern);
-                HydroYpatchGhostRefluxedAlgo.registerRefine(*Etot_fy_reflux_id, *Etot_fy_reflux_id,
-                                                            *Etot_fy_reflux_id, mhdFluxRefineOp_,
-                                                            nonOverwriteInteriorTFfillPattern);
+                registerFluxReflux_(*rho_fy_reflux_id, *rhoV_fy_reflux_id, *Etot_fy_reflux_id,
+                                    *rho_fy_fluxsum_id, *rhoV_fy_fluxsum_id, *Etot_fy_fluxsum_id);
 
                 if constexpr (dimension == 3)
                 {
@@ -235,23 +199,9 @@ namespace amr
                                                  "fluxes in z direction");
                     }
 
-                    HydroZrefluxAlgo.registerCoarsen(*rho_fz_reflux_id, *rho_fz_fluxsum_id,
-                                                     mhdFluxCoarseningOp_);
-                    HydroZrefluxAlgo.registerCoarsen(*rhoV_fz_reflux_id, *rhoV_fz_fluxsum_id,
-                                                     mhdVecFluxCoarseningOp_);
-                    HydroZrefluxAlgo.registerCoarsen(*Etot_fz_reflux_id, *Etot_fz_fluxsum_id,
-                                                     mhdFluxCoarseningOp_);
-
-
-                    HydroZpatchGhostRefluxedAlgo.registerRefine(
-                        *rho_fz_reflux_id, *rho_fz_reflux_id, *rho_fz_reflux_id, mhdFluxRefineOp_,
-                        nonOverwriteInteriorTFfillPattern);
-                    HydroZpatchGhostRefluxedAlgo.registerRefine(
-                        *rhoV_fz_reflux_id, *rhoV_fz_reflux_id, *rhoV_fz_reflux_id,
-                        mhdVecFluxRefineOp_, nonOverwriteInteriorTFfillPattern);
-                    HydroZpatchGhostRefluxedAlgo.registerRefine(
-                        *Etot_fz_reflux_id, *Etot_fz_reflux_id, *Etot_fz_reflux_id,
-                        mhdFluxRefineOp_, nonOverwriteInteriorTFfillPattern);
+                    registerFluxReflux_(*rho_fz_reflux_id, *rhoV_fz_reflux_id, *Etot_fz_reflux_id,
+                                        *rho_fz_fluxsum_id, *rhoV_fz_fluxsum_id,
+                                        *Etot_fz_fluxsum_id);
                 }
             }
 
@@ -265,9 +215,9 @@ namespace amr
                     "MHDMessenger: missing electric refluxing field variable IDs");
             }
 
-            ErefluxAlgo.registerCoarsen(*e_reflux_id, *e_fluxsum_id, electricFieldCoarseningOp_);
+            refluxAlgo_.registerCoarsen(*e_reflux_id, *e_fluxsum_id, electricFieldCoarseningOp_);
 
-            EpatchGhostRefluxedAlgo.registerRefine(*e_reflux_id, *e_reflux_id, *e_reflux_id,
+            patchGhostRefluxedAlgo_.registerRefine(*e_reflux_id, *e_reflux_id, *e_reflux_id,
                                                    EfieldRefineOp_,
                                                    nonOverwriteInteriorTFfillPattern);
 
@@ -279,59 +229,42 @@ namespace amr
 
         void registerLevel(hierarchy_ptr const& hierarchy, int const levelNumber) override
         {
-            auto const level = hierarchy->getPatchLevel(levelNumber);
+            // the level is new: drop the schedules of the level it replaces, rebuild same-level
+            sameLevelBuiltOn_.erase(levelNumber);
+            interLevelBuiltOn_.erase(levelNumber);
+            removeInterLevelSchedules_(levelNumber);
+            buildSameLevelSchedules_(hierarchy, levelNumber);
+            sameLevelBuiltOn_[levelNumber] = levelsOf_(hierarchy, levelNumber, levelNumber);
 
-            // magPatchGhostsRefineSchedules[levelNumber]
-            //     = BalgoPatchGhost.createSchedule(level, &magneticRefinePatchStrategy_);
+            // inter-level schedules read the coarser levels, which may still be replaced before
+            // the hierarchy settles (e.g. a level-0 rebalance), so onHierarchyChanged builds them
+        }
 
-            // elecPatchGhostsRefineSchedules[levelNumber] = EalgoPatchGhost.createSchedule(level);
 
-            EpatchGhostRefluxedSchedules[levelNumber]
-                = EpatchGhostRefluxedAlgo.createSchedule(level);
-            HydroXpatchGhostRefluxedSchedules[levelNumber]
-                = HydroXpatchGhostRefluxedAlgo.createSchedule(level);
-            HydroYpatchGhostRefluxedSchedules[levelNumber]
-                = HydroYpatchGhostRefluxedAlgo.createSchedule(level);
-            HydroZpatchGhostRefluxedSchedules[levelNumber]
-                = HydroZpatchGhostRefluxedAlgo.createSchedule(level);
 
-            elecGhostsRefiners_.registerLevel(hierarchy, level);
-
-            rhoGhostsRefiners_.registerLevel(hierarchy, level);
-            // velGhostsRefiners_.registerLevel(hierarchy, level);
-            // pressureGhostsRefiners_.registerLevel(hierarchy, level);
-
-            momentumGhostsRefiners_.registerLevel(hierarchy, level);
-            totalEnergyGhostsRefiners_.registerLevel(hierarchy, level);
-
-            magFluxesXGhostRefiners_.registerLevel(hierarchy, level);
-            magFluxesYGhostRefiners_.registerLevel(hierarchy, level);
-            magFluxesZGhostRefiners_.registerLevel(hierarchy, level);
-
-            magGhostsRefiners_.registerLevel(hierarchy, level);
-            magMaxRefiners_.registerLevel(hierarchy, level);
-            magMaxModelRefiners_.registerLevel(hierarchy, level);
-
-            if (levelNumber != rootLevelNumber)
+        // Rebuilds the schedules of levelNumber that were built from a level since replaced.
+        // Building a schedule is MPI-collective: all ranks take the same branches, because
+        // SAMRAI replaces a level on all ranks at once.
+        void onHierarchyChanged(hierarchy_ptr const& hierarchy, int const levelNumber) override
+        {
+            if (!builtOnCurrentLevels_(sameLevelBuiltOn_, hierarchy, levelNumber, levelNumber))
             {
-                // refluxing
-                auto const& coarseLevel       = hierarchy->getPatchLevel(levelNumber - 1);
-                ErefluxSchedules[levelNumber] = ErefluxAlgo.createSchedule(coarseLevel, level);
-                HydroXrefluxSchedules[levelNumber]
-                    = HydroXrefluxAlgo.createSchedule(coarseLevel, level);
-                HydroYrefluxSchedules[levelNumber]
-                    = HydroYrefluxAlgo.createSchedule(coarseLevel, level);
-                HydroZrefluxSchedules[levelNumber]
-                    = HydroZrefluxAlgo.createSchedule(coarseLevel, level);
-
-                // refinement
-                magInitRefineSchedules[levelNumber] = BalgoInit.createSchedule(
-                    level, nullptr, levelNumber - 1, hierarchy, &magneticRefinePatchStrategy_);
-
-                densityInitRefiners_.registerLevel(hierarchy, level);
-                momentumInitRefiners_.registerLevel(hierarchy, level);
-                totalEnergyInitRefiners_.registerLevel(hierarchy, level);
+                buildSameLevelSchedules_(hierarchy, levelNumber);
+                sameLevelBuiltOn_[levelNumber] = levelsOf_(hierarchy, levelNumber, levelNumber);
             }
+
+            if (levelNumber != rootLevelNumber
+                and !builtOnCurrentLevels_(interLevelBuiltOn_, hierarchy, rootLevelNumber,
+                                           levelNumber))
+            {
+                interLevelBuiltOn_.erase(levelNumber);
+                removeInterLevelSchedules_(levelNumber);
+                buildInterLevelSchedules_(hierarchy, levelNumber);
+                interLevelBuiltOn_[levelNumber]
+                    = levelsOf_(hierarchy, rootLevelNumber, levelNumber);
+            }
+
+            refillGhostsAtInitTime_(hierarchy, levelNumber);
         }
 
 
@@ -342,17 +275,9 @@ namespace amr
             auto& mhdModel = static_cast<MHDModel&>(model);
             auto level     = hierarchy->getPatchLevel(levelNumber);
 
-            bool isRegriddingL0 = levelNumber == 0 and oldLevel;
+            stateInitRefiners_.regrid(hierarchy, levelNumber, oldLevel, initDataTime);
 
-            magneticRegriding_(hierarchy, level, oldLevel, initDataTime);
-            magMaxModelRefiners_.fill(mhdModel.state.B, level->getLevelNumber(), initDataTime);
-
-            densityInitRefiners_.regrid(hierarchy, levelNumber, oldLevel, initDataTime);
-            momentumInitRefiners_.regrid(hierarchy, levelNumber, oldLevel, initDataTime);
-            totalEnergyInitRefiners_.regrid(hierarchy, levelNumber, oldLevel, initDataTime);
-
-            // magPatchGhostsRefineSchedules[levelNumber]->fillData(initDataTime);
-            // elecPatchGhostsRefineSchedules[levelNumber]->fillData(initDataTime);
+            fillGhostsAtInitTime_(mhdModel, *level, initDataTime);
         }
 
 
@@ -370,16 +295,16 @@ namespace amr
             return std::make_unique<MHDMessengerInfo>();
         }
 
-        void initLevel(IPhysicalModel& model, level_t& level, double const initDataTime) override
+        void initLevel(hierarchy_ptr const& hierarchy, IPhysicalModel& model, level_t& level,
+                       double const initDataTime) override
         {
-            auto levelNumber = level.getLevelNumber();
+            auto& mhdModel      = static_cast<MHDModel&>(model);
+            auto const levelPtr = hierarchy->getPatchLevel(level.getLevelNumber());
 
-            auto& mhdModel = static_cast<MHDModel&>(model);
+            // init-only schedules are used once, so they are built at fill time, not stored
+            stateInitRefiners_.fillTransient(hierarchy, levelPtr, initDataTime);
 
-            magInitRefineSchedules[levelNumber]->fillData(initDataTime);
-            densityInitRefiners_.fill(levelNumber, initDataTime);
-            momentumInitRefiners_.fill(levelNumber, initDataTime);
-            totalEnergyInitRefiners_.fill(levelNumber, initDataTime);
+            fillGhostsAtInitTime_(mhdModel, level, initDataTime);
         }
 
         void firstStep(IPhysicalModel& model, level_t& level, double const currentTime,
@@ -397,20 +322,15 @@ namespace amr
             for (auto& patch : level)
             {
                 auto dataOnPatch = resourcesManager_->setOnPatch(
-                    *patch, mhdModel.state.rho, mhdModel.state.V, mhdModel.state.P,
-                    mhdModel.state.rhoV, mhdModel.state.Etot, mhdModel.state.B, rhoOld_, Vold_,
-                    Pold_, rhoVold_, EtotOld_, Bold_);
+                    *patch, mhdModel.state.rho, mhdModel.state.rhoV, mhdModel.state.Etot,
+                    mhdModel.state.B, rhoOld_, rhoVold_, EtotOld_, Bold_);
 
                 resourcesManager_->setTime(rhoOld_, *patch, currentTime);
-                resourcesManager_->setTime(Vold_, *patch, currentTime);
-                resourcesManager_->setTime(Pold_, *patch, currentTime);
                 resourcesManager_->setTime(rhoVold_, *patch, currentTime);
                 resourcesManager_->setTime(EtotOld_, *patch, currentTime);
                 resourcesManager_->setTime(Bold_, *patch, currentTime);
 
                 rhoOld_.copyData(mhdModel.state.rho);
-                Vold_.copyData(mhdModel.state.V);
-                Pold_.copyData(mhdModel.state.P);
                 rhoVold_.copyData(mhdModel.state.rhoV);
                 EtotOld_.copyData(mhdModel.state.Etot);
                 Bold_.copyData(mhdModel.state.B);
@@ -419,6 +339,17 @@ namespace amr
 
         void fillRootGhosts(IPhysicalModel& model, level_t& level, double const initDataTime) final
         {
+            auto& mhdModel = static_cast<MHDModel&>(model);
+            fillStateGhosts(mhdModel.state, level, initDataTime);
+
+            // A face on a periodic boundary is initialised twice, at x=0 and at x=L, and the two
+            // values can differ in the last bits: make every patch holding it agree once, before
+            // anything reads B. This must follow the ghost fill: the max is taken over whole ghost
+            // overlaps, so ghosts still holding initializer values would leak into the interior.
+            magMaxRefiners_.fill(mhdModel.state.B, level.getLevelNumber(), initDataTime);
+
+            // set the old data now: finer levels interpolate their ghosts in time from it
+            prepareStep(model, level, initDataTime);
         }
 
         void synchronize(level_t& level) final {}
@@ -426,15 +357,8 @@ namespace amr
         void reflux(int const coarserLevelNumber, int const fineLevelNumber,
                     double const syncTime) override
         {
-            ErefluxSchedules[fineLevelNumber]->coarsenData();
-            HydroXrefluxSchedules[fineLevelNumber]->coarsenData();
-            HydroYrefluxSchedules[fineLevelNumber]->coarsenData();
-            HydroZrefluxSchedules[fineLevelNumber]->coarsenData();
-
-            EpatchGhostRefluxedSchedules[coarserLevelNumber]->fillData(syncTime);
-            HydroXpatchGhostRefluxedSchedules[coarserLevelNumber]->fillData(syncTime);
-            HydroYpatchGhostRefluxedSchedules[coarserLevelNumber]->fillData(syncTime);
-            HydroZpatchGhostRefluxedSchedules[coarserLevelNumber]->fillData(syncTime);
+            refluxSchedules_.at(fineLevelNumber)->coarsenData();
+            patchGhostRefluxedSchedules_.at(coarserLevelNumber)->fillData(syncTime);
         }
 
         void postSynchronize(IPhysicalModel& model, level_t& level, double const time) override
@@ -444,32 +368,18 @@ namespace amr
             // quantities, the ghosts are filled in the end of the euler step anyways.
         }
 
-        void fillMomentsGhosts(MHDStateT& state, level_t const& level, double const fillTime)
+        // Fills the ghosts of the conserved state (B, rho, rhoV, Etot).
+        void fillStateGhosts(MHDStateT& state, level_t const& level, double const fillTime)
         {
+            PHARE_LOG_SCOPE(3, "MHDMessenger::fillStateGhosts");
+
+            auto const levelNumber = level.getLevelNumber();
+
+            setNaNsOnVecfieldGhosts(state.B, level);
             setNaNsOnFieldGhosts(state.rho, level);
             setNaNsOnVecfieldGhosts(state.rhoV, level);
             setNaNsOnFieldGhosts(state.Etot, level);
-            rhoGhostsRefiners_.fill(state.rho, level.getLevelNumber(), fillTime);
-            momentumGhostsRefiners_.fill(state.rhoV, level.getLevelNumber(), fillTime);
-            totalEnergyGhostsRefiners_.fill(state.Etot, level.getLevelNumber(), fillTime);
-        }
-
-        void fillMagneticFluxesXGhosts(VecFieldT& Fx_B, level_t const& level, double const fillTime)
-        {
-            setNaNsOnVecfieldGhosts(Fx_B, level);
-            magFluxesXGhostRefiners_.fill(Fx_B, level.getLevelNumber(), fillTime);
-        }
-
-        void fillMagneticFluxesYGhosts(VecFieldT& Fy_B, level_t const& level, double const fillTime)
-        {
-            setNaNsOnVecfieldGhosts(Fy_B, level);
-            magFluxesYGhostRefiners_.fill(Fy_B, level.getLevelNumber(), fillTime);
-        }
-
-        void fillMagneticFluxesZGhosts(VecFieldT& Fz_B, level_t const& level, double const fillTime)
-        {
-            setNaNsOnVecfieldGhosts(Fz_B, level);
-            magFluxesZGhostRefiners_.fill(Fz_B, level.getLevelNumber(), fillTime);
+            stateGhostsRefiners_.fillByKey(state.B.name(), levelNumber, fillTime);
         }
 
         void fillElectricGhosts(VecFieldT& E, level_t const& level, double const fillTime)
@@ -478,20 +388,106 @@ namespace amr
             elecGhostsRefiners_.fill(E, level.getLevelNumber(), fillTime);
         }
 
-        void fillMagneticGhosts(VecFieldT& B, level_t const& level, double const fillTime)
-        {
-            PHARE_LOG_SCOPE(3, "MHDMessenger::fillMagneticGhosts");
-
-            setNaNsOnVecfieldGhosts(B, level);
-            magGhostsRefiners_.fill(B, level.getLevelNumber(), fillTime);
-            magMaxRefiners_.fill(B, level.getLevelNumber(), fillTime);
-        }
-
         std::string name() override { return stratName; }
 
 
 
     private:
+        void buildSameLevelSchedules_(hierarchy_ptr const& hierarchy, int const levelNumber)
+        {
+            auto const level = hierarchy->getPatchLevel(levelNumber);
+
+            auto& patchGhostRefluxed = patchGhostRefluxedSchedules_[levelNumber];
+            patchGhostRefluxed       = patchGhostRefluxedAlgo_.createSchedule(level);
+
+            // on the root level there is no coarser source, so these are same-level schedules
+            if (levelNumber == rootLevelNumber)
+            {
+                forEachGhostFieldPool_([&](auto& pool) { pool.registerLevel(hierarchy, level); });
+            }
+            if (levelNumber == rootLevelNumber)
+                magMaxRefiners_.registerLevel(hierarchy, level);
+        }
+
+
+
+        void buildInterLevelSchedules_(hierarchy_ptr const& hierarchy, int const levelNumber)
+        {
+            auto const level = hierarchy->getPatchLevel(levelNumber);
+
+            forEachGhostFieldPool_([&](auto& pool) { pool.registerLevel(hierarchy, level); });
+
+            // refluxing
+            auto const& coarseLevel       = hierarchy->getPatchLevel(levelNumber - 1);
+            refluxSchedules_[levelNumber] = refluxAlgo_.createSchedule(coarseLevel, level);
+        }
+
+
+
+        // the levels lo..hi of the hierarchy, recorded against the schedules built from them
+        static auto levelsOf_(hierarchy_ptr const& hierarchy, int const lo, int const hi)
+        {
+            std::vector<std::weak_ptr<level_t>> levels;
+            for (auto ilvl = lo; ilvl <= hi; ++ilvl)
+                levels.emplace_back(hierarchy->getPatchLevel(ilvl));
+            return levels;
+        }
+
+        // whether the schedules of level hi were built against the current levels lo..hi
+        static bool builtOnCurrentLevels_(auto const& builtOn, hierarchy_ptr const& hierarchy,
+                                          int const lo, int const hi)
+        {
+            auto const it = builtOn.find(hi);
+            if (it == builtOn.end())
+                return false;
+            for (auto ilvl = lo; ilvl <= hi; ++ilvl)
+                if (it->second[ilvl - lo].lock() != hierarchy->getPatchLevel(ilvl))
+                    return false;
+            return true;
+        }
+
+        template<typename Fn>
+        void forEachGhostFieldPool_(Fn&& fn)
+        {
+            fn(elecGhostsRefiners_);
+            fn(stateGhostsRefiners_);
+        }
+
+        void removeInterLevelSchedules_(int const levelNumber)
+        {
+            forEachGhostFieldPool_([&](auto& pool) { pool.removeLevel(levelNumber); });
+            refluxSchedules_.erase(levelNumber);
+        }
+
+        // The init and regrid schedules interpolate in space only and read the coarser levels at
+        // their latest time. A level made partway through a coarser step thus gets ghosts from
+        // coarser data ahead of its own time. Its ghosts are refilled with time interpolation, as
+        // in a step, by onHierarchyChanged once the schedules for it are built. The root level
+        // has no coarser level, so only its old data is set.
+        void fillGhostsAtInitTime_(MHDModel& model, level_t& level, double const initDataTime)
+        {
+            if (level.getLevelNumber() == rootLevelNumber)
+                prepareStep(model, level, initDataTime);
+            else
+                pendingGhostRefills_[level.getLevelNumber()] = {&model, initDataTime};
+        }
+
+        // After the refill, the level's old data is set to its init time: finer levels
+        // interpolate their own ghosts in time from it.
+        void refillGhostsAtInitTime_(hierarchy_ptr const& hierarchy, int const levelNumber)
+        {
+            auto const pending = pendingGhostRefills_.find(levelNumber);
+            if (pending == pendingGhostRefills_.end())
+                return;
+
+            auto const [model, initDataTime] = pending->second;
+            pendingGhostRefills_.erase(pending);
+
+            auto& level = *hierarchy->getPatchLevel(levelNumber);
+            fillStateGhosts(model->state, level, initDataTime);
+            prepareStep(*model, level, initDataTime);
+        }
+
         // Select the field-refinement operators once at construction. The composite runtime
         // kernels are built from the configured order.
         void makeRefineOperators_(RefinementConfig const& config)
@@ -526,80 +522,69 @@ namespace amr
             // refine on regrid, the post regrid state is not up to date (in our case it will be nan
             // since we nan-initialise) and thus is is better to rely on static refinement, which
             // uses the state after computation of CT.
-            elecGhostsRefiners_.addStaticRefiners(info->ghostElectric, EfieldRefineOp_,
-                                                  info->ghostElectric,
-                                                  nonOverwriteInteriorTFfillPattern);
+            // The refiners for the electric field only serve for filling ghosts at physical
+            // boundaries.
+            registerGhostRefinePatchStrategies_(elecPatchStrats, info->ghostElectric);
+            for (std::size_t i = 0; i < info->ghostElectric.size(); ++i)
+                elecGhostsRefiners_.addStaticRefiner(info->ghostElectric[i], nullptr,
+                                                     info->ghostElectric[i], noOverlapFillPattern,
+                                                     elecPatchStrats[i]);
 
-            rhoGhostsRefiners_.addTimeRefiners(info->ghostDensity, info->modelDensity,
-                                               rhoOld_.name(), mhdFieldRefineOp_, fieldTimeOp_,
-                                               nonOverwriteFieldFillPattern);
+            // each quantity keeps its own patch strategy, so that the physical-boundary ghosts
+            // are filled by its boundary condition; a state's strategies are combined below
+            registerGhostRefinePatchStrategies_(rhoPatchStrats, info->ghostDensity);
+            registerGhostRefinePatchStrategies_(momentumPatchStrats, info->ghostMomentum);
+            registerGhostRefinePatchStrategies_(totalEnergyPatchStrats, info->ghostTotalEnergy);
 
+            // the strategy is per quantity, not per refiner: each one registers the ids of its
+            // quantity, and the strategies of a state are combined into its refiner below
+            registerGhostRefinePatchStrategies_(magPatchStrats, info->ghostMagnetic);
 
-            // velGhostsRefiners_.addTimeRefiners(info->ghostVelocity, info->modelVelocity,
-            //                                    Vold_.name(), mhdVecFieldRefineOp_,
-            //                                    vecFieldTimeOp_,
-            //                                    nonOverwriteInteriorTFfillPattern);
-            //
-            // pressureGhostsRefiners_.addTimeRefiners(info->ghostPressure, info->modelPressure,
-            //                                         Pold_.name(), mhdFieldRefineOp_,
-            //                                         fieldTimeOp_, nonOverwriteFieldFillPattern);
+            // the i-th entry of each ghost list belongs to the same state
+            auto const nStates = info->ghostMagnetic.size();
+            if (info->ghostDensity.size() != nStates or info->ghostMomentum.size() != nStates
+                or info->ghostTotalEnergy.size() != nStates)
+                throw std::runtime_error("MHDMessenger: ghost state lists differ in size");
 
-            momentumGhostsRefiners_.addTimeRefiners(
-                info->ghostMomentum, info->modelMomentum, rhoVold_.name(), mhdVecFieldRefineOp_,
-                vecFieldTimeOp_, nonOverwriteInteriorTFfillPattern);
-
-            totalEnergyGhostsRefiners_.addTimeRefiners(
-                info->ghostTotalEnergy, info->modelTotalEnergy, EtotOld_.name(), mhdFieldRefineOp_,
-                fieldTimeOp_, nonOverwriteFieldFillPattern);
-
-            magFluxesXGhostRefiners_.addStaticRefiners(
-                info->ghostMagneticFluxesX, mhdVecFluxRefineOp_, info->ghostMagneticFluxesX,
-                nonOverwriteInteriorTFfillPattern);
-
-            magFluxesYGhostRefiners_.addStaticRefiners(
-                info->ghostMagneticFluxesY, mhdVecFluxRefineOp_, info->ghostMagneticFluxesY,
-                nonOverwriteInteriorTFfillPattern);
-
-            magFluxesZGhostRefiners_.addStaticRefiners(
-                info->ghostMagneticFluxesZ, mhdVecFluxRefineOp_, info->ghostMagneticFluxesZ,
-                nonOverwriteInteriorTFfillPattern);
-
-            // we need a separate patch strategy for each refiner so that each one can register
-            // their required ids
-            magneticPatchStratPerGhostRefiner_ = [&]() {
-                std::vector<std::shared_ptr<MagneticRefinePatchStrategy<VectorFieldDataT>>>
-                    result;
-
-                result.reserve(info->ghostMagnetic.size());
-
-                for (auto const& key : info->ghostMagnetic)
-                {
-                    auto&& [id] = resourcesManager_->getIDsList(key);
-
-                    auto patch_strat
-                        = std::make_shared<MagneticRefinePatchStrategy<VectorFieldDataT>>();
-
-                    patch_strat->registerIDs(id);
-
-                    result.push_back(patch_strat);
-                }
-                return result;
-            }();
-
-            for (size_t i = 0; i < info->ghostMagnetic.size(); ++i)
+            for (std::size_t i = 0; i < nStates; ++i)
             {
-                magGhostsRefiners_.addTimeRefiner(
-                    info->ghostMagnetic[i], info->modelMagnetic, Bold_.name(), BfieldRegridOp_,
-                    vecFieldTimeOp_, info->ghostMagnetic[i], nonOverwriteInteriorTFfillPattern,
-                    magneticPatchStratPerGhostRefiner_[i]);
-
-                magMaxRefiners_.addStaticRefiner(
-                    info->ghostMagnetic[i], info->ghostMagnetic[i], nullptr, info->ghostMagnetic[i],
-                    std::make_shared<
-                        TensorFieldGhostInterpOverlapFillPattern<GridLayoutT, /*rank_=*/1>>());
+                stateGhostsRefiners_.addRefiner(
+                    info->ghostMagnetic[i],
+                    {{.dst         = info->ghostMagnetic[i],
+                      .src         = info->ghostMagnetic[i],
+                      .told        = Bold_.name(),
+                      .tnew        = info->modelMagnetic,
+                      .refineOp    = BfieldRegridOp_,
+                      .timeOp      = vecFieldTimeOp_,
+                      .fillPattern = nonOverwriteInteriorTFfillPattern},
+                     {.dst         = info->ghostDensity[i],
+                      .src         = info->ghostDensity[i],
+                      .told        = rhoOld_.name(),
+                      .tnew        = info->modelDensity,
+                      .refineOp    = mhdFieldRefineOp_,
+                      .timeOp      = fieldTimeOp_,
+                      .fillPattern = nonOverwriteFieldFillPattern},
+                     {.dst         = info->ghostMomentum[i],
+                      .src         = info->ghostMomentum[i],
+                      .told        = rhoVold_.name(),
+                      .tnew        = info->modelMomentum,
+                      .refineOp    = mhdVecFieldRefineOp_,
+                      .timeOp      = vecFieldTimeOp_,
+                      .fillPattern = nonOverwriteInteriorTFfillPattern},
+                     {.dst         = info->ghostTotalEnergy[i],
+                      .src         = info->ghostTotalEnergy[i],
+                      .told        = EtotOld_.name(),
+                      .tnew        = info->modelTotalEnergy,
+                      .refineOp    = mhdFieldRefineOp_,
+                      .timeOp      = fieldTimeOp_,
+                      .fillPattern = nonOverwriteFieldFillPattern}},
+                    std::make_shared<CompositeRefinePatchStrategy>(
+                        std::vector<CompositeRefinePatchStrategy::strategy_ptr>{
+                            magPatchStrats[i], rhoPatchStrats[i], momentumPatchStrats[i],
+                            totalEnergyPatchStrats[i]}));
             }
 
-            magMaxModelRefiners_.addStaticRefiner(
+            magMaxRefiners_.addStaticRefiner(
                 info->modelMagnetic, info->modelMagnetic, nullptr, info->modelMagnetic,
                 std::make_shared<
                     TensorFieldGhostInterpOverlapFillPattern<GridLayoutT, /*rank_=*/1>>());
@@ -608,30 +593,85 @@ namespace amr
 
 
 
+        // registers the reflux of the fluxes of one direction, and the refill of their ghosts so
+        // that they agree with the newly refluxed cells (both run in reflux)
+        void registerFluxReflux_(int const rho, int const rhoV, int const Etot, int const rhoSum,
+                                 int const rhoVSum, int const EtotSum)
+        {
+            refluxAlgo_.registerCoarsen(rho, rhoSum, mhdFluxCoarseningOp_);
+            refluxAlgo_.registerCoarsen(rhoV, rhoVSum, mhdVecFluxCoarseningOp_);
+            refluxAlgo_.registerCoarsen(Etot, EtotSum, mhdFluxCoarseningOp_);
+
+            patchGhostRefluxedAlgo_.registerRefine(rho, rho, rho, mhdFluxRefineOp_,
+                                                   nonOverwriteInteriorTFfillPattern);
+            patchGhostRefluxedAlgo_.registerRefine(rhoV, rhoV, rhoV, mhdVecFluxRefineOp_,
+                                                   nonOverwriteInteriorTFfillPattern);
+            patchGhostRefluxedAlgo_.registerRefine(Etot, Etot, Etot, mhdFluxRefineOp_,
+                                                   nonOverwriteInteriorTFfillPattern);
+        }
+
+
+
+
+        /**
+         * @brief Register a list of refine patch strategy pointers corresponding to a list of
+         * keys.
+         *
+         * @tparam RefinePatchStrategyT type inheriting from SAMRAI's `RefinePatchStrategy`
+         * @param patchStrategies the list of refine patch strategy pointers.
+         * @param keys the list of keys.
+         */
+        template<typename RefinePatchStrategyT>
+        void registerGhostRefinePatchStrategies_(
+            std::vector<std::shared_ptr<RefinePatchStrategyT>>& patchStrategies,
+            std::vector<std::string> const& keys)
+        {
+            patchStrategies.clear(); // registerQuantities must be idempotent
+            patchStrategies.reserve(keys.size());
+            for (auto const& key : keys)
+            {
+                auto&& [id]     = resourcesManager_->getIDsList(key);
+                auto patchStrat = std::make_shared<RefinePatchStrategyT>(*boundaryManager_);
+                patchStrat->registerIDs(id);
+                patchStrategies.push_back(patchStrat);
+            }
+        }
+
+
         // should this use conservative quantities ? When should we do the initial conversion ?
         // Maybe mhd_init
         void registerInitComms_(std::unique_ptr<MHDMessengerInfo> const& info)
         {
-            densityInitRefiners_.addStaticRefiners(info->initDensity, mhdFieldRefineOp_,
-                                                   info->initDensity);
+            // The model state's moment strategies (index 0 of each ghost-strategy list:
+            // ghostX[0] == modelX == initX) fill the physical-boundary ghosts of a new or
+            // regridded level, so that it carries valid moment ghosts before its first flux.
+            // Moments keep the default fill pattern, which overwrites the interior: a new or
+            // regridded level must have its interior filled.
+            std::vector<CompositeRefinePatchStrategy::strategy_ptr> strategies{
+                magneticRefinePatchStrategy_};
+            if (!rhoPatchStrats.empty())
+                strategies.push_back(rhoPatchStrats.front());
+            if (!momentumPatchStrats.empty())
+                strategies.push_back(momentumPatchStrats.front());
+            if (!totalEnergyPatchStrats.empty())
+                strategies.push_back(totalEnergyPatchStrats.front());
 
-            momentumInitRefiners_.addStaticRefiners(info->initMomentum, mhdVecFieldRefineOp_,
-                                                    info->initMomentum);
+            std::vector<RefineItem> items{{.dst         = info->modelMagnetic,
+                                           .src         = info->modelMagnetic,
+                                           .refineOp    = BfieldRegridOp_,
+                                           .fillPattern = overwriteInteriorTFfillPattern}};
+            for (auto const& rho : info->initDensity)
+                items.push_back({.dst = rho, .src = rho, .refineOp = mhdFieldRefineOp_});
+            for (auto const& rhoV : info->initMomentum)
+                items.push_back({.dst = rhoV, .src = rhoV, .refineOp = mhdVecFieldRefineOp_});
+            for (auto const& Etot : info->initTotalEnergy)
+                items.push_back({.dst = Etot, .src = Etot, .refineOp = mhdFieldRefineOp_});
 
-            totalEnergyInitRefiners_.addStaticRefiners(info->initTotalEnergy, mhdFieldRefineOp_,
-                                                       info->initTotalEnergy);
+            stateInitRefiners_.addRefiner(
+                info->modelMagnetic, items,
+                std::make_shared<CompositeRefinePatchStrategy>(std::move(strategies)));
         }
 
-
-        void magneticRegriding_(hierarchy_ptr const& hierarchy, level_ptr const& level,
-                                level_ptr const& oldLevel, double const initDataTime)
-        {
-            auto magSchedule = BregridAlgo.createSchedule(
-                level, oldLevel, level->getNextCoarserHierarchyLevelNumber(), hierarchy,
-                &magneticRefinePatchStrategy_);
-
-            magSchedule->fillData(initDataTime);
-        }
 
         /** * @brief setNaNsFieldOnGhosts sets NaNs on the ghost nodes of the field
          *
@@ -664,8 +704,6 @@ namespace amr
 
 
         FieldT rhoOld_{stratName + "rhoOld", core::MHDQuantity::Scalar::rho};
-        VecFieldT Vold_{stratName + "Vold", core::MHDQuantity::Vector::V};
-        FieldT Pold_{stratName + "Pold", core::MHDQuantity::Scalar::P};
 
         VecFieldT rhoVold_{stratName + "rhoVold", core::MHDQuantity::Vector::rhoV};
         FieldT EtotOld_{stratName + "EtotOld", core::MHDQuantity::Scalar::Etot};
@@ -673,68 +711,47 @@ namespace amr
         VecFieldT Bold_{stratName + "Bold", core::MHDQuantity::Vector::B};
 
 
-        using rm_t = typename MHDModel::resources_manager_type;
+        using rm_t = MHDModel::resources_manager_type;
         std::shared_ptr<typename MHDModel::resources_manager_type> resourcesManager_;
+        std::shared_ptr<BoundaryManagerT> boundaryManager_;
         int const firstLevel_;
 
         using InitRefinerPool             = RefinerPool<rm_t, RefinerType::InitField>;
         using GhostRefinerPool            = RefinerPool<rm_t, RefinerType::GhostField>;
+        using PatchGhostRefinerPool       = RefinerPool<rm_t, RefinerType::PatchGhostField>;
         using InitDomPartRefinerPool      = RefinerPool<rm_t, RefinerType::InitInteriorPart>;
         using VecFieldGhostMaxRefinerPool = RefinerPool<rm_t, RefinerType::PatchVecFieldBorderMax>;
 
 
-        SAMRAI::xfer::RefineAlgorithm BalgoPatchGhost; //
-        SAMRAI::xfer::RefineAlgorithm BalgoInit;
-        SAMRAI::xfer::RefineAlgorithm BregridAlgo;
-        SAMRAI::xfer::RefineAlgorithm EalgoPatchGhost; //
-        std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> magInitRefineSchedules;
-        std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> magGhostsRefineSchedules; //
-        std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>>
-            magPatchGhostsRefineSchedules; //
-        std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> elecPatchGhostsRefineSchedules;
-        std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>>
-            magSharedNodeRefineSchedules; //
+        // coarsens the flux sums and E onto the coarser level, then refills their patch ghosts
+        SAMRAI::xfer::CoarsenAlgorithm refluxAlgo_{SAMRAI::tbox::Dimension{dimension}};
+        SAMRAI::xfer::RefineAlgorithm patchGhostRefluxedAlgo_;
+        std::map<int, std::shared_ptr<SAMRAI::xfer::CoarsenSchedule>> refluxSchedules_;
+        std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> patchGhostRefluxedSchedules_;
 
-        SAMRAI::xfer::CoarsenAlgorithm ErefluxAlgo{SAMRAI::tbox::Dimension{dimension}};
-        SAMRAI::xfer::CoarsenAlgorithm HydroXrefluxAlgo{SAMRAI::tbox::Dimension{dimension}};
-        SAMRAI::xfer::CoarsenAlgorithm HydroYrefluxAlgo{SAMRAI::tbox::Dimension{dimension}};
-        SAMRAI::xfer::CoarsenAlgorithm HydroZrefluxAlgo{SAMRAI::tbox::Dimension{dimension}};
+        // Level objects each level's schedules were built against: {L} for same-level schedules,
+        // [root, L] for inter-level ones (coarse interpolation can read below L-1). SAMRAI
+        // replaces a reinitialised level object and never changes a kept one in place.
+        std::map<int, std::vector<std::weak_ptr<level_t>>> sameLevelBuiltOn_;
+        std::map<int, std::vector<std::weak_ptr<level_t>>> interLevelBuiltOn_;
 
-        SAMRAI::xfer::RefineAlgorithm EpatchGhostRefluxedAlgo;
-        SAMRAI::xfer::RefineAlgorithm HydroXpatchGhostRefluxedAlgo;
-        SAMRAI::xfer::RefineAlgorithm HydroYpatchGhostRefluxedAlgo;
-        SAMRAI::xfer::RefineAlgorithm HydroZpatchGhostRefluxedAlgo;
+        // levels made in the current regrid pass, whose ghosts await refillGhostsAtInitTime_
+        struct PendingGhostRefill
+        {
+            MHDModel* model;
+            double initDataTime;
+        };
+        std::map<int, PendingGhostRefill> pendingGhostRefills_;
 
-        std::map<int, std::shared_ptr<SAMRAI::xfer::CoarsenSchedule>> ErefluxSchedules;
-        std::map<int, std::shared_ptr<SAMRAI::xfer::CoarsenSchedule>> HydroXrefluxSchedules;
-        std::map<int, std::shared_ptr<SAMRAI::xfer::CoarsenSchedule>> HydroYrefluxSchedules;
-        std::map<int, std::shared_ptr<SAMRAI::xfer::CoarsenSchedule>> HydroZrefluxSchedules;
+        PatchGhostRefinerPool elecGhostsRefiners_{resourcesManager_};
+        // B, rho, rhoV and Etot of each state, keyed by the state's B name
+        GhostRefinerPool stateGhostsRefiners_{resourcesManager_};
 
-        std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> EpatchGhostRefluxedSchedules;
-        std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>>
-            HydroXpatchGhostRefluxedSchedules;
-        std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>>
-            HydroYpatchGhostRefluxedSchedules;
-        std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>>
-            HydroZpatchGhostRefluxedSchedules;
-
-        GhostRefinerPool elecGhostsRefiners_{resourcesManager_};
-        GhostRefinerPool rhoGhostsRefiners_{resourcesManager_};
-        // GhostRefinerPool velGhostsRefiners_{resourcesManager_};
-        // GhostRefinerPool pressureGhostsRefiners_{resourcesManager_};
-        GhostRefinerPool momentumGhostsRefiners_{resourcesManager_};
-        GhostRefinerPool totalEnergyGhostsRefiners_{resourcesManager_};
-        GhostRefinerPool magFluxesXGhostRefiners_{resourcesManager_};
-        GhostRefinerPool magFluxesYGhostRefiners_{resourcesManager_};
-        GhostRefinerPool magFluxesZGhostRefiners_{resourcesManager_};
-
-        GhostRefinerPool magGhostsRefiners_{resourcesManager_};
+        // model B, root level only, for the one-time equalization in fillRootGhosts
         VecFieldGhostMaxRefinerPool magMaxRefiners_{resourcesManager_};
-        VecFieldGhostMaxRefinerPool magMaxModelRefiners_{resourcesManager_};
 
-        InitRefinerPool densityInitRefiners_{resourcesManager_};
-        InitRefinerPool momentumInitRefiners_{resourcesManager_};
-        InitRefinerPool totalEnergyInitRefiners_{resourcesManager_};
+        // B, rho, rhoV and Etot of the model state on new and regridded levels
+        InitRefinerPool stateInitRefiners_{resourcesManager_};
 
         // SynchronizerPool<rm_t> densitySynchronizers_{resourcesManager_};
         // SynchronizerPool<rm_t> momentumSynchronizers_{resourcesManager_};
@@ -783,18 +800,37 @@ namespace amr
         std::shared_ptr<TensorFieldFillPattern_t> nonOverwriteInteriorTFfillPattern
             = std::make_shared<TensorFieldFillPattern<dimension /*, rank=1*/>>();
 
-        std::shared_ptr<TensorFieldFillPattern_t> overwriteInteriorTFfillPattern
-            = std::make_shared<TensorFieldFillPattern<dimension /*, rank=1*/>>(
-                /*overwrite_interior=*/true);
+        std::shared_ptr<NoOverlapFillPattern<dimension>> noOverlapFillPattern
+            = std::make_shared<NoOverlapFillPattern<dimension>>();
+
+        std::shared_ptr<TensorFieldFillPattern<dimension, 1, /*overwrite_interior=*/true>>
+            overwriteInteriorTFfillPattern
+            = std::make_shared<TensorFieldFillPattern<dimension, 1, /*overwrite_interior=*/true>>();
 
         CoarsenOp_ptr mhdFluxCoarseningOp_{std::make_shared<MHDFluxCoarsenOp>()};
         CoarsenOp_ptr mhdVecFluxCoarseningOp_{std::make_shared<MHDVecFluxCoarsenOp>()};
         CoarsenOp_ptr electricFieldCoarseningOp_{std::make_shared<ElectricFieldCoarsenOp>()};
 
-        MagneticRefinePatchStrategy<VectorFieldDataT> magneticRefinePatchStrategy_{};
+        using FieldRefinePatchStrategyT = FieldRefinePatchStrategy<FieldDataT, BoundaryManagerT>;
+        using VectorFieldRefinePatchStrategyT
+            = FieldRefinePatchStrategy<VectorFieldDataT, BoundaryManagerT>;
+        using MagneticRefinePatchStrategyT
+            = MagneticRefinePatchStrategy<VectorFieldDataT, BoundaryManagerT>;
+        using FieldRefinePatchStrategyList
+            = std::vector<std::shared_ptr<FieldRefinePatchStrategyT>>;
+        using VectorFieldRefinePatchStrategyList
+            = std::vector<std::shared_ptr<VectorFieldRefinePatchStrategyT>>;
+        using MagneticRefinePatchStrategyList
+            = std::vector<std::shared_ptr<MagneticRefinePatchStrategyT>>;
 
-        std::vector<std::shared_ptr<MagneticRefinePatchStrategy<VectorFieldDataT>>>
-            magneticPatchStratPerGhostRefiner_;
+        std::shared_ptr<MagneticRefinePatchStrategyT> magneticRefinePatchStrategy_
+            = std::make_shared<MagneticRefinePatchStrategyT>(*boundaryManager_);
+
+        FieldRefinePatchStrategyList rhoPatchStrats;
+        FieldRefinePatchStrategyList totalEnergyPatchStrats;
+        VectorFieldRefinePatchStrategyList momentumPatchStrats;
+        VectorFieldRefinePatchStrategyList elecPatchStrats;
+        MagneticRefinePatchStrategyList magPatchStrats;
     };
 
 } // namespace amr

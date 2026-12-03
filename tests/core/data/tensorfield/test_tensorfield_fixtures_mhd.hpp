@@ -1,5 +1,5 @@
-#ifndef PHARE_TEST_CORE_DATA_TEST_TENSORFIELD_FIXTURES_HPP
-#define PHARE_TEST_CORE_DATA_TEST_TENSORFIELD_FIXTURES_HPP
+#ifndef PHARE_TEST_CORE_DATA_TEST_TENSORFIELD_FIXTURES_MHD_HPP
+#define PHARE_TEST_CORE_DATA_TEST_TENSORFIELD_FIXTURES_MHD_HPP
 
 #include "core/data/grid/grid.hpp"
 #include "core/data/tensorfield/tensorfield.hpp"
@@ -23,7 +23,7 @@ public:
     auto static constexpr dimension = dim;
     using Super                     = TensorField<FieldMHD<dim>, MHDQuantity, rank_>;
     using Grid_t                    = Grid<NdArrayVector<dim>, MHDQuantity::Scalar>;
-    using tensor_t                  = typename Super::tensor_t;
+    using tensor_t                  = Super::tensor_t;
 
     template<typename GridLayout>
     UsableTensorFieldMHD(std::string const& name, GridLayout const& layout, tensor_t qty)
@@ -60,4 +60,4 @@ protected:
 } // namespace PHARE::core
 
 
-#endif /*PHARE_TEST_CORE_DATA_TEST_TENSORFIELD_FIXTURES_HPP*/
+#endif /*PHARE_TEST_CORE_DATA_TEST_TENSORFIELD_FIXTURES_MHD_HPP*/

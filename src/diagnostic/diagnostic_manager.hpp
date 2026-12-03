@@ -6,7 +6,7 @@
 
 #include "core/def.hpp"
 #include "core/logger.hpp"
-#include "core/utilities/types.hpp"
+#include "core/utilities/meta/type_meta.hpp"
 
 #include "diagnostic/diagnostic_props.hpp"
 
@@ -67,6 +67,7 @@ class IDiagnosticsManager
 public:
     virtual bool dump(double timeStamp, double timeStep)         = 0;
     virtual void dump_level(std::size_t level, double timeStamp) = 0;
+    virtual void flush()                                         = 0;
     inline virtual ~IDiagnosticsManager();
 };
 IDiagnosticsManager::~IDiagnosticsManager() {}
@@ -77,12 +78,15 @@ template<typename Writer>
 class DiagnosticsManager : public IDiagnosticsManager
 {
 public:
-    using Model_t = typename Writer::Model_t;
+    using Model_t = Writer::Model_t;
 
     bool dump(double timeStamp, double timeStep) override;
 
 
     void dump_level(std::size_t level, double timeStamp) override;
+
+
+    void flush() override { writer_->flush(); }
 
 
     DiagnosticsManager(std::unique_ptr<Writer>&& writer_ptr)

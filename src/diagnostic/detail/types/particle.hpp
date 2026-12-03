@@ -20,8 +20,10 @@ namespace PHARE::diagnostic::h5
  *
  * Possible outputs
  *
- * /t#/pl#/p#/ions/pop_(1,2,...)/domain/(weight, charge, iCell, delta, v)
- * /t#/pl#/p#/ions/pop_(1,2,...)/levelGhost/(weight, charge, iCell, delta, v)
+ * /t#/pl#/p#/ions/pop_(1,2,...)/domain/(weight, iCell, delta, v)
+ * /t#/pl#/p#/ions/pop_(1,2,...)/levelGhost/(weight, iCell, delta, v)
+ *
+ * the particle charge is the population charge, file attribute pop_charge
  */
 template<typename H5Writer>
 class ParticlesDiagnosticWriter : public H5TypeWriter<H5Writer>
@@ -38,9 +40,9 @@ public:
     using GridLayout                  = H5Writer::GridLayout;
     static constexpr auto dimension   = H5Writer::dimension;
     static constexpr auto interpOrder = GridLayout::options.interp_order;
-    using Attributes                  = typename Super::Attributes;
+    using Attributes                  = Super::Attributes;
     using Packer                      = core::ParticlePacker<dimension>;
-    using FloatType                   = typename H5Writer::FloatType;
+    using FloatType                   = H5Writer::FloatType;
 
     ParticlesDiagnosticWriter(H5Writer& h5Writer)
         : Super{h5Writer}
@@ -121,14 +123,7 @@ void ParticlesDiagnosticWriter<H5Writer>::initDataSets(
         auto shape = null ? std::vector<std::size_t>(0)
                           : attr[key].template to<std::vector<std::size_t>>();
 
-        if constexpr (hdf5::is_array_dataset<ValueType, dimension>)
-        {
-            h5file.template create_data_set_per_mpi<typename ValueType::value_type>(path, shape);
-        }
-        else
-        {
-            h5file.template create_data_set_per_mpi<ValueType>(path, shape);
-        }
+        h5file.template create_data_set_per_mpi<core::final_type_t<ValueType>>(path, shape);
     };
 
     auto initDataSet = [&](auto& lvl, auto& patchID, auto& attr) {

@@ -4,6 +4,9 @@ project(phare_core)
 set( SOURCES_INC
      data/electromag/electromag.hpp
      data/field/field.hpp
+     data/field/field_scratch.hpp
+     data/field/field_traits.hpp
+     data/field/recentered_field.hpp
      data/grid/gridlayoutdefs.hpp
      data/grid/gridlayout.hpp
      data/grid/gridlayout_impl.hpp
@@ -20,10 +23,24 @@ set( SOURCES_INC
      data/ions/particle_initializers/maxwellian_particle_initializer.hpp
      data/ions/particle_initializers/particle_initializer_factory.hpp
      data/tensorfield/tensorfield.hpp
+     data/tensorfield/tensorfield_traits.hpp
      data/vecfield/vecfield.hpp
      data/vecfield/vecfield_component.hpp
      data/vecfield/vecfield_initializer.hpp
+     data/vecfield/vecfield_traits.hpp
+     boundary/boundary.hpp
+     boundary/boundary_defs.hpp
+     boundary/boundary_factory.hpp
+     boundary/boundary_manager.hpp
      numerics/boundary_condition/boundary_condition.hpp
+     numerics/boundary_condition/field_boundary_condition.hpp
+     numerics/boundary_condition/field_boundary_condition_resolver.hpp
+     numerics/boundary_condition/field_boundary_condition_none.hpp
+     numerics/boundary_condition/field_boundary_condition_neumann.hpp
+     numerics/boundary_condition/field_boundary_condition_dirichlet.hpp
+     numerics/boundary_condition/field_boundary_condition_symmetric.hpp
+     numerics/boundary_condition/field_boundary_condition_antisymmetric.hpp
+     numerics/boundary_condition/field_boundary_condition_divergence_free_transverse_neumann.hpp
      numerics/interpolator/interpolator.hpp
      numerics/pusher/boris.hpp
      numerics/pusher/pusher.hpp
@@ -42,14 +59,25 @@ set( SOURCES_INC
      utilities/algorithm.hpp
      utilities/constants.hpp
      utilities/index/index.hpp
-     utilities/meta/meta_utilities.hpp
+     utilities/meta/type_equality_meta.hpp
+     utilities/meta/constexprifier.hpp
+     utilities/meta/container_meta.hpp
+     utilities/meta/enum_meta.hpp
      utilities/partitionner/partitionner.hpp
      utilities/point/point.hpp
      utilities/range/range.hpp
-     utilities/types.hpp
+     utilities/array.hpp
+     utilities/env.hpp
+     utilities/logic.hpp
+     utilities/numeric.hpp
+     utilities/strings.hpp
+     utilities/tuple.hpp
+     utilities/meta/for_N.hpp
+     utilities/meta/type_meta.hpp
    )
 
 set( SOURCES_CPP
+     data/field/field_scratch.cpp
      data/ions/particle_initializers/maxwellian_particle_initializer.cpp
      utilities/index/index.cpp
     )

@@ -5,16 +5,18 @@
 #include "core/def.hpp"
 
 #include "core/utilities/span.hpp"
-#include "core/utilities/types.hpp"
+#include "core/utilities/logic.hpp"
+#include "core/utilities/array.hpp"
 #include "core/data/field/field.hpp"
-#include "core/utilities/box/box.hpp"
+#include "core/data/field/recentered_field.hpp"
+#include "core/utilities/box/box_spans.hpp"
+#include "core/utilities/meta/constexprifier.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/data/ndarray/ndarray_vector.hpp"
 #include "core/data/tensorfield/tensorfield.hpp"
 
-#include "core/models/quantities/mhd_quantities.hpp"
-#include "core/models/quantities/hybrid_quantities.hpp"
-
+#include <array>
+#include <tuple>
 #include <string>
 #include <algorithm>
 #include <stdexcept>
@@ -46,7 +48,7 @@ namespace core
 
 
 
-    template<typename Container, typename ContainedT = typename Container::value_type>
+    template<typename Container, typename ContainedT = Container::value_type>
     NO_DISCARD bool notIn(ContainedT& obj, Container& list)
     {
         auto sameItem = std::find_if(std::begin(list), std::end(list), [&obj](auto& currentItem) {
@@ -75,45 +77,8 @@ void average(Span const& f1, Span const& f2, Span& avg)
         av[i] = (d1[i] + d2[i]) * .5;
 }
 
-
-template<typename PhysicalQuantity>
-auto convert_to_primal(        //
-    auto const& src,           //
-    auto const& layout,        //
-    auto const lix,            //
-    PhysicalQuantity const qty //
-)
-{
-    using PQ         = PhysicalQuantity;
-    using GridLayout = std::decay_t<decltype(layout)>;
-
-    if (qty == PQ::Bx)
-        return GridLayout::template project<GridLayout::BxToMoments>(src, lix);
-    else if (qty == PQ::By)
-        return GridLayout::template project<GridLayout::ByToMoments>(src, lix);
-    else if (qty == PQ::Bz)
-        return GridLayout::template project<GridLayout::BzToMoments>(src, lix);
-
-
-    // ONLY EVER Scalar type!
-    if constexpr (std::is_same_v<PhysicalQuantity, HybridQuantity::Scalar>)
-    {
-        if (qty == PQ::Ex)
-            return GridLayout::template project<GridLayout::ExToMoments>(src, lix);
-        else if (qty == PQ::Ey)
-            return GridLayout::template project<GridLayout::EyToMoments>(src, lix);
-        else if (qty == PQ::Ez)
-            return GridLayout::template project<GridLayout::EzToMoments>(src, lix);
-    }
-    if constexpr (std::is_same_v<PhysicalQuantity, MHDQuantity::Scalar>)
-    {
-        // if we are not the magnetic field, then all scalars and vectors are cell-centered in MHD
-        return GridLayout::template project<GridLayout::implT::cellCenterToFullPrimal>(src, lix);
-    }
-
-    throw std::runtime_error("Quantity not supported for conversion to primal.");
-}
-
+// TODO benchmark several ways of converting to primal
+// https://github.com/PHAREHUB/PHARE/pull/1486#issuecomment-6401620199
 template<std::size_t dim, typename... Ts>
 auto& convert_to_fortran_primal(  // DOES NOT WORK ON GHOST BOX!
     Field<dim, Ts...>& dst,       //
@@ -129,23 +94,36 @@ auto& convert_to_fortran_primal(  // DOES NOT WORK ON GHOST BOX!
     auto const all_primal
         = all(layout.centering(src), [](auto const c) { return c == QtyCentering::primal; });
 
-    auto const lcl_box = layout.AMRToLocal(layout.AMRBoxFor(dst));
-    auto dst_view      = make_array_view<c_ordering>(dst.data(), *lcl_box.shape());
+    auto const lcl_src_box = layout.AMRToLocal(layout.AMRBoxFor(dst));
+    auto dst_view          = make_array_view<c_ordering>(dst.data(), *lcl_src_box.shape());
 
-    auto const lcl_zero_box = [&]() {
-        auto box = lcl_box;
-        box.lower -= lcl_box.lower; // 0
-        box.upper -= lcl_box.lower; // shift
+    auto const lcl_dst_box = [&]() {
+        auto box = lcl_src_box;
+        box.lower -= lcl_src_box.lower; // 0
+        box.upper -= lcl_src_box.lower; // shift
         return box;
     }();
 
     if (all_primal)
-        for (auto const [lix, lix0] : boxes_iterator(lcl_box, lcl_zero_box))
-            dst_view(lix0) = src(lix);
+        for_each_point_zip(lcl_src_box, lcl_dst_box,
+                           [&](auto const& lix, auto const& lix0) { dst_view(lix0) = src(lix); });
 
     else
-        for (auto const [lix, lix0] : boxes_iterator(lcl_box, lcl_zero_box))
-            dst_view(lix0) = convert_to_primal(src, layout, lix, src.physicalQuantity());
+    {
+        auto const isDual = std::apply(
+            [](auto... dual) { return Constexprifier{dual...}; },
+            generate_from([](auto c) { return c == QtyCentering::dual; }, layout.centering(src)));
+
+        isDual([&]<bool... dual>() {
+            constexpr std::array source{(dual ? QtyCentering::dual : QtyCentering::primal)...};
+            constexpr auto destination = ConstArray<QtyCentering, dim>(QtyCentering::primal);
+            CompileTimeRecenteredField<source, destination, Field<dim, Ts...>> const primal_src{
+                src, layout};
+            for_each_point_zip(lcl_src_box, lcl_dst_box, [&](auto const& lix, auto const& lix0) {
+                dst_view(lix0) = primal_src(*lix);
+            });
+        });
+    }
 
     return dst;
 }
@@ -163,7 +141,8 @@ auto& convert_to_fortran_primal(               //
 }
 
 
-template<template<typename> typename Op, std::size_t dim, typename PhysicalQuantity, typename Data_t>
+template<template<typename> typename Op, std::size_t dim, typename PhysicalQuantity,
+         typename Data_t>
 void operate(Field<dim, PhysicalQuantity, Data_t>& dst,
              Field<dim, PhysicalQuantity, Data_t> const& src, auto&&... args)
 {

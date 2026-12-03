@@ -3,9 +3,9 @@
 
 #include "amr/level_initializer/level_initializer.hpp"
 #include "amr/messengers/messenger.hpp"
-#include "amr/messengers/mhd_messenger.hpp"
 #include "amr/physical_models/physical_model.hpp"
-#include "initializer/data_provider.hpp"
+
+#include "core/logger.hpp"
 
 namespace PHARE::solver
 {
@@ -52,10 +52,11 @@ public:
             else
             {
                 PHARE_LOG_START(3, "mhdLevelInitializer::initialize : initlevel");
-                messenger.initLevel(model, level, initDataTime);
+                messenger.initLevel(hierarchy, model, level, initDataTime);
                 PHARE_LOG_STOP(3, "mhdLevelInitializer::initialize : initlevel");
             }
         }
+        mhdModel.initializeExternalField(level, initDataTime);
     }
 };
 

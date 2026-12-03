@@ -38,7 +38,7 @@ def diagnostics_checker(func):
         # at least one way to schedule dumps must be given
         one_of_required = ["write_timestamps", "elapsed_timestamps"]
         for k in one_of_required:
-            if kwargs.get(k, None) is None:
+            if kwargs.get(k) is None:
                 kwargs.pop(k, None)
         if not any(
             phare_utilities.np_array_ify(kwargs[k]).size > 0
@@ -67,7 +67,7 @@ def diagnostics_checker(func):
         try:
             # just take mandatory arguments from the dict
             # since if we arrived here we are sure they are there
-           
+
             kwargs["path"] = kwargs.get("path", "./")
 
             return func(diagnostics_object, name, **kwargs)
@@ -83,14 +83,16 @@ def validate_timestamps(clazz, key, **kwargs):
     sim = global_vars.sim
 
     init_time = sim.start_time()
+    final_time = sim.time_stepper.final_time
 
-    timestamps = phare_utilities.np_array_ify(kwargs.get(key, []))
+    timestamps = phare_utilities.snap_to(
+        phare_utilities.np_array_ify(kwargs.get(key, [])), init_time, final_time
+    )
 
     if np.any(timestamps < init_time):
         timestamps = timestamps[timestamps >= init_time]
         print(f"Warning: some timestamps below ({init_time}) are filtered")
 
-    final_time = sim.time_stepper.final_time
     if np.any(timestamps > final_time):
         raise RuntimeError(
             f"Error: timestamp({timestamps[timestamps > final_time]}) "
@@ -102,16 +104,13 @@ def validate_timestamps(clazz, key, **kwargs):
     if (
         sim.time_stepper.mode == "constant"
         and sim.time_stepper.time_step_nbr > 0
-        and not np.all(
-            np.abs(
-                timestamps / sim.time_stepper.time_step
-                - np.rint(timestamps / sim.time_stepper.time_step)
-                < 1e-9
-            )
+        and not phare_utilities.on_step_grid(
+            timestamps, init_time, sim.time_stepper.time_step
         )
     ):
         raise RuntimeError(
             f"Error: {clazz}.{key} is inconsistent with simulation.time_step"
+            f" (steps of {sim.time_stepper.time_step} from start time {init_time})"
         )
 
     return timestamps
@@ -154,7 +153,7 @@ def try_cpp_build_config():
         return {}
 
 
-class Diagnostics(object):
+class Diagnostics:
     """
     Base parameters shared by every diagnostics block below
     (:class:`ElectromagDiagnostics`, :class:`FluidDiagnostics`,
@@ -175,7 +174,6 @@ class Diagnostics(object):
     create two independent diagnostics: it extends the existing one's list
     of timestamps with the new ones instead.
     """
-
     h5_flush_never = 0
     cpp_dep_vers = try_cpp_dep_vers()
 
@@ -291,11 +289,11 @@ class MHDDiagnostics(Diagnostics):
         * "Etot" - total energy density
     """
 
-    mhd_quantities = ["rho", "V", "P", "rhoV", "Etot"]
+    mhd_quantities = ("rho", "V", "P", "rhoV", "Etot")
     type = "mhd"
 
     def __init__(self, **kwargs):
-        super(MHDDiagnostics, self).__init__(
+        super().__init__(
             MHDDiagnostics.type
             + str(global_vars.sim.count_diagnostics(MHDDiagnostics.type)),
             **kwargs,
@@ -337,14 +335,17 @@ class ElectromagDiagnostics(Diagnostics):
         ph.ElectromagDiagnostics(quantity="E", write_timestamps=timestamps)
         ph.ElectromagDiagnostics(quantity="B", write_timestamps=timestamps)
 
-    **quantity**, one of: "E" (electric field), "B" (magnetic field).
+    **quantity**, one of: "E" (electric field), "B" (magnetic field),
+    "B0" (external magnetic field, requires a
+    :class:`~pyphare.pharein.DipoleExternalField` or a
+    :class:`~pyphare.pharein.UserDefinedExternalField`).
     """
 
-    em_quantities = ["E", "B"]
+    em_quantities = ("E", "B", "B0")
     type = "electromag"
 
     def __init__(self, **kwargs):
-        super(ElectromagDiagnostics, self).__init__(
+        super().__init__(
             ElectromagDiagnostics.type
             + str(global_vars.sim.count_diagnostics(ElectromagDiagnostics.type)),
             **kwargs,
@@ -356,8 +357,12 @@ class ElectromagDiagnostics(Diagnostics):
                 ElectromagDiagnostics.em_quantities
             )
             raise ValueError(error_msg.format(kwargs["quantity"]))
-        else:
-            self.quantity = "/EM_" + kwargs["quantity"]
+        if kwargs["quantity"] == "B0" and global_vars.sim.external_field is None:
+            raise RuntimeError(
+                "Error: 'B0' diagnostics require an external field "
+                "(DipoleExternalField or UserDefinedExternalField)"
+            )
+        self.quantity = "/EM_" + kwargs["quantity"]
 
     def to_dict(self):
         return super().to_dict(type(self).type)
@@ -367,24 +372,25 @@ class ElectromagDiagnostics(Diagnostics):
 
 
 def population_in_model(population):
-    return population in [p for p in global_vars.sim.model.populations]
+    return population in global_vars.sim.model.populations
 
 
 class FluidDiagnostics_(Diagnostics):
     """:meta private:"""
 
-    fluid_quantities = [
+    fluid_quantities = (
         "density",
         "charge_density",
         "mass_density",
         "flux",
         "bulkVelocity",
+        "charge_flux",
         "momentum_tensor",
-    ]
+    )
     type = "fluid"
 
     def __init__(self, **kwargs):
-        super(FluidDiagnostics_, self).__init__(
+        super().__init__(
             FluidDiagnostics_.type
             + str(global_vars.sim.count_diagnostics(FluidDiagnostics_.type)),
             **kwargs,
@@ -405,6 +411,8 @@ class FluidDiagnostics_(Diagnostics):
                 FluidDiagnostics_.fluid_quantities
             )
             raise ValueError(error_msg.format(kwargs["quantity"]))
+        elif kwargs["quantity"] == "charge_flux" and self.population_name is not None:
+            raise ValueError("'charge_flux' is only available for the ions as a whole")
         elif kwargs["quantity"] == "flux" and kwargs["population_name"] == "ions":
             raise ValueError(
                 "'flux' is only available for specific populations, try 'bulkVelocity"
@@ -419,9 +427,7 @@ class FluidDiagnostics_(Diagnostics):
         else:
             if not population_in_model(self.population_name):
                 raise ValueError(
-                    "Error: population '{}' not in simulation initial model".format(
-                        self.population_name
-                    )
+                    f"Error: population '{self.population_name}' not in simulation initial model"
                 )
             self.quantity = "/ions/pop/" + self.population_name + "/" + self.quantity
 
@@ -465,13 +471,20 @@ class FluidDiagnostics:
 
         * "charge_density" - charge density
         * "mass_density" - mass density
-        * "bulkVelocity" - bulk velocity
+        * "bulkVelocity" - mass-weighted bulk velocity. For the ions as a whole it is
+          a diagnostic only: on regions covered by a finer level it is the coarse
+          level's own value, and ghost nodes are not made consistent between patches
         * "momentum_tensor" - momentum tensor
         * "pressure_tensor" - pressure tensor. This is a convenience quantity:
           declaring it registers the underlying moments it is computed from
           (`mass_density`, `bulkVelocity` and `momentum_tensor` for the ions
           as a whole; `density`, `flux` and `momentum_tensor` for a named
           population) as separate diagnostics under the hood.
+
+    **quantity**, only for the ions as a whole (omit `population_name`):
+
+        * "charge_flux" - charge flux sum_s q_s n_s V_s, the ion current
+          density used in the electron velocity
 
     **population_name** (``str``), name of the ion population this
     diagnostics applies to, as declared in
@@ -522,11 +535,11 @@ class ParticleDiagnostics(Diagnostics):
     :class:`~pyphare.pharein.MaxwellianFluidModel`.
     """
 
-    particle_quantities = ["space_box", "domain", "levelGhost"]
+    particle_quantities = ("space_box", "domain", "levelGhost")
     type = "particle"
 
     def __init__(self, **kwargs):
-        super(ParticleDiagnostics, self).__init__(
+        super().__init__(
             ParticleDiagnostics.type
             + str(global_vars.sim.count_diagnostics(ParticleDiagnostics.type)),
             **kwargs,
@@ -554,9 +567,7 @@ class ParticleDiagnostics(Diagnostics):
 
         if not population_in_model(self.population_name):
             raise ValueError(
-                "Error: population '{}' not in simulation initial model".format(
-                    self.population_name
-                )
+                f"Error: population '{self.population_name}' not in simulation initial model"
             )
 
         self.quantity = "/ions/pop/" + self.population_name + "/" + self.quantity
@@ -601,11 +612,11 @@ class MetaDiagnostics(Diagnostics):
           `tagging_threshold` and `tag_buffer`.
     """
 
-    meta_quantities = ["tags"]
+    meta_quantities = ("tags",)
     type = "meta"
 
     def __init__(self, **kwargs):
-        super(MetaDiagnostics, self).__init__(
+        super().__init__(
             MetaDiagnostics.type
             + str(global_vars.sim.count_diagnostics(MetaDiagnostics.type)),
             **kwargs,
@@ -649,7 +660,7 @@ class InfoDiagnostics(Diagnostics):
     simulation time step if not given explicitly.
     """
 
-    info_quantities = ["particle_count"]
+    info_quantities = ("particle_count",)
     type = "info"
 
     @classmethod
@@ -659,7 +670,7 @@ class InfoDiagnostics(Diagnostics):
         return kwargs
 
     def __init__(self, **kwargs):
-        super(InfoDiagnostics, self).__init__(
+        super().__init__(
             InfoDiagnostics.type
             + str(global_vars.sim.count_diagnostics(InfoDiagnostics.type)),
             **InfoDiagnostics.default_kwargs(**kwargs),

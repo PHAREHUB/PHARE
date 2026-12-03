@@ -3,12 +3,12 @@
 
 
 #include "core/def.hpp"
-#include "core/utilities/types.hpp"
 #include "initializer/data_provider.hpp"
 #include "maxwellian_particle_initializer.hpp"
 #include "particle_initializer.hpp"
 
 #include <memory>
+#include <string>
 
 namespace PHARE
 {
@@ -23,7 +23,7 @@ namespace core
 
     public:
         NO_DISCARD static std::unique_ptr<ParticleInitializerT>
-        create(initializer::PHAREDict const& dict)
+        create(initializer::PHAREDict const& dict, std::string const& populationName = "")
         {
             using FunctionType = initializer::InitFunction<dimension>;
 
@@ -45,8 +45,6 @@ namespace core
 
                 auto& vthz = dict["thermal_velocity_z"].template to<FunctionType>();
 
-                auto charge = dict["charge"].template to<double>();
-
                 auto densityCutOff = cppdict::get_value(dict, "density_cut_off", double{1e-16});
 
                 auto nbrPartPerCell = dict["nbr_part_per_cell"].template to<int>();
@@ -67,8 +65,8 @@ namespace core
                 {
                     return std::make_unique<
                         MaxwellianParticleInitializer<ParticleArray, GridLayout>>(
-                        density, v, vth, charge, nbrPartPerCell, seed, Basis::Cartesian,
-                        magneticField, densityCutOff);
+                        density, v, vth, nbrPartPerCell, seed, Basis::Cartesian, magneticField,
+                        densityCutOff, populationName);
                 }
                 else if (basisName == "magnetic")
                 {
@@ -78,8 +76,8 @@ namespace core
 
                     return std::make_unique<
                         MaxwellianParticleInitializer<ParticleArray, GridLayout>>(
-                        density, v, vth, charge, nbrPartPerCell, seed, Basis::Magnetic,
-                        magneticField, densityCutOff);
+                        density, v, vth, nbrPartPerCell, seed, Basis::Magnetic, magneticField,
+                        densityCutOff, populationName);
                 }
             }
             // TODO throw?

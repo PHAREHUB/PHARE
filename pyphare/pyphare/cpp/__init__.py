@@ -1,10 +1,6 @@
-#
-#
-#
-
-import os
-import json
 import importlib
+import json
+import os
 
 _libs = {}
 
@@ -98,42 +94,59 @@ def build_config_as_json():
 
 
 def splitter_type(sim):
-    return getattr(cpp_lib(sim), "Splitter")
+    return cpp_lib(sim).Splitter
 
 
 def split_pyarrays_fn(sim):
-    return getattr(cpp_lib(sim), "split_pyarray_particles")
+    return cpp_lib(sim).split_pyarray_particles
 
 
 def mpi_rank():
-    return getattr(cpp_etc_lib(), "mpi_rank")()
+    return cpp_etc_lib().mpi_rank()
 
 
 def mpi_size():
-    return getattr(cpp_etc_lib(), "mpi_size")()
+    return cpp_etc_lib().mpi_size()
 
 
 def mpi_barrier():
-    return getattr(cpp_etc_lib(), "mpi_barrier")()
+    return cpp_etc_lib().mpi_barrier()
+
+
+def mpi_abort(code=1):
+    """ends every rank, for errors where the other ranks may be blocked waiting on this one"""
+    return cpp_etc_lib().mpi_abort(code)
 
 
 def mpi_initialized():
-    return getattr(cpp_etc_lib(), "mpi_initialized")()
+    return cpp_etc_lib().mpi_initialized()
+
+
+def mpi_hostname():
+    return cpp_etc_lib().mpi_hostname()
+
+
+def mpi_is_root_rank_for_host():
+    """collective on first call, every rank must make the first call"""
+    return cpp_etc_lib().mpi_is_root_rank_for_host()
+
+
+def is_rank0():
+    """works before MPI is initialized, or without the C++ module, falling back to rank 0"""
+    try:
+        if mpi_initialized():
+            return mpi_rank() == 0
+    except ImportError:
+        # missing module or mpi not initialized
+        ...
+    # Open MPI, PMIx, MPICH/Intel MPI (hydra), slurm srun
+    envs = ["OMPI_COMM_WORLD_RANK", "PMIX_RANK", "PMI_RANK", "SLURM_PROCID"]
+    for env in envs:
+        if env in os.environ:
+            return int(os.environ[env]) == 0
+    return True  # FALL BACK ALWAYS RANK 0
 
 
 def print_rank0(*args, **kwargs):
-    def should_print():
-        try:
-            if mpi_initialized():
-                return mpi_rank() == 0
-        except ImportError:
-            # missing module or mpi not initialized
-            ...
-        envs = ["OMPI_COMM_WORLD_RANK", "SLURM_PROCID"]
-        for env in envs:
-            if env in os.environ:
-                return int(os.environ[env]) == 0
-        return True  # FALL BACK ALWAYS PRINT
-
-    if should_print():
+    if is_rank0():
         print(*args, **kwargs)

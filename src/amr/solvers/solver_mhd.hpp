@@ -18,6 +18,8 @@
 #include "initializer/data_provider.hpp"
 
 #include <cmath>
+#include <sstream>
+#include <string>
 #include <tuple>
 #include <vector>
 
@@ -37,6 +39,7 @@ private:
     using VecFieldT   = MHDModel::vecfield_type;
     using MHDStateT   = MHDModel::state_type;
     using GridLayout  = MHDModel::gridlayout_type;
+    using Scalar      = GridLayout::Scalar;
     using MHDQuantity = core::MHDQuantity;
     using Messenger   = TimeIntegratorStrategy::Messenger;
 
@@ -261,18 +264,6 @@ void SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::fillMessengerInfo(
 {
     auto& mhdInfo = dynamic_cast<amr::MHDMessengerInfo&>(*info);
 
-    mhdInfo.ghostMagneticFluxesX.emplace_back(fluxes_.B_fx.name());
-
-    if constexpr (dimension >= 2)
-    {
-        mhdInfo.ghostMagneticFluxesY.emplace_back(fluxes_.B_fy.name());
-
-        if constexpr (dimension == 3)
-        {
-            mhdInfo.ghostMagneticFluxesZ.emplace_back(fluxes_.B_fz.name());
-        }
-    }
-
     evolve_.fillMessengerInfo(mhdInfo);
 
     auto&& [timeFluxes, timeElectric] = evolve_.exposeFluxes();
@@ -281,9 +272,6 @@ void SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::fillMessengerInfo(
     mhdInfo.refluxElectric  = timeElectric.name();
     mhdInfo.fluxSum         = core::AllFluxesNames{fluxSum_};
     mhdInfo.fluxSumElectric = fluxSumE_.name();
-
-    // for the faraday in reflux
-    mhdInfo.ghostElectric.emplace_back(timeElectric.name());
 }
 
 template<typename MHDModel, typename AMR_Types, typename TimeIntegratorStrategy>
@@ -392,6 +380,8 @@ void SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::advanceLevel(
         PHARE_LOG_ERROR(ex());
     }
 
+    mhdModel.updateExternalField(*level, newTime);
+
     if (mpi::any_errors())
         throw core::DictionaryException{}("ID", "SolverMHD::advanceLevel");
 }
@@ -410,7 +400,8 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
     auto& B        = mhdModel.state.B;
     auto& Etot     = mhdModel.state.Etot;
 
-    double dt = std::numeric_limits<double>::max();
+    double dt                = std::numeric_limits<double>::max();
+    bool nonFiniteCellLogged = false;
 
     for (auto& patch : level)
     {
@@ -444,12 +435,9 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
             auto const vy = rhoVy(index) / r;
             auto const vz = rhoVz(index) / r;
 
-            auto const bx
-                = GridLayout::template project<GridLayout::implT::faceXToCellCenter>(Bx, index);
-            auto const by
-                = GridLayout::template project<GridLayout::implT::faceYToCellCenter>(By, index);
-            auto const bz
-                = GridLayout::template project<GridLayout::implT::faceZToCellCenter>(Bz, index);
+            auto const bx = GridLayout::template project<Scalar::Bx, Scalar::rho>(Bx, index);
+            auto const by = GridLayout::template project<Scalar::By, Scalar::rho>(By, index);
+            auto const bz = GridLayout::template project<Scalar::Bz, Scalar::rho>(Bz, index);
 
             auto const P     = core::eosEtotToP(gamma_, r, vx, vy, vz, bx, by, bz, Etot(index));
             auto const BdotB = bx * bx + by * by + bz * bz;
@@ -457,22 +445,40 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
             std::array<double, 3> const v{vx, vy, vz};
             std::array<double, 3> const b{bx, by, bz};
 
-            // sum_d (|v_d| + c_fast_d + c_whistler_d) / dx_d over simulated directions
+            // sum_d (|v_d| + c_fast_d + v_w_d - v_A) / dx_d over simulated directions
             double invDtWave = 0;
             for (std::size_t d = 0; d < dimension; ++d)
             {
                 auto const cfast = core::compute_fast_magnetosonic_(gamma_, r, b[d], BdotB, P);
                 // Hall whistler
-                auto const cw = isHall_ ? std::numbers::pi
-                                              * core::compute_whistler_(1.0 / meshSize[d], r, BdotB)
+                auto const cw = isHall_ ? core::compute_whistler_(1.0 / meshSize[d], r, BdotB)
+                                              - std::sqrt(BdotB / r)
                                         : 0.0;
                 invDtWave += (std::abs(v[d]) + cfast + cw) / meshSize[d];
+            }
+            if (!std::isfinite(invDtWave))
+            {
+                if (!nonFiniteCellLogged)
+                {
+                    auto const amrIndex
+                        = layout.localToAMR(core::Point<std::uint32_t, dimension>{args...});
+                    auto const position = layout.fieldNodeCoordinates(rho, amrIndex);
+                    std::stringstream ss;
+                    ss << "non-finite wave speed on level " << level.getLevelNumber()
+                       << ": cell at (";
+                    for (std::size_t d = 0; d < dimension; ++d)
+                        ss << (d ? ", " : "") << position[d];
+                    ss << "): rho = " << r << ", P = " << P << ", |B| = " << std::sqrt(BdotB);
+                    PHARE_LOG_ERROR(ss.str());
+                    nonFiniteCellLogged = true; // print only the first one
+                }
+                return;
             }
             dt = std::min(dt, wave / invDtWave);
         });
     }
 
-    return dt;
+    return nonFiniteCellLogged ? -1.0 : dt;
 }
 
 template<typename MHDModel, typename AMR_Types, typename TimeIntegratorStrategy>

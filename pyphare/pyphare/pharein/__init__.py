@@ -1,7 +1,6 @@
 import os
-import sys
 import subprocess
-
+import sys
 
 from .diagnostics import (
     ElectromagDiagnostics,
@@ -11,26 +10,34 @@ from .diagnostics import (
     MHDDiagnostics,
     ParticleDiagnostics,
 )
-from .load_balancer import LoadBalancer
 from .electron_model import ElectronModel
+from .external_field import (
+    DipoleExternalField,
+    ExternalMagneticField,
+    UserDefinedExternalField,
+)
+from .load_balancer import LoadBalancer
 from .maxwellian_fluid_model import MaxwellianFluidModel
 from .mhd_model import MHDModel
 from .simulation import Simulation
 from .uniform_model import UniformModel
 
 __all__ = [
-    "UniformModel",
-    "MaxwellianFluidModel",
-    "ElectronModel",
-    "FluidDiagnostics",
-    "MHDModel",
-    "MHDDiagnostics",
+    "DipoleExternalField",
     "ElectromagDiagnostics",
-    "ParticleDiagnostics",
-    "MetaDiagnostics",
+    "ElectronModel",
+    "ExternalMagneticField",
+    "FluidDiagnostics",
     "InfoDiagnostics",
-    "Simulation",
     "LoadBalancer",
+    "MHDDiagnostics",
+    "MHDModel",
+    "MaxwellianFluidModel",
+    "MetaDiagnostics",
+    "ParticleDiagnostics",
+    "Simulation",
+    "UniformModel",
+    "UserDefinedExternalField",
 ]
 
 # This exists to allow a condition variable for when we are running PHARE from C++ via phare-exe

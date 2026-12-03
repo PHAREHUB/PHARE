@@ -37,6 +37,7 @@ template<typename GridLayout>
 class ToPrimitiveConverter
 {
     constexpr static auto dimension = GridLayout::dimension;
+    using Scalar                    = GridLayout::Scalar;
 
 public:
     ToPrimitiveConverter(GridLayout const& layout)
@@ -105,13 +106,10 @@ private:
         auto const vx = rhoVx(index) / rho(index);
         auto const vy = rhoVy(index) / rho(index);
         auto const vz = rhoVz(index) / rho(index);
-        auto const bx
-            = GridLayout::template project<GridLayout::implT::faceXToCellCenter>(Bx, index);
-        auto const by
-            = GridLayout::template project<GridLayout::implT::faceYToCellCenter>(By, index);
-        auto const bz
-            = GridLayout::template project<GridLayout::implT::faceZToCellCenter>(Bz, index);
-        P(index) = eosEtotToP(gamma, rho(index), vx, vy, vz, bx, by, bz, Etot(index));
+        auto const bx = GridLayout::template project<Scalar::Bx, Scalar::rho>(Bx, index);
+        auto const by = GridLayout::template project<Scalar::By, Scalar::rho>(By, index);
+        auto const bz = GridLayout::template project<Scalar::Bz, Scalar::rho>(Bz, index);
+        P(index)      = eosEtotToP(gamma, rho(index), vx, vy, vz, bx, by, bz, Etot(index));
     }
 
 

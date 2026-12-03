@@ -5,8 +5,10 @@
 #include "core/def/phare_config.hpp"
 #include "core/data/particles/particle_array.hpp"
 #include "core/numerics/ohm/ohm.hpp"
+#include "core/boundary/boundary_defs.hpp"
 
-#include "phare_simulator_options.hpp"
+#include "core/models/options/mhd_options_def.hpp"
+#include "core/models/external_field_updater_defs.hpp"
 
 #include "amr/samrai.hpp"             // SamraiLifeCycle without simulators
 #include "amr/wrappers/hierarchy.hpp" // for HierarchyRestarter::getRestartFileFullPath
@@ -17,10 +19,16 @@
 #include "core/utilities/timestamps.hpp"
 
 #include "hdf5/phare_hdf5.hpp"
+#include "simulator/simulator_runtime.hpp"
 
 #if PHARE_HAS_HIGHFIVE
 #include "hdf5/detail/h5/h5_file.hpp"
+
+#include "SAMRAI/tbox/HDFDatabase.h"
 #endif
+
+#include <algorithm>
+#include <filesystem>
 
 namespace py = pybind11;
 
@@ -50,7 +58,6 @@ void declareDim(py::module& m)
         .def_readwrite("iCell", &CP::iCell)
         .def_readwrite("delta", &CP::delta)
         .def_readwrite("weight", &CP::weight)
-        .def_readwrite("charge", &CP::charge)
         .def_readwrite("v", &CP::v)
         .def("size", &CP::size);
 
@@ -66,6 +73,63 @@ auto pybind_version()
     ss << PHARE_TO_STR(PYBIND11_VERSION_PATCH);
     return ss.str();
 }
+
+namespace
+{
+    std::string first_restart_file(std::string const& folder)
+    {
+        namespace fs = std::filesystem;
+        std::vector<fs::path> files;
+        if (fs::is_directory(folder))
+            for (auto const& entry : fs::recursive_directory_iterator(folder))
+                if (entry.is_regular_file()
+                    and entry.path().filename().string().starts_with("proc."))
+                    files.push_back(entry.path());
+        if (files.empty())
+            throw std::runtime_error("no restart file under " + folder);
+        return std::ranges::min(files).string();
+    }
+
+    double restored_time(std::string const& folder)
+    {
+        _PHARE_WITH_HIGHFIVE({
+            auto const file = mpi::is_init()
+                                  ? PHARE::amr::HierarchyRestarter::getRestartFileFullPath(folder)
+                                  : first_restart_file(folder);
+            if (!std::filesystem::exists(file))
+                throw std::runtime_error("no restart file " + file + " under " + folder);
+
+            {
+                PHARE::hdf5::h5::HighFiveFile h5File{file, HighFive::File::ReadOnly,
+                                                     /*para=*/false};
+                auto const phare = h5File.file().getGroup("/phare");
+                if (phare.hasAttribute("time"))
+                {
+                    double time = 0;
+                    phare.getAttribute("time").read(time);
+                    return time;
+                }
+            }
+
+            SAMRAI::tbox::HDFDatabase db{"restored_time"};
+            db.open(file);
+            if (db.keyExists("TimeRefinementIntegrator"))
+            {
+                auto const integrator = db.getDatabase("TimeRefinementIntegrator");
+                if (integrator->keyExists("d_integrator_time"))
+                {
+                    auto const time = integrator->getDouble("d_integrator_time");
+                    db.close();
+                    return time;
+                }
+            }
+            db.close();
+            throw std::runtime_error("restart file " + file + " holds no restart time");
+        });
+
+        throw std::runtime_error("PHARE not built with highfive support");
+    }
+} // namespace
 
 auto samrai_version()
 {
@@ -97,14 +161,17 @@ PYBIND11_MODULE(cpp_etc, m)
     m.def("mpi_size", []() { return mpi::size(); });
     m.def("mpi_rank", []() { return mpi::rank(); });
     m.def("mpi_barrier", []() { mpi::barrier(); });
+    m.def("mpi_abort", [](int const code) { mpi::abort(code); });
     m.def("mpi_initialized", []() { return mpi::is_init(); });
+    m.def("mpi_hostname", []() { return mpi::hostname(); });
+    m.def("mpi_is_root_rank_for_host", []() { return mpi::is_root_rank_for_host(); });
 
     py::class_<SamraiLifeCycle, std::shared_ptr<SamraiLifeCycle>>(m, "SamraiLifeCycle")
         .def(py::init<>())
         .def("reset", &SamraiLifeCycle::reset);
 
     py::class_<PHARE::amr::Hierarchy, std::shared_ptr<PHARE::amr::Hierarchy>>(m, "AMRHierarchy");
-    m.def("make_hierarchy", []() { return PHARE::amr::Hierarchy::make(); });
+    m.def("make_hierarchy", []() { return PHARE::make_hierarchy(); });
 
     m.def("makePyArrayWrapper", makePyArrayWrapper<double>);
 
@@ -137,6 +204,7 @@ PYBIND11_MODULE(cpp_etc, m)
 
         throw std::runtime_error("PHARE not built with highfive support");
     });
+    m.def("restored_time", restored_time);
     m.def("serialized_simulation_string", [&](std::string const& path) -> std::string {
         _PHARE_WITH_HIGHFIVE({
             auto const& restart_file = samrai_restart_file(path);
@@ -148,6 +216,10 @@ PYBIND11_MODULE(cpp_etc, m)
         throw std::runtime_error("PHARE not built with highfive support");
     });
 
+    py::enum_<core::ExternalFieldUpdaterType>(m, "ExternalFieldUpdaterType")
+        .value("user-defined", core::ExternalFieldUpdaterType::UserDefined)
+        .value("dipole", core::ExternalFieldUpdaterType::Dipole);
+
 
     py::enum_<MHDOpts::TimeIntegratorType>(m, "TimeIntegratorType")
         .value("euler", MHDOpts::TimeIntegratorType::Euler)
@@ -158,6 +230,12 @@ PYBIND11_MODULE(cpp_etc, m)
     py::enum_<core::HyperMode>(m, "HyperMode")
         .value("constant", core::HyperMode::constant)
         .value("spatial", core::HyperMode::spatial);
+
+    py::enum_<core::BoundaryType>(m, "BoundaryType")
+        .value("none", core::BoundaryType::None)
+        .value("reflective", core::BoundaryType::Reflective)
+        .value("super_magnetofast_inflow", core::BoundaryType::SuperMagnetofastInflow)
+        .value("open", core::BoundaryType::Open);
 
     declareDim<1>(m);
     declareDim<2>(m);

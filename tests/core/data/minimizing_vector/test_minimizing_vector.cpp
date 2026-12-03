@@ -2,6 +2,7 @@
 #include "gtest/gtest.h"
 
 #include "core/data/vector.hpp"
+#include "core/data/field/field_scratch.hpp"
 
 using namespace PHARE::core;
 
@@ -105,7 +106,10 @@ TEST(MinimizingVector, dataPointerMatchesElements)
 {
     MinimizingVector<int> v;
     v.get(4);
-    v[0] = 1; v[1] = 2; v[2] = 3; v[3] = 4;
+    v[0]    = 1;
+    v[1]    = 2;
+    v[2]    = 3;
+    v[3]    = 4;
     auto* p = v.data();
     for (int i = 0; i < 4; ++i)
         EXPECT_EQ(p[i], i + 1);
@@ -116,7 +120,9 @@ TEST(MinimizingVector, operatorStarReturnsUnderlyingVector)
 {
     MinimizingVector<int> v;
     v.get(3);
-    v[0] = 10; v[1] = 20; v[2] = 30;
+    v[0]        = 10;
+    v[1]        = 20;
+    v[2]        = 30;
     auto& inner = *v;
     EXPECT_EQ(inner.size(), 3u);
     EXPECT_EQ(inner[1], 20);
@@ -209,6 +215,66 @@ TEST(MinimizingVector, reserveAndClearShrinks)
         v.reserve_and_clear(100);
 
     EXPECT_LT(v.capacity(), large_cap);
+}
+
+
+TEST(FieldScratch, isOneInstance)
+{
+    EXPECT_EQ(&field_scratch(), &field_scratch());
+}
+
+
+TEST(FieldScratch, capacityGrowsAndIsZeroAfterRelease)
+{
+    release_field_scratch();
+    EXPECT_EQ(field_scratch().capacity(), 0u);
+
+    field_scratch().get_no_copy(1000);
+    EXPECT_GE(field_scratch().capacity(), 1000u);
+
+    field_scratch().reserve_and_clear(5000);
+    EXPECT_GE(field_scratch().capacity(), 5000u);
+
+    release_field_scratch();
+    EXPECT_EQ(field_scratch().size(), 0u);
+    EXPECT_EQ(field_scratch().capacity(), 0u);
+}
+
+
+TEST(FieldScratch, nestedWriteThrows)
+{
+    ScratchWrite outer;
+    EXPECT_THROW(ScratchWrite{}, std::runtime_error);
+}
+
+
+TEST(FieldScratch, writeWhileReadThrows)
+{
+    ScratchRead reader;
+    EXPECT_THROW(ScratchWrite{}, std::runtime_error);
+}
+
+
+TEST(FieldScratch, nestedReadSeesWriterData)
+{
+    ScratchWrite writer;
+    writer.get().get_no_copy(3)() = {1, 2, 3};
+    {
+        ScratchRead reader;
+        EXPECT_EQ(reader.get().size(), 3u);
+        EXPECT_EQ(reader.get()[2], 3);
+    }
+    EXPECT_EQ(field_scratch_holders(), 1);
+}
+
+
+TEST(FieldScratch, sequentialWritesAreFine)
+{
+    {
+        ScratchWrite first;
+    }
+    ScratchWrite second;
+    EXPECT_EQ(field_scratch_holders(), 1);
 }
 
 

@@ -4,7 +4,9 @@
 #include "core/def.hpp"
 #include "phare_mpi.hpp" // IWYU pragma: keep
 #include "core/utilities/span.hpp"
-#include "core/utilities/types.hpp"
+#include "core/utilities/logic.hpp"
+#include "core/utilities/array.hpp"
+#include "core/utilities/meta/container_meta.hpp"
 
 #include <vector>
 #include <string>
@@ -36,9 +38,18 @@ NO_DISCARD int rank();
 
 void barrier();
 
+// ends every rank, for errors where the other ranks may be blocked waiting on this one
+void abort(int const code);
+
 NO_DISCARD std::string date_time(std::string format = "%Y-%m-%d-%H:%M:%S");
 
 NO_DISCARD std::int64_t unix_timestamp_now();
+
+NO_DISCARD std::string hostname();
+
+// true for the lowest rank on each host
+// collective on first call! every rank must make the first call
+NO_DISCARD bool is_root_rank_for_host();
 
 inline bool is_init()
 {
@@ -84,7 +95,7 @@ auto all_get_from(int const& rank_, Fn&& fn, Args&&... args)
 
     int count = 1; // default
     MPI_Datatype sendtype;
-    if constexpr (std::is_same_v<std::string, Data> or core::is_std_vector_v<Data>)
+    if constexpr (std::is_same_v<std::string, Data> or core::IsStdVector<Data>)
     {
         sendtype = mpi_type_for<typename Data::value_type>();
         count    = all_get_from(rank_, [&]() { return var.size(); });
@@ -155,7 +166,7 @@ void _collect_vector(SendBuff const& sendBuff, RcvBuff& rcvBuff, std::vector<int
 template<typename Vector>
 NO_DISCARD std::vector<Vector> collectVector(Vector const& sendBuff, int mpi_size = 0)
 {
-    using Data = typename Vector::value_type;
+    using Data = Vector::value_type;
 
     if (mpi_size == 0)
         MPI_Comm_size(MPI_COMM_WORLD, &mpi_size);
@@ -196,7 +207,7 @@ template<typename T, std::size_t size>
 NO_DISCARD auto collectArrays(std::array<T, size> const& arr, int mpi_size)
 {
     using Array = std::array<T, size>;
-    using Data  = typename Array::value_type;
+    using Data  = Array::value_type;
 
     if (mpi_size == 0)
         MPI_Comm_size(MPI_COMM_WORLD, &mpi_size);
@@ -230,9 +241,12 @@ NO_DISCARD std::vector<Data> collect(Data const& data, int mpi_size)
     if (mpi_size == 0)
         MPI_Comm_size(MPI_COMM_WORLD, &mpi_size);
 
-    if constexpr (std::is_same_v<std::string, Data> or core::is_std_vector_v<Data>)
+    if constexpr (std::is_same_v<std::string, Data> or core::IsStdVector<Data>)
         return collectVector(data, mpi_size);
-    else if constexpr (core::is_std_array_v<Data, 1>)
+    // size 1 only, as before: requires keeps tuple_size_v from being instantiated for non arrays
+    else if constexpr (requires {
+                           requires core::IsStdArray<Data> and std::tuple_size_v<Data> == 1;
+                       })
         return collectArrays(data, mpi_size);
     else
     {

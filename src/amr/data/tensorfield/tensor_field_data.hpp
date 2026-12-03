@@ -1,7 +1,7 @@
 #ifndef PHARE_SRC_AMR_TENSORFIELD_TENSORFIELD_DATA_HPP
 #define PHARE_SRC_AMR_TENSORFIELD_TENSORFIELD_DATA_HPP
 
-#include "core/data/vector.hpp"
+#include "core/data/field/field_scratch.hpp"
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "core/logger.hpp"
@@ -35,7 +35,7 @@ class TensorFieldData : public SAMRAI::hier::PatchData
 
     static constexpr auto NO_ROTATE = SAMRAI::hier::Transformation::NO_ROTATE;
 
-    using tensor_t             = typename PhysicalQuantity::template TensorType<rank_>;
+    using tensor_t             = PhysicalQuantity::template TensorType<rank_>;
     using TensorFieldOverlap_t = TensorFieldOverlap<rank_>;
 
 public:
@@ -58,9 +58,11 @@ public:
     static constexpr auto rank      = rank_;
     static constexpr auto N         = core::detail::tensor_field_dim_from_rank<rank>();
 
-    using Geometry        = TensorFieldGeometry<rank, GridLayoutT, PhysicalQuantity>;
-    using gridlayout_type = GridLayoutT;
-    using grid_type       = Grid_t;
+    using Geometry          = TensorFieldGeometry<rank, GridLayoutT, PhysicalQuantity>;
+    using gridlayout_type   = GridLayoutT;
+    using grid_type         = Grid_t;
+    using field_type        = Grid_t::field_type;
+    using tensor_field_type = core::TensorField<field_type, PhysicalQuantity, rank>;
 
     /*** \brief Construct a TensorFieldData from information associated to a patch
      *
@@ -74,6 +76,7 @@ public:
         , gridLayout{layout}
         , grids{make_grids(core::detail::tensor_field_names<rank>(name), layout, qty)}
         , quantity_{qty}
+        , name_{name}
     {
     }
 
@@ -230,8 +233,21 @@ public:
         PHARE_LOG_SCOPE(3, "TensorFieldData::packStream");
 
         std::size_t const expectedSize = getDataStreamSize_(overlap) / sizeof(value_type);
-        auto& buffer                   = tmp.reserve_and_clear(expectedSize)();
-        auto& tFieldOverlap            = dynamic_cast<TensorFieldOverlap_t const&>(overlap);
+        core::ScratchWrite scratch;
+        auto& buffer = scratch.get().get_no_copy(expectedSize)();
+
+        packTo(buffer, overlap);
+
+        stream.pack(buffer.data(), buffer.size());
+    }
+
+
+    /*** \brief Writes into `buffer` what packStream puts on the stream for `overlap`;
+     * `buffer` holds getDataStreamSize(overlap) / sizeof(value_type) values.
+     */
+    void packTo(auto&& buffer, SAMRAI::hier::BoxOverlap const& overlap) const
+    {
+        auto& tFieldOverlap = dynamic_cast<TensorFieldOverlap_t const&>(overlap);
 
         SAMRAI::hier::Transformation const& transformation = tFieldOverlap.getTransformation();
 
@@ -239,6 +255,7 @@ public:
             throw std::runtime_error(
                 "Rotations are not supported in PHARE (TensorFieldData::packStream)");
 
+        std::size_t seek = 0;
         for (std::size_t c = 0; c < N; ++c)
             for (auto const& box : tFieldOverlap[c]->getDestinationBoxContainer())
             {
@@ -253,11 +270,9 @@ public:
 
                 auto const finalBox = phare_box_from<dimension>(packBox);
                 core::FieldBox<Grid_t const> src{source, gridLayout, finalBox};
-                src.append_to(buffer);
+                src.copy_to(buffer, seek);
+                seek += src.lcl_box.size();
             }
-
-        // Once we have fill the buffer, we send it on the stream
-        stream.pack(buffer.data(), buffer.size());
     }
 
 
@@ -278,16 +293,33 @@ public:
     {
         PHARE_LOG_SCOPE(3, "TensorFieldData::unpackStream");
 
+        // For unpacking we need to know how much element we will need to extract
+        core::ScratchWrite scratch;
+        auto& buffer = scratch.get().get_no_copy(getDataStreamSize(overlap) / sizeof(value_type))();
+
+        // We flush a portion of the stream on the buffer.
+        stream.unpack(buffer.data(), buffer.size());
+
+        unpackFrom<Operator>(buffer, overlap, dst_grids);
+    }
+
+
+    /*** \brief Applies Operator to `dst_grids` (this patch data's grids by default) and
+     * `buffer`, laid out as packStream puts it on the stream, over the overlap boxes.
+     */
+    template<typename Operator>
+    void unpackFrom(auto const& buffer, SAMRAI::hier::BoxOverlap const& overlap)
+    {
+        unpackFrom<Operator>(buffer, overlap, grids);
+    }
+
+    template<typename Operator>
+    void unpackFrom(auto const& buffer, SAMRAI::hier::BoxOverlap const& overlap, auto& dst_grids)
+    {
         auto& tFieldOverlap = dynamic_cast<TensorFieldOverlap_t const&>(overlap);
 
         if (tFieldOverlap.getTransformation().getRotation() != NO_ROTATE)
             throw std::runtime_error("Rotations are not supported in PHARE");
-
-        // For unpacking we need to know how much element we will need to extract
-        auto& buffer = tmp.get_no_copy(getDataStreamSize(overlap) / sizeof(value_type))();
-
-        // We flush a portion of the stream on the buffer.
-        stream.unpack(buffer.data(), buffer.size());
 
         // Here the seek counter will be used to index buffer
         std::size_t seek = 0;
@@ -331,6 +363,23 @@ public:
         return patchData->grids;
     }
 
+    /**
+     * @brief Get a TensorField associated to data with @p id on @p patch.
+     *
+     * @param patch the AMR patch
+     * @param id the resource index of the data
+     * @return a tensor field
+     **/
+    static tensor_field_type getTensorField(SAMRAI::hier::Patch const& patch, int const id)
+    {
+        auto const& patchData = std::dynamic_pointer_cast<This>(patch.getPatchData(id));
+        if (!patchData)
+            throw std::runtime_error("cannot cast to TensorFieldData");
+        tensor_field_type tensorField{patchData->name_, patchData->quantity_};
+        tensorField.setBuffer(&patchData->grids);
+        return tensorField;
+    }
+
 
     template<typename Operation>
     void operate(SAMRAI::hier::PatchData const& src, SAMRAI::hier::BoxOverlap const& overlap);
@@ -344,8 +393,8 @@ public:
 
 private:
     tensor_t quantity_; ///! PhysicalQuantity used for this field data
+    std::string name_;
 
-    static inline core::MinimizingVector<value_type> tmp; // LESS ALLOCATIONS
 
 
 

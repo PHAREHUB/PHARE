@@ -2,6 +2,8 @@
 #define PHARE_CORE_NUMERICS_PRIMITIVE_CONSERVATIVE_CONVERTER_HPP
 
 
+#include <array>
+
 #include "core/utilities/index/index.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 
@@ -13,7 +15,12 @@ inline auto vToRhoV(auto const& rho, auto const& Vx, auto const& Vy, auto const&
     auto const rhoVy = rho * Vy;
     auto const rhoVz = rho * Vz;
 
-    return std::make_tuple(rhoVx, rhoVy, rhoVz);
+    return std::array{rhoVx, rhoVy, rhoVz};
+}
+
+inline auto vToRhoV(auto const& rho, auto const& V)
+{
+    return vToRhoV(rho, V[0], V[1], V[2]);
 }
 
 inline auto eosPToEtot(double const gamma, auto const& rho, auto const& vx, auto const& vy,
@@ -30,6 +37,7 @@ template<typename GridLayout>
 class ToConservativeConverter
 {
     constexpr static auto dimension = GridLayout::dimension;
+    using Scalar                    = GridLayout::Scalar;
 
 public:
     ToConservativeConverter(GridLayout const& layout, double const gamma)
@@ -84,12 +92,9 @@ private:
 
 
 
-        auto const bx
-            = GridLayout::template project<GridLayout::implT::faceXToCellCenter>(Bx, index);
-        auto const by
-            = GridLayout::template project<GridLayout::implT::faceYToCellCenter>(By, index);
-        auto const bz
-            = GridLayout::template project<GridLayout::implT::faceZToCellCenter>(Bz, index);
+        auto const bx = GridLayout::template project<Scalar::Bx, Scalar::rho>(Bx, index);
+        auto const by = GridLayout::template project<Scalar::By, Scalar::rho>(By, index);
+        auto const bz = GridLayout::template project<Scalar::Bz, Scalar::rho>(Bz, index);
 
         Etot(index)
             = eosPToEtot(gamma, rho(index), Vx(index), Vy(index), Vz(index), bx, by, bz, P(index));

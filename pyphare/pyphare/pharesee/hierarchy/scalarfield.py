@@ -1,5 +1,5 @@
 from . import tensorfield
-from .hierarchy_utils import compute_hier_from, compute_rename, rename, _compute_neg
+from .hierarchy_utils import _compute_neg, compute_hier_from, compute_rename, rename
 
 
 class ScalarField(tensorfield.AnyTensorField):
@@ -12,6 +12,8 @@ class ScalarField(tensorfield.AnyTensorField):
         return super().FROM(cls, renamed_hier)
 
     def __add__(self, other):
+        if tensorfield.is_amr_field(other):  # new-path field: let it raise TypeError
+            return NotImplemented
         assert isinstance(other, (ScalarField, int, float))
         h_self = rename(self, ["self_value"])
 
@@ -24,14 +26,18 @@ class ScalarField(tensorfield.AnyTensorField):
         elif isinstance(other, (int, float)):
             h = compute_hier_from(self._compute_add, (h_self,), other=other)
         else:
-            raise RuntimeError("right operand not supported")
+            raise TypeError("right operand not supported")
 
         return ScalarField.FROM(h)
 
     def __radd__(self, other):
+        if tensorfield.is_amr_field(other):  # new-path field: let it raise TypeError
+            return NotImplemented
         return self.__add__(other)
 
     def __sub__(self, other):
+        if tensorfield.is_amr_field(other):  # new-path field: let it raise TypeError
+            return NotImplemented
         assert isinstance(other, (ScalarField, int, float))
         h_self = rename(self, ["self_value"])
 
@@ -44,11 +50,13 @@ class ScalarField(tensorfield.AnyTensorField):
         elif isinstance(other, (int, float)):
             h = compute_hier_from(self._compute_sub, (h_self,), other=other)
         else:
-            raise RuntimeError("right operand not supported")
+            raise TypeError("right operand not supported")
 
         return ScalarField.FROM(h)
 
     def __mul__(self, other):
+        if tensorfield.is_amr_field(other):  # new-path field: let it raise TypeError
+            return NotImplemented
         assert isinstance(other, (ScalarField, int, float))
         h_self = rename(self, ["self_value"])
 
@@ -58,14 +66,18 @@ class ScalarField(tensorfield.AnyTensorField):
         elif isinstance(other, (int, float)):
             h = compute_hier_from(self._compute_mul, (h_self,), other=other)
         else:
-            raise RuntimeError("right operand not supported")
+            raise TypeError("right operand not supported")
 
         return ScalarField.FROM(h)
 
     def __rmul__(self, other):
+        if tensorfield.is_amr_field(other):  # new-path field: let it raise TypeError
+            return NotImplemented
         return self.__mul__(other)
 
     def __truediv__(self, other):
+        if tensorfield.is_amr_field(other):  # new-path field: let it raise TypeError
+            return NotImplemented
         assert isinstance(other, (ScalarField, int, float))
         h_self = rename(self, ["self_value"])
 
@@ -75,11 +87,13 @@ class ScalarField(tensorfield.AnyTensorField):
         elif isinstance(other, (int, float)):
             h = compute_hier_from(self._compute_truediv, (h_self,), other=other)
         else:
-            raise RuntimeError("right operand not supported")
+            raise TypeError("right operand not supported")
 
         return ScalarField.FROM(h)
 
     def __rtruediv__(self, other):
+        if tensorfield.is_amr_field(other):  # new-path field: let it raise TypeError
+            return NotImplemented
         assert isinstance(other, (int, float))
         h_self = rename(self, ["self_value"])
 

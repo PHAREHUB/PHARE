@@ -4,11 +4,14 @@
 #include <cstddef>
 #include <string>
 #include <array>
+#include <span>
 #include <vector>
+#include <stdexcept>
 #include <unordered_map>
 
 #include "core/def.hpp"
-#include "core/utilities/types.hpp"
+#include "core/utilities/meta/for_N.hpp"
+#include "core/utilities/numeric.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 
 namespace PHARE::core::detail
@@ -56,9 +59,10 @@ public:
     static constexpr std::size_t dimension = Field_t::dimension;
     static constexpr std::size_t rank      = rank_;
 
-    using field_type = Field_t;
-    using value_type = typename Field_t::type;
-    using tensor_t   = typename PhysicalQuantity::template TensorType<rank>;
+    using field_type     = Field_t;
+    using value_type     = Field_t::type;
+    using tensor_t       = PhysicalQuantity::template TensorType<rank>;
+    using component_type = Component;
 
 
     TensorField()                                     = delete;
@@ -73,7 +77,7 @@ public:
         , physQties_{PhysicalQuantity::componentsQuantities(physQty)}
         , componentNames_{detail::tensor_field_names<rank>(name)}
         , components_{detail::tensor_field_make_fields<Field_t>(componentNames_, physQties_)}
-        , nameToIndex_{makeMap_(std::make_index_sequence<N>{})}
+        , nameToIndex_{makeMap_()}
     {
     }
 
@@ -112,8 +116,11 @@ public:
 
     void zero()
     {
-        if (!isUsable())
-            throw std::runtime_error("Error, cannot zero the TensorField because it is not usable");
+        PHARE_DEBUG_DO({
+            if (!isUsable())
+                throw std::runtime_error(
+                    "Error, cannot zero the TensorField because it is not usable");
+        })
 
         for (auto& component : components_)
             component.zero();
@@ -129,21 +136,13 @@ public:
 
 
 
-    void _check() const
-    {
-        if (!isUsable())
-            throw std::runtime_error("Error - TensorField not usable");
-    }
-
     NO_DISCARD field_type& getComponent(Component component)
     {
-        _check();
         return components_[_get_index_for(component)];
     }
 
     NO_DISCARD field_type const& getComponent(Component component) const
     {
-        _check();
         return components_[_get_index_for(component)];
     }
 
@@ -154,20 +153,15 @@ public:
     }
 
 
-    template<std::size_t... Index>
-    NO_DISCARD auto components(std::index_sequence<Index...>) const
+    NO_DISCARD auto components() const
     {
-        return std::forward_as_tuple((*this)[Index]...);
+        return for_N_fold<N>([&](auto... i) { return std::forward_as_tuple((*this)[i]...); });
     }
-    NO_DISCARD auto components() const { return components(std::make_index_sequence<N>{}); }
 
-
-    template<std::size_t... Index>
-    NO_DISCARD auto components(std::index_sequence<Index...>)
+    NO_DISCARD auto components()
     {
-        return std::forward_as_tuple((*this)[Index]...);
+        return for_N_fold<N>([&](auto... i) { return std::forward_as_tuple((*this)[i]...); });
     }
-    NO_DISCARD auto components() { return components(std::make_index_sequence<N>{}); }
 
 
     NO_DISCARD auto& operator()(Component component) const { return getComponent(component); }
@@ -184,17 +178,12 @@ public:
 
     void copyData(TensorField const& source)
     {
-        if (isUsable() && source.isUsable())
-        {
-            for (std::size_t i = 0; i < N; ++i)
-            {
-                components_[i].copyData(source.components_[i]);
-            }
-        }
-        else
-        {
-            throw std::runtime_error("Error, unusable TensorField, cannot copyData");
-        }
+        PHARE_DEBUG_DO({
+            if (!isUsable() || !source.isUsable())
+                throw std::runtime_error("Error, unusable TensorField, cannot copyData");
+        })
+
+        for_N<N>([&](auto i) { components_[i].copyData(source.components_[i]); });
     }
 
 
@@ -218,11 +207,11 @@ private:
     }
 
 
-    template<std::size_t... Index>
-    auto makeMap_(std::index_sequence<Index...>) const
+    auto makeMap_() const
     {
         std::unordered_map<std::string, std::size_t> m;
-        ((m[componentNames_[Index]] = Index), ...);
+        for (std::size_t i = 0; i < N; ++i)
+            m[componentNames_[i]] = i;
         return m;
     }
 
@@ -240,6 +229,38 @@ private:
 
 template<typename Field_t, typename PhysicalQuantity>
 using SymTensorField = TensorField<Field_t, PhysicalQuantity, /*rank=*/2>;
+
+
+template<typename TensorFieldT, typename GridLayout>
+NO_DISCARD std::size_t alloc_size(typename TensorFieldT::tensor_t qty, GridLayout const& layout)
+{
+    TensorFieldT const components{"", qty};
+    std::size_t size = 0;
+    for (std::size_t i = 0; i < components.size(); ++i)
+        size += product(layout.allocSize(components[i].physicalQuantity()));
+    return size;
+}
+
+
+template<typename TensorFieldT, typename GridLayout>
+NO_DISCARD TensorFieldT view_on(std::string const& name,
+                                std::span<typename TensorFieldT::value_type> buffer,
+                                typename TensorFieldT::tensor_t qty, GridLayout const& layout)
+{
+    if (buffer.size() < alloc_size<TensorFieldT>(qty, layout))
+        throw std::runtime_error("view_on: buffer too small for " + name);
+
+    TensorFieldT view{name, qty};
+    auto* data = buffer.data();
+    for (std::size_t i = 0; i < view.size(); ++i)
+    {
+        auto const shape = layout.allocSize(view[i].physicalQuantity());
+        view[i] = typename TensorFieldT::field_type{view[i].name(), view[i].physicalQuantity(),
+                                                    data, shape};
+        data += product(shape);
+    }
+    return view;
+}
 
 
 } // namespace PHARE::core

@@ -48,6 +48,8 @@ public:
 
 
     //------ valid for all h5type writers -------------------------------------
+    void flush() { fileData_.clear(); }
+
     void finalize(DiagnosticProperties& diagnostic)
     {
         // we close the file by removing the associated file
@@ -117,7 +119,8 @@ protected:
         auto& h5Writer = this->h5Writer_;
 
         Attributes popAttributes;
-        popAttributes["pop_mass"] = pop.mass();
+        popAttributes["pop_mass"]   = pop.mass();
+        popAttributes["pop_charge"] = pop.charge();
         h5Writer.writeGlobalAttributeDict(file, popAttributes, "/");
     }
 

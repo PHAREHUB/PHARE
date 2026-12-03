@@ -4,7 +4,7 @@
 #include "core/def.hpp"
 #include "core/logger.hpp"
 #include "core/data/tensorfield/tensorfield.hpp"
-#include "core/utilities/types.hpp"
+#include "core/utilities/meta/for_N.hpp"
 
 #include "amr/utilities/box/amr_box.hpp"
 #include "amr/data/field/field_geometry.hpp"
@@ -20,26 +20,23 @@
 namespace PHARE::amr
 {
 /*
-  This class is used to synchronize pure ghost values from src domain values
-    in that case, we default overwrite_interior to "false" so none of the two patches overwrites
-    the shared border nodes and only pure ghost nodes are filled.
+  Mostly a copy of BoxGeometryVariableFillPattern. With overwrite_interior false (the default),
+  it fills pure ghost values from src domain values: neither patch overwrites the shared border
+  nodes. Notes on shared-node overwrite interior: https://github.com/LLNL/SAMRAI/issues/170
 
-  Notes on shared-node overwrite interior: https://github.com/LLNL/SAMRAI/issues/170
+  overwrite_interior is a template parameter so that the two settings are two types, which SAMRAI
+  never puts in one equivalence class (it computes the overlaps of a class from its first item).
+  Splitting by fill pattern type is fine for this flag only: on the coarse interpolation level,
+  where SAMRAI replaces the fill patterns (centered_factory.hpp), the whole patch data is filled
+  and the flag does not matter.
 */
-// This class is mostly a copy of BoxGeometryVariableFillPattern
-template<std::size_t dimension>
+template<std::size_t dimension, bool overwrite_interior = false>
 class FieldFillPattern : public SAMRAI::xfer::VariableFillPattern
 {
     constexpr static std::size_t dim = dimension;
 
 public:
-    // defaulted param makes this the default constructor also
-    FieldFillPattern(bool overwrite_interior = false)
-        : overwrite_interior_{overwrite_interior}
-
-    {
-    }
-
+    FieldFillPattern() = default;
 
     virtual ~FieldFillPattern() {}
 
@@ -57,9 +54,9 @@ public:
 
         assert(fn_overwrite_interior == true); // expect default as true
 
-        return dst_geometry.calculateOverlap(src_geometry, src_mask, fill_box, overwrite_interior_,
-
-                                             transformation);
+        return dynamic_cast<FillPatternGeometry const&>(dst_geometry)
+            .calculateUnroundedOverlap(src_geometry, src_mask, fill_box, overwrite_interior,
+                                       transformation);
     }
 
     /*
@@ -89,7 +86,7 @@ public:
         auto basic_overlap
             = pdf.getBoxGeometry(patch_box)->setUpOverlap(overlap_boxes, transformation);
 
-        if (overwrite_interior_)
+        if constexpr (overwrite_interior)
             return basic_overlap;
 
         // from here we do not overwrite interior values
@@ -126,21 +123,17 @@ private:
          */
         return SAMRAI::hier::IntVector::getZero(SAMRAI::tbox::Dimension(1));
     }
-
-    bool const overwrite_interior_;
 };
 
 
-template<std::size_t dimension, std::size_t rank_ = 1>
+// overwrite_interior as in FieldFillPattern
+template<std::size_t dimension, std::size_t rank_ = 1, bool overwrite_interior = false>
 class TensorFieldFillPattern : public SAMRAI::xfer::VariableFillPattern
 {
     static constexpr std::size_t N = core::detail::tensor_field_dim_from_rank<rank_>();
 
 public:
-    TensorFieldFillPattern(bool overwrite_interior = false)
-        : overwrite_interior_{overwrite_interior}
-    {
-    }
+    TensorFieldFillPattern() = default;
 
     ~TensorFieldFillPattern() override = default;
 
@@ -152,10 +145,11 @@ public:
                      SAMRAI::hier::Transformation const& transformation) const override
     {
         // Note fn_overwrite_interior is the boolean passed by SAMRAI and is always true
-        // this `VariableFillPattern` overrides this behavior using its own `overwrite_interior_`
-        // set on construction and depending on the use case.
-        return dst_geometry.calculateOverlap(src_geometry, src_mask, fill_box, overwrite_interior_,
-                                             transformation);
+        // this `VariableFillPattern` overrides this behavior using its own `overwrite_interior`
+        // set by its type and depending on the use case.
+        return dynamic_cast<FillPatternGeometry const&>(dst_geometry)
+            .calculateUnroundedOverlap(src_geometry, src_mask, fill_box, overwrite_interior,
+                                       transformation);
     }
 
     std::shared_ptr<SAMRAI::hier::BoxOverlap>
@@ -173,7 +167,7 @@ public:
         auto basic_overlap
             = pdf.getBoxGeometry(patch_box)->setUpOverlap(overlap_boxes, transformation);
 
-        if (overwrite_interior_)
+        if constexpr (overwrite_interior)
             return basic_overlap;
 
         // from here we do not overwrite interior values
@@ -187,7 +181,7 @@ public:
         auto& toverlap = dynamic_cast<TensorFieldOverlap<rank_> const&>(*basic_overlap);
         auto&& interiorTensorFieldBox = casted.interiorTensorFieldBox();
 
-        auto overlaps = PHARE::core::for_N_make_array<N>([&](auto i) {
+        auto overlaps = core::for_N_make_array<N>([&](auto i) {
             auto& overlap          = toverlap[i];
             auto& interiorFieldBox = interiorTensorFieldBox[i];
             auto destinationBoxes  = overlap->getDestinationBoxContainer();
@@ -212,10 +206,45 @@ private:
         TBOX_ERROR("getStencilWidth() should not be called for TensorFieldFillPattern.");
         return SAMRAI::hier::IntVector::getZero(SAMRAI::tbox::Dimension(1));
     }
-
-    bool overwrite_interior_;
 };
 
+template<std::size_t dimension>
+class NoOverlapFillPattern : public SAMRAI::xfer::VariableFillPattern
+{
+public:
+    std::shared_ptr<SAMRAI::hier::BoxOverlap>
+    calculateOverlap(SAMRAI::hier::BoxGeometry const& dst_geometry,
+                     SAMRAI::hier::BoxGeometry const& /*src_geometry*/,
+                     SAMRAI::hier::Box const& /*dst_patch_box*/,
+                     SAMRAI::hier::Box const& /*src_mask*/, SAMRAI::hier::Box const& /*fill_box*/,
+                     bool const /*overwrite_interior*/,
+                     SAMRAI::hier::Transformation const& transformation) const override
+    {
+        return dst_geometry.setUpOverlap(SAMRAI::hier::BoxContainer{}, transformation);
+    }
+
+    std::shared_ptr<SAMRAI::hier::BoxOverlap>
+    computeFillBoxesOverlap(SAMRAI::hier::BoxContainer const& /*fill_boxes*/,
+                            SAMRAI::hier::BoxContainer const& /*node_fill_boxes*/,
+                            SAMRAI::hier::Box const& patch_box,
+                            SAMRAI::hier::Box const& /*data_box*/,
+                            SAMRAI::hier::PatchDataFactory const& pdf) const override
+    {
+        return pdf.getBoxGeometry(patch_box)->setUpOverlap(
+            SAMRAI::hier::BoxContainer{},
+            SAMRAI::hier::Transformation{SAMRAI::hier::IntVector::getZero(patch_box.getDim())});
+    }
+
+    std::string const& getPatternName() const override { return s_name_id; }
+
+    SAMRAI::hier::IntVector const& getStencilWidth() override
+    {
+        return SAMRAI::hier::IntVector::getZero(SAMRAI::tbox::Dimension{dimension});
+    }
+
+private:
+    static inline std::string const s_name_id = "NO_OVERLAP_FILL_PATTERN";
+};
 
 /** @brief True if both geometries are built on the same patch, not on a periodic image of it.
  * Distinct overlapping patches may have identical boxes, so box ids are compared, not extents.
@@ -265,7 +294,7 @@ NO_DISCARD bool isSamePatch(Geometry_t const& dst_geometry, Geometry_t const& sr
  *               |          | particles |
  *               0
  * */
-template<typename Gridlayout_t> // ASSUMED ALL PRIMAL!
+template<typename Gridlayout_t> // ghost field boxes follow the field's centering, primal or dual
 class FieldGhostInterpOverlapFillPattern : public SAMRAI::xfer::VariableFillPattern
 {
     std::size_t constexpr static dim = Gridlayout_t::dimension;
@@ -339,7 +368,7 @@ private:
     }
 };
 
-template<typename Gridlayout_t, std::size_t rank_ = 1> // ASSUMED ALL PRIMAL!
+template<typename Gridlayout_t, std::size_t rank_ = 1> // per component, each with its own centering
 class TensorFieldGhostInterpOverlapFillPattern : public SAMRAI::xfer::VariableFillPattern
 {
     std::size_t constexpr static dim = Gridlayout_t::dimension;
@@ -365,13 +394,13 @@ public:
 
         if (isSamePatch(dst_geometry, src_geometry))
         {
-            auto overlaps = PHARE::core::for_N_make_array<N>([&](auto /*i*/) {
+            auto overlaps = core::for_N_make_array<N>([&](auto /*i*/) {
                 return std::make_shared<FieldOverlap>(SAMRAI::hier::BoxContainer{}, transformation);
             });
             return std::make_shared<TensorFieldOverlap<rank_>>(std::move(overlaps));
         }
 
-        auto overlaps = PHARE::core::for_N_make_array<N>([&](auto i) {
+        auto overlaps = core::for_N_make_array<N>([&](auto i) {
             auto overlap = FieldGhostInterpOverlapFillPattern<Gridlayout_t>::calculateOverlap(
                 dst_geometry[i], src_geometry[i], dst_patch_box, src_mask, fill_box,
                 overwrite_interior, transformation);

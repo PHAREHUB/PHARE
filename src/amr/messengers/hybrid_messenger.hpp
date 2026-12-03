@@ -41,7 +41,7 @@ namespace amr
      *
      * - fillElectricGhosts()
      * - fillIonGhostParticles()
-     * - fillIonMomentGhosts()
+     * - fillIonPopMomentGhosts()
      *
      * Synchronization methods of Hybrid quantities:
      *
@@ -56,7 +56,7 @@ namespace amr
     private:
         using IonsT          = decltype(std::declval<HybridModel>().state.ions);
         using VecFieldT      = decltype(std::declval<HybridModel>().state.electromag.E);
-        using IPhysicalModel = typename HybridModel::Interface;
+        using IPhysicalModel = HybridModel::Interface;
         using amr_types      = HybridModel::amr_types;
         using patch_t        = amr_types::patch_t;
         using level_t        = amr_types::level_t;
@@ -117,6 +117,14 @@ namespace amr
             strat_->registerLevel(hierarchy, levelNumber);
         }
 
+        /**
+         * @brief see IMessenger::onHierarchyChanged
+         */
+        void onHierarchyChanged(hierarchy_ptr const& hierarchy, int const levelNumber) override
+        {
+            strat_->onHierarchyChanged(hierarchy, levelNumber);
+        }
+
 
 
         /**
@@ -137,9 +145,10 @@ namespace amr
          * @param levelNumber
          * @param initDataTime
          */
-        void initLevel(IPhysicalModel& model, level_t& level, double const initDataTime) override
+        void initLevel(hierarchy_ptr const& hierarchy, IPhysicalModel& model, level_t& level,
+                       double const initDataTime) override
         {
-            strat_->initLevel(model, level, initDataTime);
+            strat_->initLevel(hierarchy, model, level, initDataTime);
         }
 
 
@@ -311,11 +320,15 @@ namespace amr
         }
 
 
-        // void fillIonMomentGhosts(IonsT& ions, level_t& level,
-        //                          double const fillTime)
-        // {
-        //     strat_->fillIonMomentGhosts(ions, level, fillTime);
-        // }
+        /**
+         * @brief depositLevelGhostParticlesOld deposits the levelGhostParticlesOld of each patch
+         * of a refined level that the patch owns, when the level is initialized
+         */
+        void depositLevelGhostParticlesOld(IonsT& ions, level_t& level)
+        {
+            strat_->depositLevelGhostParticlesOld(ions, level);
+        }
+
 
         // synchronization/coarsening methods
 
@@ -332,11 +345,6 @@ namespace amr
         void fillDensityBorders(IonsT& ions, level_t& level, double const fillTime)
         {
             strat_->fillDensityBorders(ions, level, fillTime);
-        }
-
-        void fillIonBorders(IonsT& ions, level_t& level, double const fillTime)
-        {
-            strat_->fillIonBorders(ions, level, fillTime);
         }
 
         /* -------------------------------------------------------------------------

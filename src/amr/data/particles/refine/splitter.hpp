@@ -1,7 +1,8 @@
 #ifndef PHARE_SPLITTER_HPP
 #define PHARE_SPLITTER_HPP
 
-#include "core/utilities/types.hpp"
+#include "core/utilities/tuple.hpp"
+#include "core/utilities/constants.hpp"
 #include "core/utilities/point/point.hpp"
 
 #include "amr/amr_constants.hpp"
@@ -12,12 +13,13 @@
 #include <tuple>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 
 
 
 namespace PHARE::amr
 {
-// see meta_utilities.hpp for list of declared permutations.
+// see possibleSimulators() in simulator/simulator_def.hpp for the declared permutations.
 
 /** \brief A SplitPattern identifies where refined particles will be placed
  * relative to a coarse particle and their weight.
@@ -101,7 +103,6 @@ private:
             {
                 FineParticle fineParticle = particles[idx++];
                 fineParticle.weight       = particle.weight * weight * power[dimension - 1];
-                fineParticle.charge       = particle.charge;
                 fineParticle.iCell        = particle.iCell;
                 fineParticle.delta        = particle.delta;
                 fineParticle.v            = particle.v;
@@ -112,7 +113,7 @@ private:
                         += static_cast<Delta_t>(pattern.deltas_[rpIndex][iDim]);
                     Delta_t integra = std::floor(fineParticle.delta[iDim]);
                     fineParticle.delta[iDim] -= integra;
-                    fineParticle.iCell[iDim] += static_cast<int32_t>(integra);
+                    fineParticle.iCell[iDim] += static_cast<std::int32_t>(integra);
                 }
             }
         });

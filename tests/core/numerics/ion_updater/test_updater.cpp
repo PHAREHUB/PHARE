@@ -1,7 +1,9 @@
 
 #include "phare_core.hpp"
+#include "simulator/simulator_def.hpp"
 
 #include "core/numerics/ion_updater/ion_updater.hpp"
+#include "core/numerics/moments/level_ghost_ownership.hpp"
 
 #include "tests/core/data/vecfield/test_vecfield_fixtures.hpp"
 #include "tests/core/data/tensorfield/test_tensorfield_fixtures.hpp"
@@ -9,6 +11,7 @@
 #include "gtest/gtest.h"
 
 #include <numeric>
+#include <utility>
 #include <algorithm>
 
 
@@ -224,10 +227,12 @@ struct IonsBuffers
     Grid alphaParticleDensity;
     Grid alphaChargeDensity;
 
-    UsableVecFieldND protonF, alphaF, Vi;
+    UsableVecFieldND protonF, alphaF, Vi, chargeFlux;
     UsableTensorField<dim> M, alpha_M, protons_M;
 
-    static constexpr int ghostSafeMapLayer = ghostWidthForParticles<interp_order>() + 1;
+    static constexpr int ghostSafeMapLayer
+        = ghostWidthForParticles<interp_order>()
+          + particleMapMargin(ghostWidthForParticles<interp_order>());
 
     ParticleArray protonDomain;
     ParticleArray protonPatchGhost;
@@ -260,6 +265,7 @@ struct IonsBuffers
         , protonF{"protons_flux", layout, HybridQuantity::Vector::V}
         , alphaF{"alpha_flux", layout, HybridQuantity::Vector::V}
         , Vi{"bulkVel", layout, HybridQuantity::Vector::V}
+        , chargeFlux{"chargeFlux", layout, HybridQuantity::Vector::V}
         , M{"momentumTensor", layout, HybridQuantity::Tensor::M}
         , alpha_M{"alpha_momentumTensor", layout, HybridQuantity::Tensor::M}
         , protons_M{"protons_momentumTensor", layout, HybridQuantity::Tensor::M}
@@ -297,6 +303,7 @@ struct IonsBuffers
         , protonF{"protons_flux", layout, HybridQuantity::Vector::V}
         , alphaF{"alpha_flux", layout, HybridQuantity::Vector::V}
         , Vi{"bulkVel", layout, HybridQuantity::Vector::V}
+        , chargeFlux{"chargeFlux", layout, HybridQuantity::Vector::V}
         , M{"momentumTensor", layout, HybridQuantity::Tensor::M}
         , alpha_M{"alpha_momentumTensor", layout, HybridQuantity::Tensor::M}
         , protons_M{"protons_momentumTensor", layout, HybridQuantity::Tensor::M}
@@ -326,13 +333,15 @@ struct IonsBuffers
         protonF.copyData(source.protonF);
         alphaF.copyData(source.alphaF);
         Vi.copyData(source.Vi);
+        chargeFlux.copyData(source.chargeFlux);
     }
 
     void setBuffers(Ions& ions)
     {
         {
-            auto const& [V, m, cd, md] = ions.getCompileTimeResourcesViewList();
+            auto const& [V, m, cd, md, cf] = ions.getCompileTimeResourcesViewList();
             Vi.set_on(V);
+            chargeFlux.set_on(cf);
             M.set_on(m);
             cd.setBuffer(&ionChargeDensity);
             md.setBuffer(&ionMassDensity);
@@ -384,9 +393,17 @@ struct IonUpdaterTest : public ::testing::Test
     // grid configuration
     std::array<int, dim> ncells;
     GridLayout layout;
-    // assumes no level ghost cells
-    Boxing_t const boxing{layout,
-                          {grow(layout.AMRBox(), GridLayout::options.particle_ghost_width)}};
+    // level ghost cells on the left, a same-level neighbour on the right (as the particles
+    // loaded below: level ghost particles left, patch ghost particles right)
+    Boxing_t const boxing{layout, {nonLevelGhostBox(layout)}};
+
+    static auto nonLevelGhostBox(GridLayout const& layout)
+    {
+        static_assert(dim == 1);
+        auto box = layout.AMRBox();
+        box.upper[0] += GridLayout::options.particle_ghost_width;
+        return box;
+    }
 
 
     // data for electromagnetic fields
@@ -421,7 +438,7 @@ struct IonUpdaterTest : public ::testing::Test
         for (auto& pop : ions)
         {
             auto const& info         = pop.particleInitializerInfo();
-            auto particleInitializer = ParticleInitializerFactory::create(info);
+            auto particleInitializer = ParticleInitializerFactory::create(info, pop.name());
             particleInitializer->loadParticles(pop.domainParticles(), layout);
         }
 
@@ -521,7 +538,12 @@ struct IonUpdaterTest : public ::testing::Test
         depositParticles(ions, layout, Interpolator<dim, interp_order>{}, DomainDeposit{});
 
 
-        depositParticles(ions, layout, Interpolator<dim, interp_order>{}, LevelGhostDeposit{});
+        // a single patch: it owns its whole level ghost region
+        auto const ownership = makeLevelGhostOwnership(layout.AMRBox(), 0,
+                                                       std::vector<std::pair<Box<int, dim>, int>>{},
+                                                       GridLayout::options.particle_ghost_width);
+        depositParticles(ions, layout, Interpolator<dim, interp_order>{},
+                         LevelGhostDeposit{ownership});
 
 
         ions.computeChargeDensity();
@@ -539,12 +561,12 @@ struct IonUpdaterTest : public ::testing::Test
         {
             double alpha = 0.5;
             interpolate(makeIndexRange(pop.levelGhostParticlesNew()), pop.particleDensity(),
-                        pop.chargeDensity(), pop.flux(), layout,
+                        pop.flux(), layout,
                         /*coef = */ alpha);
 
 
             interpolate(makeIndexRange(pop.levelGhostParticlesOld()), pop.particleDensity(),
-                        pop.chargeDensity(), pop.flux(), layout,
+                        pop.flux(), layout,
                         /*coef = */ (1. - alpha));
         }
     }
@@ -624,11 +646,10 @@ struct IonUpdaterTest : public ::testing::Test
 
             // We do not use the primal box as the last primal is incomplete.
             // This is because level ghosts are only interpolated if they enter the domain
-            for (auto const [amr_idx, lcl_idx] : this->layout.amr_lcl_idx())
-            {
+            this->layout.amr_lcl_idx([&](auto const& amr_idx, auto const& lcl_idx) {
                 ixes.emplace_back(lcl_idx[0]);
                 x.emplace_back(layout.cellCenteredCoordinates(amr_idx)[0]);
-            }
+            });
 
             auto const span   = make_const_span(x);
             auto functionXPtr = function(span); // keep alive
@@ -910,11 +931,11 @@ struct IonUpdaterOwnershipTest : public IonUpdaterTest<DimInterpT>
         this->EM.B.zero();
     }
 
+    static constexpr int ghosts = Super::GridLayout::options.particle_ghost_width;
+
     Boxing_t makeBoxing(std::vector<Box_t> const& nonOwned) const
     {
-        return {this->layout,
-                {grow(this->layout.AMRBox(), Super::GridLayout::options.particle_ghost_width)},
-                nonOwned};
+        return {this->layout, {Super::nonLevelGhostBox(this->layout)}, nonOwned};
     }
 
     static Box_t box(int lower, int upper) { return Box_t{{lower}, {upper}}; }
@@ -1024,6 +1045,95 @@ struct IonUpdaterOwnershipTest : public IonUpdaterTest<DimInterpT>
             ++ipop;
         }
     }
+
+    // Level ghosts moving left by cellsPerHalfPush (up to 2: Boris throws past that), those of the
+    // outermost ghost cell end up 2 cells past the ghost box after the first half push. The ghost
+    // box selector partitions through the cell map: it only drops them before fields are
+    // interpolated on them if the map reaches that far, else they also stay level ghosts.
+    void checkLevelGhostsPastTheGhostBoxAreDropped(double const cellsPerHalfPush)
+    {
+        typename Super::IonUpdater_t ionUpdater{init_dict["simulation"]["algo"]["ion_updater"]};
+
+        auto const boxing = makeBoxing({});
+        auto const pastGhostBox
+            = [&](auto const& p) { return !isIn(Point{p.iCell}, boxing.ghostBox); };
+        auto const twoCellsPast = [&](auto const& p) {
+            return p.iCell[0] == boxing.ghostBox.lower[0] and p.delta[0] - cellsPerHalfPush < -1.;
+        };
+
+        for (auto& pop : this->ions)
+        {
+            setVelocityX(pop.domainParticles(), 0);
+            setVelocityX(pop.levelGhostParticles(), -4 * cellsPerHalfPush);
+            ASSERT_GT(count(pop.levelGhostParticles(), twoCellsPast), 0u);
+        }
+
+        ionUpdater.updatePopulations(this->ions, this->EM, boxing, this->dt, UpdaterMode::all);
+
+        for (auto& pop : this->ions)
+            EXPECT_EQ(count(pop.levelGhostParticles(), pastGhostBox), 0u);
+    }
+
+    // One level ghost cell between this patch and a same-level neighbour on the left, whose domain
+    // ends at the outer ghost cell. Every patch holds its own copy of the level ghost particles:
+    // one entering the neighbour's domain is the neighbour's, this patch drops its copy and does
+    // not deposit it. Ratio 2 never leaves a 1-cell gap; this is the smallest 1D geometry with a
+    // neighbour's domain inside the ghost box. The case that occurs, a patch corner on the
+    // coarse-fine edge, is covered by tests/simulator/test_patch_layout_independence.py.
+    void checkLevelGhostEnteringNeighbourDomain(UpdaterMode const mode)
+    {
+        static_assert(ghosts >= 2,
+                      "needs a level ghost cell between two patches within the particle ghost box");
+
+        typename Super::IonUpdater_t ionUpdater{init_dict["simulation"]["algo"]["ion_updater"]};
+
+        auto const domainBox = this->layout.AMRBox();
+        auto const lower     = domainBox.lower[0];
+        auto const gapCell   = lower - 1;
+        auto const nbrCell   = lower - 2;
+        Boxing_t const boxing{
+            this->layout, {box(nbrCell, nbrCell), box(lower, domainBox.upper[0] + ghosts)}, {}};
+
+        auto const enteringNbr = [&](auto const& p) {
+            return p.iCell[0] == gapCell and p.delta[0] - cellsPerStep < 0.;
+        };
+
+        std::vector<std::size_t> nbrDomain, nbrStaying;
+        for (auto& pop : this->ions)
+        {
+            auto& levelGhosts = pop.levelGhostParticles();
+            auto range        = makeIndexRange(levelGhosts);
+            auto const inGap  = levelGhosts.partition(
+                range, [&](auto const& cell) { return cell[0] == gapCell; });
+            levelGhosts.erase(makeRange(levelGhosts, inGap.iend(), levelGhosts.size()));
+
+            setVelocityX(pop.domainParticles(), 0);
+            setVelocityX(levelGhosts, -1);
+            nbrDomain.push_back(pop.domainParticles().size());
+            auto const nbrEntering = count(levelGhosts, enteringNbr);
+            nbrStaying.push_back(levelGhosts.size() - nbrEntering);
+            ASSERT_GT(nbrEntering, 0u);
+            ASSERT_GT(nbrStaying.back(), 0u);
+        }
+
+        ionUpdater.updatePopulations(this->ions, this->EM, boxing, this->dt, mode);
+
+        std::size_t ipop = 0;
+        for (auto& pop : this->ions)
+        {
+            auto const expected = weights(pop.domainParticles());
+            EXPECT_NEAR(total(pop.particleDensity()), expected, 1e-10 * expected);
+
+            if (mode == UpdaterMode::all)
+            {
+                EXPECT_EQ(pop.domainParticles().size(), nbrDomain[ipop]);
+                EXPECT_EQ(pop.patchGhostParticles().size(), 0u);
+                // the others stay in the level ghost layer
+                EXPECT_EQ(pop.levelGhostParticles().size(), nbrStaying[ipop]);
+            }
+            ++ipop;
+        }
+    }
 };
 
 using DimInterps1D = ::testing::Types<DimInterp<1, 1>, DimInterp<1, 2>, DimInterp<1, 3>>;
@@ -1094,6 +1204,63 @@ TYPED_TEST(IonUpdaterOwnershipTest, levelGhostEnteringOwnedCellIsDepositedInMome
 TYPED_TEST(IonUpdaterOwnershipTest, levelGhostEnteringNonOwnedCellIsNotDepositedInMomentsOnlyMode)
 {
     this->checkLevelGhostDeposit(/*withNonOwned=*/true);
+}
+
+
+
+TYPED_TEST(IonUpdaterOwnershipTest, levelGhostsPushedPastTheGhostBoxAreDropped)
+{
+    this->checkLevelGhostsPastTheGhostBoxAreDropped(2.0); // the most Boris allows
+}
+
+
+
+// A same-level neighbour on the left, before this patch, whose ghost box covers the outer level
+// ghost cell of this one: the level ghost particles of that cell are the neighbour's to deposit.
+TYPED_TEST(IonUpdaterOwnershipTest, levelGhostDepositIsRestrictedToOwnedCells)
+{
+    auto constexpr ghosts = TestFixture::GridLayout::options.particle_ghost_width;
+    auto const lower      = this->layout.AMRBox().lower[0];
+    auto const outerCell  = lower - ghosts;
+    std::vector const neighbours{std::pair{TestFixture::box(lower - 20, outerCell - ghosts), 1}};
+    auto const ownership = makeLevelGhostOwnership(this->layout.AMRBox(), 0, neighbours, ghosts);
+
+    resetMoments(this->ions);
+    depositParticles(this->ions, this->layout, Interpolator<1, TestFixture::interp_order>{},
+                     LevelGhostDeposit{ownership});
+
+    for (auto& pop : this->ions)
+    {
+        double owned = 0, ceded = 0;
+        for (auto const& p : pop.levelGhostParticlesOld())
+            (p.iCell[0] == outerCell ? ceded : owned) += p.weight;
+        ASSERT_GT(ceded, 0.);
+        EXPECT_NEAR(TestFixture::total(pop.particleDensity()), owned, 1e-10 * (owned + ceded));
+    }
+}
+
+
+
+// see checkLevelGhostEnteringNeighbourDomain: particle ghost width 2, interp 2 and 3 only
+template<typename DimInterpT>
+struct IonUpdaterNeighbourDomainTest : public IonUpdaterOwnershipTest<DimInterpT>
+{
+};
+
+using DimInterps1DTwoGhosts = ::testing::Types<DimInterp<1, 2>, DimInterp<1, 3>>;
+TYPED_TEST_SUITE(IonUpdaterNeighbourDomainTest, DimInterps1DTwoGhosts, );
+
+TYPED_TEST(IonUpdaterNeighbourDomainTest, levelGhostEnteringNeighbourDomainIsDropped)
+{
+    this->checkLevelGhostEnteringNeighbourDomain(UpdaterMode::all);
+}
+
+// the moments only pass deposits a level ghost particle only where it enters the patch's own
+// domain, with or without the drop rule: this test keeps it so
+TYPED_TEST(IonUpdaterNeighbourDomainTest,
+           levelGhostEnteringNeighbourDomainIsNotDepositedMomentsOnly)
+{
+    this->checkLevelGhostEnteringNeighbourDomain(UpdaterMode::domain_only);
 }
 
 

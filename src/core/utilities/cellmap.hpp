@@ -1,24 +1,19 @@
 #ifndef PHARE_CELLMAP_H
 #define PHARE_CELLMAP_H
-#include <cstddef>
-#include <string>
-#include <iterator>
-#include <array>
-#include <type_traits>
-#include <unordered_map>
-#include <vector>
-#include <algorithm>
-#include <numeric>
 
-
+#include "core/def.hpp"
+#include "core/logger.hpp"
 #include "core/data/ndarray/ndarray_vector.hpp"
 #include "core/utilities/box/box.hpp"
+#include "core/utilities/box/box_spans.hpp"
 #include "core/utilities/indexer.hpp"
-#include "core/logger.hpp"
-#include "core/utilities/meta/meta_utilities.hpp"
+#include "core/utilities/meta/container_meta.hpp"
 #include "core/utilities/range/range.hpp"
-#include "core/def.hpp"
 
+#include <cstddef>
+#include <array>
+#include <unordered_map>
+#include <algorithm>
 
 namespace PHARE::core
 {
@@ -48,8 +43,7 @@ public:
     NO_DISCARD bool check_unique() const
     {
         std::unordered_map<std::size_t, std::size_t> counts;
-        for (auto const& cell : box_)
-        {
+        for_each_point(box_, [&](auto const& cell) {
             auto& itemIndexes = cellIndexes_(local_(cell));
             for (auto const& index : itemIndexes)
             {
@@ -62,7 +56,7 @@ public:
                               << " appears mapped more than once\n";
                 }
             }
-        }
+        });
         bool unique = true;
         for (auto const& [index, count] : counts)
             if (count > 1)
@@ -83,23 +77,20 @@ public:
 
 
     // same as above but cell is found with the CellExtractor
-    template<typename Array, typename CellExtractor = DefaultExtractor,
-             typename = std::enable_if_t<is_iterable_v<Array>>>
+    template<Iterable Array, typename CellExtractor = DefaultExtractor>
     void add(Array const& items, std::size_t itemIndex, CellExtractor extract = default_extractor);
 
 
 
     // add all given items indexes to the cellmap.
     // items will be added to the cell they are in, given the CellExtractor
-    template<typename Array, typename CellExtractor = DefaultExtractor,
-             typename = std::enable_if_t<is_iterable_v<Array>, void>>
+    template<Iterable Array, typename CellExtractor = DefaultExtractor>
     void add(Array const& items, CellExtractor extract = default_extractor);
 
 
 
     // same as above but for indexes within the given range
-    template<typename Array, typename CellExtractor = DefaultExtractor,
-             typename = std::enable_if_t<is_iterable_v<Array>, void>>
+    template<Iterable Array, typename CellExtractor = DefaultExtractor>
     void add(Array const& items, std::size_t first, std::size_t last,
              CellExtractor extract = default_extractor);
 
@@ -174,8 +165,7 @@ public:
 
 
     // erase items indexes from the cellmap
-    template<typename Array, typename CellExtractor = DefaultExtractor,
-             typename = std::enable_if_t<is_iterable_v<Array>, void>>
+    template<Iterable Array, typename CellExtractor = DefaultExtractor>
     void erase(Array const& items, std::size_t itemIndex,
                CellExtractor extract = default_extractor);
 
@@ -231,7 +221,7 @@ inline void CellMap<dim, cell_index_t>::addToCell(CellIndex const& cell, std::si
 
 
 template<std::size_t dim, typename cell_index_t>
-template<typename Array, typename CellExtractor, typename>
+template<Iterable Array, typename CellExtractor>
 inline void CellMap<dim, cell_index_t>::add(Array const& items, CellExtractor extract)
 {
     for (std::size_t itemIndex = 0; itemIndex < items.size(); ++itemIndex)
@@ -241,7 +231,7 @@ inline void CellMap<dim, cell_index_t>::add(Array const& items, CellExtractor ex
 }
 
 template<std::size_t dim, typename cell_index_t>
-template<typename Array, typename CellExtractor, typename>
+template<Iterable Array, typename CellExtractor>
 inline void CellMap<dim, cell_index_t>::add(Array const& items, std::size_t first, std::size_t last,
                                             CellExtractor extract)
 
@@ -254,7 +244,7 @@ inline void CellMap<dim, cell_index_t>::add(Array const& items, std::size_t firs
 
 
 template<std::size_t dim, typename cell_index_t>
-template<typename Array, typename CellExtractor, typename>
+template<Iterable Array, typename CellExtractor>
 inline void CellMap<dim, cell_index_t>::add(Array const& items, std::size_t itemIndex,
                                             CellExtractor extract)
 {
@@ -264,7 +254,7 @@ inline void CellMap<dim, cell_index_t>::add(Array const& items, std::size_t item
 
 
 template<std::size_t dim, typename cell_index_t>
-template<typename Array, typename CellExtractor, typename>
+template<Iterable Array, typename CellExtractor>
 inline void CellMap<dim, cell_index_t>::erase(Array const& items, std::size_t itemIndex,
                                               CellExtractor extract)
 {
@@ -292,11 +282,10 @@ inline auto CellMap<dim, cell_index_t>::size(box_t const& box) const
 {
     PHARE_LOG_SCOPE(3, "CellMap::size(box)");
     std::size_t s = 0;
-    for (auto const& cell : box)
-    {
+    for_each_point(box, [&](auto const& cell) {
         auto& blist = cellIndexes_(local_(cell));
         s += blist.size();
-    }
+    });
     return s;
 }
 
@@ -319,14 +308,13 @@ template<typename Src, typename Dst>
 inline void CellMap<dim, cell_index_t>::export_to(box_t const& box, Src const& from,
                                                   Dst& dest) const
 {
-    for (auto const& cell : box)
-    {
+    for_each_point(box, [&](auto const& cell) {
         auto& blist = cellIndexes_(local_(cell));
         for (auto itemIndex : blist)
         {
             dest.push_back(from[itemIndex]);
         }
-    }
+    });
 }
 
 template<std::size_t dim, typename cell_index_t>
@@ -334,14 +322,13 @@ template<typename Src, typename Dst, typename Transformation>
 inline void CellMap<dim, cell_index_t>::export_to(box_t const& box, Src const& from, Dst& dest,
                                                   Transformation&& Fn) const
 {
-    for (auto const& cell : box)
-    {
+    for_each_point(box, [&](auto const& cell) {
         auto& blist = cellIndexes_(local_(cell));
         for (auto itemIndex : blist)
         {
             dest.push_back(Fn(from[itemIndex]));
         }
-    }
+    });
 }
 
 template<std::size_t dim, typename cell_index_t>
@@ -349,8 +336,7 @@ template<typename Src, typename Dst, typename Predicate>
 inline void CellMap<dim, cell_index_t>::export_if(Src const& from, Dst& dest,
                                                   Predicate&& pred) const
 {
-    for (auto const& cell : box_)
-    {
+    for_each_point(box_, [&](auto const& cell) {
         auto& blist = cellIndexes_(local_(cell));
         if (pred(cell))
         {
@@ -359,7 +345,7 @@ inline void CellMap<dim, cell_index_t>::export_if(Src const& from, Dst& dest,
                 dest.push_back(from[itemIndex]);
             }
         }
-    }
+    });
 }
 
 
@@ -369,21 +355,17 @@ template<std::size_t dim, typename cell_index_t>
 inline auto CellMap<dim, cell_index_t>::capacity() const
 {
     std::size_t tot = 0;
-    for (auto const& cell : box_)
-    {
-        tot += cellIndexes_(local_(cell)).capacity();
-    }
+    for_each_point(box_, [&](auto const& cell) { tot += cellIndexes_(local_(cell)).capacity(); });
     return tot;
 }
 
 template<std::size_t dim, typename cell_index_t>
 inline void CellMap<dim, cell_index_t>::empty()
 {
-    for (auto const& cell : box_)
-    {
+    for_each_point(box_, [&](auto const& cell) {
         cellIndexes_(local_(cell)).empty();
         assert(cellIndexes_(local_(cell)).is_empty());
-    }
+    });
 }
 
 
@@ -413,8 +395,7 @@ inline auto CellMap<dim, cell_index_t>::partition(Range range, Predicate&& pred,
 {
     std::size_t toSwapIndex = range.iend() - 1;
     auto pivot              = range.iend();
-    for (auto const& cell : box_)
-    {
+    for_each_point(box_, [&](auto const& cell) {
         auto& itemIndexes = cellIndexes_(local_(cell));
         if (!pred(cell))
         {
@@ -446,7 +427,7 @@ inline auto CellMap<dim, cell_index_t>::partition(Range range, Predicate&& pred,
                 }
             }
         }
-    }
+    });
 
     return makeRange(range.array(), range.ibegin(), pivot);
 }
@@ -475,10 +456,7 @@ inline void CellMap<dim, cell_index_t>::erase(Range range)
 template<std::size_t dim, typename cell_index_t>
 inline void CellMap<dim, cell_index_t>::sort()
 {
-    for (auto const& cell : box_)
-    {
-        cellIndexes_(local_(cell)).sort();
-    }
+    for_each_point(box_, [&](auto const& cell) { cellIndexes_(local_(cell)).sort(); });
 }
 
 
@@ -488,8 +466,7 @@ template<typename CellMap, typename Box, typename ParticleArray>
 void get_sorted(CellMap const& cm, Box const& box, ParticleArray& dest)
 {
     std::size_t pidx = 0;
-    for (auto const& cell : box)
-    {
+    for_each_point(box, [&](auto const& cell) {
         auto bucketlist = cm.list_at(cell);
         if (bucketlist)
         {
@@ -498,7 +475,7 @@ void get_sorted(CellMap const& cm, Box const& box, ParticleArray& dest)
                 dest[pidx++] = *part_ptr;
             }
         }
-    }
+    });
 }
 #endif
 

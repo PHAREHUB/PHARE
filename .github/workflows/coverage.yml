@@ -9,6 +9,7 @@ concurrency:
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft] # run when marked ready, cancel when back to draft
     # no coverage for PRs that only touch CI, docs or markdown; later patterns win
     paths:
       - '**'
@@ -28,6 +29,7 @@ permissions:
 
 jobs:
   cpp:
+    if: ${{ !github.event.pull_request.draft }} # draft PRs run only the gate
     runs-on: ubuntu-latest
     container: ghcr.io/pharchive/phare_dep/ubuntu:24.04
     timeout-minutes: 360
@@ -56,7 +58,8 @@ jobs:
 
     - name: Test
       working-directory: ${{github.workspace}}/build
-      run: . /.venv/bin/activate; ctest -j 2 -LE nightly --output-on-failure
+      # physics: dispersion checks, ~2h each under gcov for code other tests already cover
+      run: . /.venv/bin/activate; ctest -j 2 -LE "nightly|physics" --output-on-failure
 
     # a failing test still leaves coverage worth reporting
     - name: Coverage report
@@ -76,7 +79,7 @@ jobs:
   #  Codecov action needs, and a failed upload can be re-run without the build
   upload:
     needs: cpp
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.cpp.result != 'skipped' }}
     runs-on: ubuntu-latest
 
     steps:

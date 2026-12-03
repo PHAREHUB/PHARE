@@ -7,6 +7,7 @@
 #include "core/data/ndarray/ndarray_vector.hpp"
 #include "core/models/quantities/hybrid_quantities.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"
+#include "core/numerics/moments/moments.hpp"
 
 #include "refiner_pool.hpp"
 #include "synchronizer_pool.hpp"
@@ -36,8 +37,10 @@
 #include <SAMRAI/hier/CoarseFineBoundary.h>
 #include <SAMRAI/xfer/BoxGeometryVariableFillPattern.h>
 
+#include <map>
 #include <memory>
 #include <string>
+#include <vector>
 #include <utility>
 #include <iomanip>
 #include <iostream>
@@ -71,6 +74,7 @@ namespace amr
         using FieldT            = VecFieldT::field_type;
         using VectorFieldDataT  = TensorFieldData<1, GridLayoutT, GridT, core::HybridQuantity>;
         using ResourcesManagerT = HybridModel::resources_manager_type;
+        using BoundaryManagerT  = HybridModel::boundary_manager_type;
         using IPhysicalModel    = HybridModel::Interface;
 
         static constexpr std::size_t dimension   = GridLayoutT::dimension;
@@ -104,18 +108,19 @@ namespace amr
 
 
         HybridHybridMessengerStrategy(std::shared_ptr<ResourcesManagerT> const& manager,
+                                      std::shared_ptr<BoundaryManagerT> const& boundaryManager,
                                       int const firstLevel,
                                       RefinementConfig const& refinementConfig = {})
+
             : HybridMessengerStrategy<HybridModel>{stratName}
             , resourcesManager_{manager}
+            , boundaryManager_{boundaryManager}
             , firstLevel_{firstLevel}
         {
             makeRefineOperators_(refinementConfig);
 
             resourcesManager_->registerResources(Bold_);
             resourcesManager_->registerResources(Eold_);
-            resourcesManager_->registerResources(NiOld_);
-            resourcesManager_->registerResources(ViOld_);
             resourcesManager_->registerResources(sumVec_);
             resourcesManager_->registerResources(sumField_);
             resourcesManager_->registerResources(sumTensor_);
@@ -138,8 +143,6 @@ namespace amr
         {
             resourcesManager_->allocate(Bold_, patch, allocateTime);
             resourcesManager_->allocate(Eold_, patch, allocateTime);
-            resourcesManager_->allocate(NiOld_, patch, allocateTime);
-            resourcesManager_->allocate(ViOld_, patch, allocateTime);
             resourcesManager_->allocate(sumVec_, patch, allocateTime);
             resourcesManager_->allocate(sumField_, patch, allocateTime);
             resourcesManager_->allocate(sumTensor_, patch, allocateTime);
@@ -204,66 +207,41 @@ namespace amr
 
 
 
-        /**
-         * @brief all RefinerPool must be notified the level levelNumber now exist.
-         * not doing so will result in communication to/from that level being impossible
-         */
         void registerLevel(hierarchy_ptr const& hierarchy, int const levelNumber) override
         {
-            auto const level = hierarchy->getPatchLevel(levelNumber);
+            // the level is new: drop the schedules of the level it replaces, rebuild same-level
+            sameLevelBuiltOn_.erase(levelNumber);
+            interLevelBuiltOn_.erase(levelNumber);
+            removeInterLevelSchedules_(levelNumber);
+            buildSameLevelSchedules_(hierarchy, levelNumber);
+            sameLevelBuiltOn_[levelNumber] = levelsOf_(hierarchy, levelNumber, levelNumber);
+
+            // inter-level schedules read the coarser levels, which may still be replaced before
+            // the hierarchy settles (e.g. a level-0 rebalance), so onHierarchyChanged builds them
+        }
 
 
 
-            magPatchGhostsRefineSchedules[levelNumber]
-                = BalgoPatchGhost.createSchedule(level, &magneticRefinePatchStrategy_);
-
-            elecPatchGhostsRefineSchedules[levelNumber] = EalgoPatchGhost.createSchedule(level);
-
-            // technically not needed for finest as refluxing is not done onto it.
-            patchGhostRefluxedSchedules[levelNumber] = PatchGhostRefluxedAlgo.createSchedule(level);
-
-            elecGhostsRefiners_.registerLevel(hierarchy, level);
-            magGhostsRefiners_.registerLevel(hierarchy, level);
-            // chargeDensityLevelGhostsRefiners_.registerLevel(hierarchy, level);
-            // velLevelGhostsRefiners_.registerLevel(hierarchy, level);
-            domainGhostPartRefiners_.registerLevel(hierarchy, level);
-
-            chargeDensityPatchGhostsRefiners_.registerLevel(hierarchy, level);
-            velPatchGhostsRefiners_.registerLevel(hierarchy, level);
-
-            for (auto& refiner : popFluxBorderSumRefiners_)
-                refiner.registerLevel(hierarchy, level);
-
-            for (auto& refiner : popDensityBorderSumRefiners_)
-                refiner.registerLevel(hierarchy, level);
-
-            for (auto& refiner : ionFluxBorderMaxRefiners_)
-                refiner.registerLevel(hierarchy, level);
-            for (auto& refiner : ionDensityBorderMaxRefiners_)
-                refiner.registerLevel(hierarchy, level);
-
-            // root level is not initialized with a schedule using coarser level data
-            // so we don't create these schedules if root level
-            // TODO this 'if' may not be OK if L0 is regrided
-            if (levelNumber != rootLevelNumber)
+        // Rebuilds the schedules of levelNumber that were built from a level since replaced.
+        // Building a schedule is MPI-collective: all ranks take the same branches, because
+        // SAMRAI replaces a level on all ranks at once.
+        void onHierarchyChanged(hierarchy_ptr const& hierarchy, int const levelNumber) override
+        {
+            if (!builtOnCurrentLevels_(sameLevelBuiltOn_, hierarchy, levelNumber, levelNumber))
             {
-                // refluxing
-                auto const& coarseLevel      = hierarchy->getPatchLevel(levelNumber - 1);
-                refluxSchedules[levelNumber] = RefluxAlgo.createSchedule(coarseLevel, level);
+                buildSameLevelSchedules_(hierarchy, levelNumber);
+                sameLevelBuiltOn_[levelNumber] = levelsOf_(hierarchy, levelNumber, levelNumber);
+            }
 
-                // those are for refinement
-                magInitRefineSchedules[levelNumber] = BalgoInit.createSchedule(
-                    level, nullptr, levelNumber - 1, hierarchy, &magneticRefinePatchStrategy_);
-
-                electricInitRefiners_.registerLevel(hierarchy, level);
-                domainParticlesRefiners_.registerLevel(hierarchy, level);
-                lvlGhostPartOldRefiners_.registerLevel(hierarchy, level);
-                lvlGhostPartNewRefiners_.registerLevel(hierarchy, level);
-
-                // and these for coarsening
-                electroSynchronizers_.registerLevel(hierarchy, level);
-                chargeDensitySynchronizers_.registerLevel(hierarchy, level);
-                ionBulkVelSynchronizers_.registerLevel(hierarchy, level);
+            if (levelNumber != rootLevelNumber
+                and !builtOnCurrentLevels_(interLevelBuiltOn_, hierarchy, rootLevelNumber,
+                                           levelNumber))
+            {
+                interLevelBuiltOn_.erase(levelNumber);
+                removeInterLevelSchedules_(levelNumber);
+                buildInterLevelSchedules_(hierarchy, levelNumber);
+                interLevelBuiltOn_[levelNumber]
+                    = levelsOf_(hierarchy, rootLevelNumber, levelNumber);
             }
         }
 
@@ -286,6 +264,12 @@ namespace amr
             electricInitRefiners_.regrid(hierarchy, levelNumber, oldLevel, initDataTime);
             domainParticlesRefiners_.regrid(hierarchy, levelNumber, oldLevel, initDataTime);
 
+            // a level 0 rebalance moves the moments too (ghost nodes included): the level has
+            // no new cell, and its totals are the ones synchronized from level 1, which a
+            // deposit of its particles would lose (see HybridLevelInitializer)
+            if (isRegriddingL0)
+                momentRebalanceRefiners_.regrid(hierarchy, levelNumber, oldLevel, initDataTime);
+
 
             // we now call only levelGhostParticlesOld.fill() and not .regrid()
             // regrid() would refine from next coarser in regions of level not overlaping
@@ -299,7 +283,7 @@ namespace amr
 
             if (levelNumber != rootLevelNumber)
             {
-                lvlGhostPartOldRefiners_.fill(levelNumber, initDataTime);
+                lvlGhostPartOldRefiners_.fillTransient(hierarchy, level, initDataTime);
                 copyLevelGhostOldToPushable_(*level, model);
             }
 
@@ -330,14 +314,19 @@ namespace amr
          * @brief initLevel is used to initialize hybrid data on the level levelNumer at
          * time initDataTime from hybrid coarser data.
          */
-        void initLevel(IPhysicalModel& model, level_t& level, double const initDataTime) override
+        void initLevel(hierarchy_ptr const& hierarchy, IPhysicalModel& model, level_t& level,
+                       double const initDataTime) override
         {
             auto levelNumber = level.getLevelNumber();
 
-            auto& hybridModel = static_cast<HybridModel&>(model);
+            auto const levelPtr = hierarchy->getPatchLevel(levelNumber);
 
-            magInitRefineSchedules[levelNumber]->fillData(initDataTime);
-            electricInitRefiners_.fill(levelNumber, initDataTime);
+            // init-only schedules are used once, so they are built at fill time, not stored
+            BalgoInit
+                .createSchedule(levelPtr, nullptr, levelNumber - 1, hierarchy,
+                                &magneticRefinePatchStrategy_)
+                ->fillData(initDataTime);
+            electricInitRefiners_.fillTransient(hierarchy, levelPtr, initDataTime);
 
             // no need to call these :
             // magGhostsRefiners_.fill(levelNumber, initDataTime);
@@ -347,10 +336,10 @@ namespace amr
             // so ghost nodes are already filled .
 
             PHARE_LOG_START(3, "hybhybmessengerStrat::initLevel : interior part fill schedule");
-            domainParticlesRefiners_.fill(levelNumber, initDataTime);
+            domainParticlesRefiners_.fillTransient(hierarchy, levelPtr, initDataTime);
             PHARE_LOG_STOP(3, "hybhybmessengerStrat::initLevel : interior part fill schedule");
 
-            lvlGhostPartOldRefiners_.fill(levelNumber, initDataTime);
+            lvlGhostPartOldRefiners_.fillTransient(hierarchy, levelPtr, initDataTime);
 
 
             // levelGhostParticles will be pushed during the advance phase
@@ -402,90 +391,33 @@ namespace amr
 
 
 
+        // the border sums add, in place, the deposits of the patches sharing a node, in the same
+        // order on all of them (see field_border_sum.hpp)
         void fillFluxBorders(IonsT& ions, level_t& level, double const fillTime) override
         {
-            auto constexpr N = core::detail::tensor_field_dim_from_rank<1>();
-            using value_type = FieldT::value_type;
-
-
-            // we cannot have the schedule doign the += in place in the flux array
-            // because some overlaps could be counted several times.
-            // we therefore first copy flux into a sumVec buffer and then
-            // execute the schedule onto that before copying it back onto the flux array
-            for (std::size_t i = 0; i < ions.size(); ++i)
-            {
-                for (auto patch : resourcesManager_->enumerate(level, ions, sumVec_))
-                    for (std::uint8_t c = 0; c < N; ++c)
-                        std::memcpy(sumVec_[c].data(), ions[i].flux()[c].data(),
-                                    ions[i].flux()[c].size() * sizeof(value_type));
-
-
-                popFluxBorderSumRefiners_[i].fill(level.getLevelNumber(), fillTime);
-
-                for (auto patch : resourcesManager_->enumerate(level, ions, sumVec_))
-                    for (std::uint8_t c = 0; c < N; ++c)
-                        std::memcpy(ions[i].flux()[c].data(), sumVec_[c].data(),
-                                    ions[i].flux()[c].size() * sizeof(value_type));
-            }
+            assert(popFluxBorderSumRefiners_.size() == ions.size());
+            for (auto& refiner : popFluxBorderSumRefiners_)
+                refiner.fill(level.getLevelNumber(), fillTime);
         }
 
         void fillDensityBorders(IonsT& ions, level_t& level, double const fillTime) override
         {
-            using value_type = FieldT::value_type;
-
-            assert(popDensityBorderSumRefiners_.size() % ions.size() == 0);
-
-            std::size_t const fieldsPerPop = popDensityBorderSumRefiners_.size() / ions.size();
-
-            for (std::size_t i = 0; i < ions.size(); ++i)
-            {
-                for (auto patch : resourcesManager_->enumerate(level, ions, sumField_))
-                    std::memcpy(sumField_.data(), ions[i].particleDensity().data(),
-                                ions[i].particleDensity().size() * sizeof(value_type));
-
-
-                popDensityBorderSumRefiners_[i * fieldsPerPop].fill(level.getLevelNumber(),
-                                                                    fillTime);
-
-                for (auto patch : resourcesManager_->enumerate(level, ions, sumField_))
-                    std::memcpy(ions[i].particleDensity().data(), sumField_.data(),
-                                ions[i].particleDensity().size() * sizeof(value_type));
-
-                //
-
-                for (auto patch : resourcesManager_->enumerate(level, ions, sumField_))
-                    std::memcpy(sumField_.data(), ions[i].chargeDensity().data(),
-                                ions[i].chargeDensity().size() * sizeof(value_type));
-
-                popDensityBorderSumRefiners_[i * fieldsPerPop + 1].fill(level.getLevelNumber(),
-                                                                        fillTime);
-
-                for (auto patch : resourcesManager_->enumerate(level, ions, sumField_))
-                    std::memcpy(ions[i].chargeDensity().data(), sumField_.data(),
-                                ions[i].chargeDensity().size() * sizeof(value_type));
-            }
-        }
-
-
-        void fillIonBorders(IonsT& /*ions*/, level_t& level, double const fillTime) override
-        {
-            assert(ionFluxBorderMaxRefiners_.size() == 1);
-            assert(ionDensityBorderMaxRefiners_.size() == 2);
-
-            for (auto& refiner : ionFluxBorderMaxRefiners_)
-                refiner.fill(level.getLevelNumber(), fillTime);
-            for (auto& refiner : ionDensityBorderMaxRefiners_)
+            // one particle density per population, the charge density is computed from it
+            assert(popDensityBorderSumRefiners_.size() == ions.size());
+            for (auto& refiner : popDensityBorderSumRefiners_)
                 refiner.fill(level.getLevelNumber(), fillTime);
         }
-
 
 
         /**
          * @brief fillIonPopMomentGhosts works on moment ghost nodes
          *
-         * level border nodes are completed by the deposition
+         * level border nodes receive the deposition
          * of level ghost [old,new] particles for all populations, linear time interpolation
-         * is used to get the contribution of old/new particles
+         * is used to get the contribution of old/new particles.
+         * Each patch deposits the level ghost particles it owns only, so this is called before
+         * the border sums, which add these deposits to the other patches and complete the
+         * border nodes.
          */
         void fillIonPopMomentGhosts(IonsT& ions, level_t& level,
                                     double const afterPushTime) override
@@ -509,47 +441,37 @@ namespace amr
                 for (auto& pop : ions)
                 {
                     auto& particleDensity = pop.particleDensity();
-                    auto& chargeDensity   = pop.chargeDensity();
                     auto& flux            = pop.flux();
 
                     if (level.getLevelNumber() > 0) // no levelGhost on root level
                     {
-                        // grab levelGhostParticlesOld and levelGhostParticlesNew
-                        // and project them with alpha and (1-alpha) coefs, respectively
-                        auto& levelGhostOld = pop.levelGhostParticlesOld();
-                        interpolate_(makeRange(levelGhostOld), particleDensity, chargeDensity, flux,
-                                     layout, 1. - alpha);
-
-                        auto& levelGhostNew = pop.levelGhostParticlesNew();
-                        interpolate_(makeRange(levelGhostNew), particleDensity, chargeDensity, flux,
-                                     layout, alpha);
+                        // levelGhostParticlesOld and New, those this patch owns, with (1-alpha)
+                        // and alpha coefs, respectively
+                        auto const& ownership = levelGhostOwnership_.at(level.getLevelNumber())
+                                                    .at(patch->getGlobalId());
+                        core::depositOwned(interpolate_, pop.levelGhostParticlesOld(),
+                                           particleDensity, flux, layout, ownership, 1. - alpha);
+                        core::depositOwned(interpolate_, pop.levelGhostParticlesNew(),
+                                           particleDensity, flux, layout, ownership, alpha);
                     }
                 }
             }
         }
 
 
-        /* pure (patch and level) ghost nodes are filled by applying a regular ghost
-         * schedule i.e. that does not overwrite the border patch node previously well
-         * calculated from particles Note : the ghost schedule only fills the total density
-         * and bulk velocity and NOT population densities and fluxes. These partial moments
-         * are already completed by the "sum" schedules (+= on incomplete nodes)*/
-        // virtual void fillIonMomentGhosts(IonsT& ions, level_t& level,
-        //                                  double const afterPushTime) override
-        // {
-        //     PHARE_LOG_SCOPE(3, "HybridHybridMessengerStrategy::fillIonMomentGhosts");
-        //     auto& chargeDensity = ions.chargeDensity();
-        //     auto& velocity      = ions.velocity();
-        //
-        //
-        //     if (level.getLevelNumber() != 0)
-        //     {
-        //         setNaNsOnFieldGhosts(chargeDensity, level);
-        //         setNaNsOnVecfieldGhosts(velocity, level);
-        //     }
-        //     chargeDensityLevelGhostsRefiners_.fill(level.getLevelNumber(), afterPushTime);
-        //     velLevelGhostsRefiners_.fill(level.getLevelNumber(), afterPushTime);
-        // }
+        // at level initialization, each patch deposits the levelGhostParticlesOld it owns, from
+        // the ownership built with the level's schedules
+        void depositLevelGhostParticlesOld(IonsT& ions, level_t& level) override
+        {
+            auto const& ownership = levelGhostOwnership_.at(level.getLevelNumber());
+            for (auto& patch : resourcesManager_->enumerate(level, ions))
+            {
+                auto const layout = layoutFromPatch<GridLayoutT>(*patch);
+                core::depositParticles(ions, layout, interpolate_,
+                                       core::LevelGhostDeposit{ownership.at(patch->getGlobalId())});
+            }
+        }
+
 
         /**
          * @brief firstStep : in the HybridHybridMessengerStrategy, the firstStep method is
@@ -626,13 +548,12 @@ namespace amr
         /**
          * @brief prepareStep is the concrete implementation of the
          * HybridMessengerStrategy::prepareStep method For hybrid-Hybrid communications.
-         * This method copies the electromagnetic field, the density and bulk velocity,
-         * defined at t=n. Since prepareStep() is called just before advancing the level,
-         * this operation actually saves the t=n versions of B, E, Ni, Vi into the
-         * messenger. When the time comes that the next finer level needs to time
-         * interpolate these quantities at its ghost nodes, this level will be able to
-         * interpolate at required time because the t=n fields of previous next coarser
-         * step will be in the messenger.
+         * This method copies the electromagnetic field defined at t=n. Since prepareStep()
+         * is called just before advancing the level, this operation actually saves the t=n
+         * versions of B and E into the messenger. When the time comes that the next finer
+         * level needs to time interpolate these quantities at its ghost nodes, this level
+         * will be able to interpolate at required time because the t=n fields of previous
+         * next coarser step will be in the messenger.
          */
         void prepareStep(IPhysicalModel& model, level_t& level, double currentTime) override
         {
@@ -643,20 +564,13 @@ namespace amr
             {
                 auto dataOnPatch = resourcesManager_->setOnPatch(
                     *patch, hybridModel.state.electromag, hybridModel.state.J,
-                    hybridModel.state.ions, Bold_, Eold_, NiOld_, ViOld_);
+                    hybridModel.state.ions, Bold_, Eold_);
 
                 resourcesManager_->setTime(Bold_, *patch, currentTime);
                 resourcesManager_->setTime(Eold_, *patch, currentTime);
-                resourcesManager_->setTime(NiOld_, *patch, currentTime);
-                resourcesManager_->setTime(ViOld_, *patch, currentTime);
-
-                auto& Vi = hybridModel.state.ions.velocity();
-                auto& Ni = hybridModel.state.ions.chargeDensity();
 
                 Bold_.copyData(hybridModel.state.electromag.B);
                 Eold_.copyData(hybridModel.state.electromag.E);
-                ViOld_.copyData(Vi);
-                NiOld_.copyData(Ni);
             }
         }
 
@@ -673,6 +587,18 @@ namespace amr
 
             // TODO : still useful?
             elecGhostsRefiners_.fill(hybridModel.state.electromag.E, levelNumber, initDataTime);
+
+            // Ampere and Ohm at initialization and the first particle push read the B ghosts.
+            // Unfilled, they hold the initial condition at their own coordinate, which across a
+            // periodic boundary is not the value of the domain node they stand for.
+            auto& B = hybridModel.state.electromag.B;
+            fillMagneticGhosts(B, level, initDataTime);
+
+            // A face on a periodic boundary is initialised twice, at x=0 and at x=L: make every
+            // patch holding it agree once, before anything reads B. This must follow the ghost
+            // fill: the max runs over whole ghost overlaps, so ghosts still holding initializer
+            // values would leak into the interior.
+            magMaxRootRefiners_.fill(B, levelNumber, initDataTime);
 
             // at some point in the future levelGhostParticles could be filled with injected
             // particles depending on the domain boundary condition.
@@ -697,7 +623,7 @@ namespace amr
             // call coarsning schedules...
             electroSynchronizers_.sync(levelNumber);
             chargeDensitySynchronizers_.sync(levelNumber);
-            ionBulkVelSynchronizers_.sync(levelNumber);
+            ionChargeFluxSynchronizers_.sync(levelNumber);
         }
 
         // this function coarsens the fluxSum onto the corresponding coarser fluxes (E in hybrid),
@@ -705,8 +631,8 @@ namespace amr
         void reflux(int const coarserLevelNumber, int const fineLevelNumber,
                     double const syncTime) override
         {
-            refluxSchedules[fineLevelNumber]->coarsenData();
-            patchGhostRefluxedSchedules[coarserLevelNumber]->fillData(syncTime);
+            refluxSchedules.at(fineLevelNumber)->coarsenData();
+            patchGhostRefluxedSchedules.at(coarserLevelNumber)->fillData(syncTime);
         }
 
         // after coarsening, domain nodes have been updated and therefore patch ghost nodes
@@ -725,10 +651,110 @@ namespace amr
             elecGhostsRefiners_.fill(hybridModel.state.electromag.E, levelNumber, time);
 
             chargeDensityPatchGhostsRefiners_.fill(levelNumber, time);
-            velPatchGhostsRefiners_.fill(hybridModel.state.ions.velocity(), levelNumber, time);
         }
 
     private:
+        void buildSameLevelSchedules_(hierarchy_ptr const& hierarchy, int const levelNumber)
+        {
+            auto const level = hierarchy->getPatchLevel(levelNumber);
+
+            if (levelNumber != rootLevelNumber)
+            {
+                auto& ownership = levelGhostOwnership_[levelNumber];
+                ownership.clear();
+                auto const neighbors
+                    = makeLevelGhostNeighbors<GridLayoutT>(*hierarchy, levelNumber);
+                for (auto const& patch : *level)
+                    ownership.emplace(patch->getGlobalId(),
+                                      makeLevelGhostOwnershipFor<GridLayoutT>(*patch, neighbors));
+                PHARE_DEBUG_DO(checkLevelGhostOwnership<GridLayoutT>(
+                                   *hierarchy, *level, [&](auto const& patch) -> auto const& {
+                                       return ownership.at(patch.getGlobalId());
+                                   });)
+            }
+
+            magPatchGhostsRefineSchedules[levelNumber]
+                = BalgoPatchGhost.createSchedule(level, &magneticRefinePatchStrategy_);
+
+            elecPatchGhostsRefineSchedules[levelNumber] = EalgoPatchGhost.createSchedule(level);
+
+            // technically not needed for finest as refluxing is not done onto it.
+            patchGhostRefluxedSchedules[levelNumber] = PatchGhostRefluxedAlgo.createSchedule(level);
+
+            // on the root level there is no coarser source, so these are same-level schedules
+            if (levelNumber == rootLevelNumber)
+            {
+                elecGhostsRefiners_.registerLevel(hierarchy, level);
+                magGhostsRefiners_.registerLevel(hierarchy, level);
+                magMaxRootRefiners_.registerLevel(hierarchy, level);
+            }
+            domainGhostPartRefiners_.registerLevel(hierarchy, level);
+
+            chargeDensityPatchGhostsRefiners_.registerLevel(hierarchy, level);
+
+            for (auto& refiner : popFluxBorderSumRefiners_)
+                refiner.registerLevel(hierarchy, level);
+
+            for (auto& refiner : popDensityBorderSumRefiners_)
+                refiner.registerLevel(hierarchy, level);
+        }
+
+
+
+        void buildInterLevelSchedules_(hierarchy_ptr const& hierarchy, int const levelNumber)
+        {
+            auto const level = hierarchy->getPatchLevel(levelNumber);
+
+            elecGhostsRefiners_.registerLevel(hierarchy, level);
+            magGhostsRefiners_.registerLevel(hierarchy, level);
+
+            // refluxing
+            auto const& coarseLevel      = hierarchy->getPatchLevel(levelNumber - 1);
+            refluxSchedules[levelNumber] = RefluxAlgo.createSchedule(coarseLevel, level);
+
+            lvlGhostPartNewRefiners_.registerLevel(hierarchy, level);
+
+            // and these for coarsening
+            electroSynchronizers_.registerLevel(hierarchy, level);
+            chargeDensitySynchronizers_.registerLevel(hierarchy, level);
+            ionChargeFluxSynchronizers_.registerLevel(hierarchy, level);
+        }
+
+
+
+        // the levels lo..hi of the hierarchy, recorded against the schedules built from them
+        static auto levelsOf_(hierarchy_ptr const& hierarchy, int const lo, int const hi)
+        {
+            std::vector<std::weak_ptr<level_t>> levels;
+            for (auto ilvl = lo; ilvl <= hi; ++ilvl)
+                levels.emplace_back(hierarchy->getPatchLevel(ilvl));
+            return levels;
+        }
+
+        // whether the schedules of level hi were built against the current levels lo..hi
+        static bool builtOnCurrentLevels_(auto const& builtOn, hierarchy_ptr const& hierarchy,
+                                          int const lo, int const hi)
+        {
+            auto const it = builtOn.find(hi);
+            if (it == builtOn.end())
+                return false;
+            for (auto ilvl = lo; ilvl <= hi; ++ilvl)
+                if (it->second[ilvl - lo].lock() != hierarchy->getPatchLevel(ilvl))
+                    return false;
+            return true;
+        }
+
+        void removeInterLevelSchedules_(int const levelNumber)
+        {
+            elecGhostsRefiners_.removeLevel(levelNumber);
+            magGhostsRefiners_.removeLevel(levelNumber);
+            lvlGhostPartNewRefiners_.removeLevel(levelNumber);
+            electroSynchronizers_.removeLevel(levelNumber);
+            chargeDensitySynchronizers_.removeLevel(levelNumber);
+            ionChargeFluxSynchronizers_.removeLevel(levelNumber);
+            refluxSchedules.erase(levelNumber);
+        }
+
         // Select the field-refinement operators once at construction. The composite runtime
         // kernels are built from the configured order; B uses the stage-1 magnetic kernel (fills
         // every fine face; the magnetic patch strategy runs the stage-2 divB touch-up afterward).
@@ -748,11 +774,10 @@ namespace amr
                     makeMagneticRefineKernel<GridLayoutT, GridT>(config.order));
             };
 
-            fieldRefineOp_    = fieldKernel();
-            vecFieldRefineOp_ = vecKernel();
-            BInitRefineOp_    = magKernel();
-            BRefineOp_        = magKernel();
-            EfieldRefineOp_   = vecKernel();
+            fieldRefineOp_  = fieldKernel();
+            BInitRefineOp_  = magKernel();
+            BRefineOp_      = magKernel();
+            EfieldRefineOp_ = vecKernel();
         }
 
         void registerGhostComms_(std::unique_ptr<HybridMessengerInfo> const& info)
@@ -774,7 +799,8 @@ namespace amr
             // we need a separate patch strategy for each refiner so that each one can register
             // their required ids
             magneticPatchStratPerGhostRefiner_ = [&]() {
-                std::vector<std::shared_ptr<MagneticRefinePatchStrategy<VectorFieldDataT>>>
+                std::vector<std::shared_ptr<
+                    MagneticRefinePatchStrategy<VectorFieldDataT, BoundaryManagerT>>>
                     result;
 
                 result.reserve(info->ghostMagnetic.size());
@@ -783,8 +809,9 @@ namespace amr
                 {
                     auto&& [id] = resourcesManager_->getIDsList(key);
 
-                    auto patch_strat
-                        = std::make_shared<MagneticRefinePatchStrategy<VectorFieldDataT>>();
+                    auto patch_strat = std::make_shared<
+                        MagneticRefinePatchStrategy<VectorFieldDataT, BoundaryManagerT>>(
+                        *boundaryManager_);
 
                     patch_strat->registerIDs(id);
 
@@ -796,7 +823,7 @@ namespace amr
             // B (and Bpred) C-F ghosts are time interpolated between Bold_ (t=n) and model
             // B (t=n+1). Per-refiner magnetic patch strategy is carried through so the
             // divB touch-up still runs after spatial refine.
-            for (size_t i = 0; i < info->ghostMagnetic.size(); ++i)
+            for (std::size_t i = 0; i < info->ghostMagnetic.size(); ++i)
             {
                 magGhostsRefiners_.addTimeRefiner(
                     info->ghostMagnetic[i], info->modelMagnetic, Bold_.name(), BRefineOp_,
@@ -804,26 +831,20 @@ namespace amr
                     magneticPatchStratPerGhostRefiner_[i]);
             }
 
+            magMaxRootRefiners_.addStaticRefiner(
+                info->modelMagnetic, info->modelMagnetic, nullptr, info->modelMagnetic,
+                std::make_shared<
+                    TensorFieldGhostInterpOverlapFillPattern<GridLayoutT, /*rank_=*/1>>());
+
 
             // J has no refiner: it is never communicated, each level computes it
             // locally via Ampere on physical+1 from the time-refined B ghosts.
 
-            // chargeDensityLevelGhostsRefiners_.addTimeRefiner(
-            //     info->modelIonDensity, info->modelIonDensity, NiOld_.name(), fieldRefineOp_,
-            //     fieldTimeOp_, info->modelIonDensity, nonOverwriteInteriorFieldFillPattern);
-            //
-            //
-            // velLevelGhostsRefiners_.addTimeRefiners(
-            //     info->ghostBulkVelocity, info->modelIonBulkVelocity, ViOld_.name(),
-            //     vecFieldRefineOp_, vecFieldTimeOp_, nonOverwriteInteriorTFfillPattern);
-
-            chargeDensityPatchGhostsRefiners_.addTimeRefiner(
-                info->modelIonDensity, info->modelIonDensity, NiOld_.name(), fieldRefineOp_,
-                fieldTimeOp_, info->modelIonDensity, nonOverwriteInteriorFieldFillPattern);
-
-            velPatchGhostsRefiners_.addTimeRefiners(
-                info->ghostBulkVelocity, info->modelIonBulkVelocity, ViOld_.name(),
-                vecFieldRefineOp_, vecFieldTimeOp_, nonOverwriteInteriorTFfillPattern);
+            // same level schedule: patch ghost nodes are copied from neighbor patches at the
+            // same time, no time interpolation
+            chargeDensityPatchGhostsRefiners_.addStaticRefiner(
+                info->modelIonDensity, fieldRefineOp_, info->modelIonDensity,
+                nonOverwriteInteriorFieldFillPattern);
         }
 
 
@@ -841,6 +862,12 @@ namespace amr
             // we could set the overwriteInteriorTFfillPattern it would be the same
             electricInitRefiners_.addStaticRefiners(info->initElectric, EfieldRefineOp_,
                                                     info->initElectric);
+
+            // level 0 only, never refined: an op for the schedule to be valid
+            momentRebalanceRefiners_.addStaticRefiners(info->rebalancedMomentFields, fieldRefineOp_,
+                                                       info->rebalancedMomentFields);
+            momentRebalanceRefiners_.addStaticRefiners(
+                info->rebalancedMomentVecFields, EfieldRefineOp_, info->rebalancedMomentVecFields);
 
 
             domainParticlesRefiners_.addStaticRefiners(
@@ -865,31 +892,15 @@ namespace amr
             for (auto const& vecfield : info->ghostFlux)
                 popFluxBorderSumRefiners_.emplace_back(resourcesManager_)
                     .addStaticRefiner(
-                        sumVec_.name(), vecfield, nullptr, sumVec_.name(),
+                        vecfield, nullptr, vecfield,
                         std::make_shared<
                             TensorFieldGhostInterpOverlapFillPattern<GridLayoutT, /*rank_=*/1>>());
 
             for (auto const& field : info->sumBorderFields)
                 popDensityBorderSumRefiners_.emplace_back(resourcesManager_)
                     .addStaticRefiner(
-                        sumField_.name(), field, nullptr, sumField_.name(),
+                        field, nullptr, field,
                         std::make_shared<FieldGhostInterpOverlapFillPattern<GridLayoutT>>());
-
-
-            assert(info->maxBorderFields.size() == 2); // mass & charge densities
-            for (auto const& field : info->maxBorderFields)
-                ionDensityBorderMaxRefiners_.emplace_back(resourcesManager_)
-                    .addStaticRefiner(
-                        field, field, nullptr, field,
-                        std::make_shared<FieldGhostInterpOverlapFillPattern<GridLayoutT>>());
-
-            assert(info->maxBorderVecFields.size() == 1);
-            for (auto const& vecfield : info->maxBorderVecFields)
-                ionFluxBorderMaxRefiners_.emplace_back(resourcesManager_)
-                    .addStaticRefiner(
-                        vecfield, vecfield, nullptr, vecfield,
-                        std::make_shared<
-                            TensorFieldGhostInterpOverlapFillPattern<GridLayoutT, /*rank_=*/1>>());
         }
 
 
@@ -899,8 +910,10 @@ namespace amr
             electroSynchronizers_.add(info->modelElectric, electricFieldCoarseningOp_,
                                       info->modelElectric);
 
-            ionBulkVelSynchronizers_.add(info->modelIonBulkVelocity, vecFieldMomentsCoarseningOp_,
-                                         info->modelIonBulkVelocity);
+            // no patch ghost refill after sync for the charge flux: the electron velocity
+            // is only computed and used on the physical box
+            ionChargeFluxSynchronizers_.add(info->modelIonChargeFlux, vecFieldMomentsCoarseningOp_,
+                                            info->modelIonChargeFlux);
 
             chargeDensitySynchronizers_.add(info->modelIonDensity, fieldMomentsCoarseningOp_,
                                             info->modelIonDensity);
@@ -986,17 +999,19 @@ namespace amr
 
         VecFieldT Bold_{stratName + "_Bold", core::HybridQuantity::Vector::B};
         VecFieldT Eold_{stratName + "_Eold", core::HybridQuantity::Vector::E};
-        VecFieldT ViOld_{stratName + "_VBulkOld", core::HybridQuantity::Vector::V};
-        FieldT NiOld_{stratName + "_NiOld", core::HybridQuantity::Scalar::rho};
 
+        // scratch fields of the diagnostics, which use them under these names
+        // (diagnostic_model_view.hpp)
         TensorFieldT sumTensor_{"PHARE_sumTensor", core::HybridQuantity::Tensor::M};
         VecFieldT sumVec_{"PHARE_sumVec", core::HybridQuantity::Vector::V};
         FieldT sumField_{"PHARE_sumField", core::HybridQuantity::Scalar::rho};
 
 
 
+
         //! ResourceManager shared with other objects (like the HybridModel)
         std::shared_ptr<ResourcesManagerT> resourcesManager_;
+        std::shared_ptr<BoundaryManagerT> boundaryManager_;
 
 
         int const firstLevel_;
@@ -1019,7 +1034,6 @@ namespace amr
         using PatchGhostRefinerPool       = RefinerPool<rm_t, RefinerType::PatchGhostField>;
         using FieldGhostSumRefinerPool    = RefinerPool<rm_t, RefinerType::PatchFieldBorderSum>;
         using VecFieldGhostSumRefinerPool = RefinerPool<rm_t, RefinerType::PatchVecFieldBorderSum>;
-        using FieldGhostMaxRefinerPool    = RefinerPool<rm_t, RefinerType::PatchFieldBorderMax>;
         using VecFieldGhostMaxRefinerPool = RefinerPool<rm_t, RefinerType::PatchVecFieldBorderMax>;
         using FieldFillPattern_t          = FieldFillPattern<dimension>;
         using TensorFieldFillPattern_t    = TensorFieldFillPattern<dimension /*, rank=1*/>;
@@ -1029,17 +1043,16 @@ namespace amr
         //! += density on ghost box overlap incomplete population moment nodes
         std::vector<FieldGhostSumRefinerPool> popDensityBorderSumRefiners_;
 
-        std::vector<FieldGhostMaxRefinerPool> ionDensityBorderMaxRefiners_;
-        std::vector<VecFieldGhostMaxRefinerPool> ionFluxBorderMaxRefiners_;
-
         InitRefinerPool electricInitRefiners_{resourcesManager_};
+
+        //! the ion moments of level 0, moved by a rebalance
+        InitRefinerPool momentRebalanceRefiners_{resourcesManager_};
 
 
         SAMRAI::xfer::RefineAlgorithm BalgoPatchGhost;
         SAMRAI::xfer::RefineAlgorithm BalgoInit;
         SAMRAI::xfer::RefineAlgorithm BregridAlgo;
         SAMRAI::xfer::RefineAlgorithm EalgoPatchGhost;
-        std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> magInitRefineSchedules;
         std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> magPatchGhostsRefineSchedules;
         std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> magGhostsRefineSchedules;
         std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> BpredGhostsRefineSchedules;
@@ -1050,36 +1063,29 @@ namespace amr
         std::map<int, std::shared_ptr<SAMRAI::xfer::CoarsenSchedule>> refluxSchedules;
         std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> patchGhostRefluxedSchedules;
 
+        // Level objects each level's schedules were built against: {L} for same-level schedules,
+        // [root, L] for inter-level ones (coarse interpolation can read below L-1). SAMRAI
+        // replaces a reinitialised level object and never changes a kept one in place.
+        std::map<int, std::vector<std::weak_ptr<level_t>>> sameLevelBuiltOn_;
+        std::map<int, std::vector<std::weak_ptr<level_t>>> interLevelBuiltOn_;
+
         //! store refiners for electric fields that need ghosts to be filled
         GhostRefinerPool elecGhostsRefiners_{resourcesManager_};
 
         GhostRefinerPool magGhostsRefiners_{resourcesManager_};
+        // root level only, for the one-time B equalization in fillRootGhosts
+        VecFieldGhostMaxRefinerPool magMaxRootRefiners_{resourcesManager_};
 
         // moment ghosts
-        // The border node is already complete by the deposit of ghost particles
-        // these refiners are used to fill ghost nodes, and therefore, owing to
-        // the GhostField tag, will only assign pure ghost nodes. Border nodes will
-        // be overwritten only on level borders, which does not seem to be an issue.
-        // ******
-        // NOTE :
-        // *****
-        // these and all the code that use them is commented
-        // the reason for not deleting is that in its current state the code
-        // only deposits levelghost particles which therefore leaves some of the level
-        // ghost nodes incomplete (missing the outside contribution).
-        // We thought about replacing levelghost particle deposit by filling a level ghost schedule
-        // but at interp order >=2, levelghost particles will contribute to inner domain nodes
-        // which a schedule will not do so we need them.
-        // Keeping this code here is a way to ease the filling of pure level ghost nodes
-        // if we decide to do so one day. This would overwrite what level ghost particles
-        // have deposited on level ghost nodes, but since it is incomplete it does not matter
-        // on the other hand this would be necessary if we wanted to have a multiple point
-        // coarsening operator for moments.
-        // LevelBorderFieldRefinerPool chargeDensityLevelGhostsRefiners_{resourcesManager_};
-        // LevelBorderFieldRefinerPool velLevelGhostsRefiners_{resourcesManager_};
+        // There is no level ghost refiner for the moments: on level ghost nodes they come
+        // only from the deposit of level ghost particles, which leaves the outermost level
+        // ghost nodes incomplete (missing the outside contribution). A level ghost schedule
+        // cannot replace that deposit: at interp order >= 2, level ghost particles also
+        // contribute to domain nodes. Such a schedule would be needed to fill the pure level
+        // ghost nodes of the charge density and charge flux, or to coarsen moments with a
+        // multiple point operator.
 
         PatchGhostRefinerPool chargeDensityPatchGhostsRefiners_{resourcesManager_};
-        PatchGhostRefinerPool velPatchGhostsRefiners_{resourcesManager_};
 
         // pool of refiners for interior particles of each population
         // and the associated refinement operator
@@ -1098,18 +1104,22 @@ namespace amr
         RefOp_ptr levelGhostParticlesOldOp_{std::make_shared<CoarseToFineRefineOpOld>()};
         RefOp_ptr levelGhostParticlesNewOp_{std::make_shared<CoarseToFineRefineOpNew>()};
 
+        // per level and patch, the level ghost particles the patch deposits
+        std::map<int, std::map<SAMRAI::hier::GlobalId,
+                               core::LevelGhostOwnership<GridLayoutT::dimension>>>
+            levelGhostOwnership_;
+
 
         //! to grab particle leaving neighboring patches and inject into domain
         DomainGhostPartRefinerPool domainGhostPartRefiners_{resourcesManager_};
 
         SynchronizerPool<rm_t> chargeDensitySynchronizers_{resourcesManager_};
-        SynchronizerPool<rm_t> ionBulkVelSynchronizers_{resourcesManager_};
+        SynchronizerPool<rm_t> ionChargeFluxSynchronizers_{resourcesManager_};
         SynchronizerPool<rm_t> electroSynchronizers_{resourcesManager_};
 
 
         // built in the ctor body (makeRefineOperators_) from the composite runtime kernels.
         RefOp_ptr fieldRefineOp_;
-        RefOp_ptr vecFieldRefineOp_;
 
 
         RefOp_ptr BInitRefineOp_;
@@ -1118,18 +1128,13 @@ namespace amr
         std::shared_ptr<FieldFillPattern_t> nonOverwriteInteriorFieldFillPattern
             = std::make_shared<FieldFillPattern<dimension>>(); // stateless (mostly)
 
-        std::shared_ptr<FieldFillPattern_t> overwriteInteriorFieldFillPattern
-            = std::make_shared<FieldFillPattern<dimension>>(
-                /*overwrite_interior=*/true); // stateless (mostly)
-
         std::shared_ptr<TensorFieldFillPattern_t> nonOverwriteInteriorTFfillPattern
             = std::make_shared<TensorFieldFillPattern<dimension /*, rank=1*/>>();
 
-        std::shared_ptr<TensorFieldFillPattern_t> overwriteInteriorTFfillPattern
-            = std::make_shared<TensorFieldFillPattern<dimension /*, rank=1*/>>(
-                /*overwrite_interior=*/true);
+        std::shared_ptr<TensorFieldFillPattern<dimension, 1, /*overwrite_interior=*/true>>
+            overwriteInteriorTFfillPattern
+            = std::make_shared<TensorFieldFillPattern<dimension, 1, /*overwrite_interior=*/true>>();
 
-        std::shared_ptr<TimeInterpolateOperator> fieldTimeOp_{std::make_shared<FieldTimeInterp>()};
         std::shared_ptr<TimeInterpolateOperator> vecFieldTimeOp_{
             std::make_shared<VecFieldTimeInterp>()};
 
@@ -1140,9 +1145,11 @@ namespace amr
             std::make_shared<MomentsVecFieldCoarsenOp>()};
         CoarsenOperator_ptr electricFieldCoarseningOp_{std::make_shared<ElectricFieldCoarsenOp>()};
 
-        MagneticRefinePatchStrategy<VectorFieldDataT> magneticRefinePatchStrategy_{};
+        MagneticRefinePatchStrategy<VectorFieldDataT, BoundaryManagerT>
+            magneticRefinePatchStrategy_{*boundaryManager_};
 
-        std::vector<std::shared_ptr<MagneticRefinePatchStrategy<VectorFieldDataT>>>
+        std::vector<
+            std::shared_ptr<MagneticRefinePatchStrategy<VectorFieldDataT, BoundaryManagerT>>>
             magneticPatchStratPerGhostRefiner_;
     };
 

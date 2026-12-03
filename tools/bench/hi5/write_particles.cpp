@@ -11,6 +11,7 @@
 #include "tools/bench/core/bench.hpp"
 
 #include "benchmark/benchmark.h"
+#include "core/utilities/tuple.hpp"
 
 constexpr std::size_t dim = 1;
 
@@ -24,7 +25,7 @@ void do_bench(benchmark::State& state)
 
     auto getSize = [](auto const& value) -> std::size_t {
         using ValueType = std::decay_t<decltype(value)>;
-        if constexpr (hdf5::is_array_dataset<ValueType, dim>)
+        if constexpr (hdf5::IsArrayDataset<ValueType, dim>)
             return value.size();
         else
             return 1u; /* not an array so value one of type ValueType*/
@@ -32,7 +33,7 @@ void do_bench(benchmark::State& state)
 
     auto createDataSet_ = [&](auto& hi5, auto const& path, auto const size, auto const& value) {
         using ValueType = std::decay_t<decltype(value)>;
-        if constexpr (hdf5::is_array_dataset<ValueType, dim>)
+        if constexpr (hdf5::IsArrayDataset<ValueType, dim>)
             return hi5.template create_data_set<typename ValueType::value_type>(
                 path, HighFive::DataSpace(size));
         else
@@ -42,10 +43,9 @@ void do_bench(benchmark::State& state)
 
     auto writeParticles = [](auto& datasets, auto const& particles) {
         datasets[0].write(particles.weight.data());
-        datasets[1].write(particles.charge.data());
-        datasets[2].write(particles.iCell.data());
-        datasets[3].write(particles.delta.data());
-        datasets[4].write(particles.v.data());
+        datasets[1].write(particles.iCell.data());
+        datasets[2].write(particles.delta.data());
+        datasets[3].write(particles.v.data());
     };
 
     std::string path{"/lol/"};

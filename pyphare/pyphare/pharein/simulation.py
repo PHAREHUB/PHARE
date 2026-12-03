@@ -6,8 +6,8 @@ import numpy as np
 from ..core import box as boxm
 from ..core import phare_utilities
 from ..core.box import Box
-from . import global_vars
-from . import timestepper
+from . import boundary, global_vars, timestepper
+from .tagging import resolve_tagging
 
 # ------------------------------------------------------------------------------
 
@@ -41,11 +41,21 @@ def de_numpify_simulation(sim):
     return sim
 
 
+def _is_purely_numeric(obj):
+    if isinstance(obj, bool):
+        return False
+    if isinstance(obj, (int, float)):
+        return True
+    if isinstance(obj, (list, tuple)):
+        return len(obj) > 0 and all(_is_purely_numeric(item) for item in obj)
+    return False
+
+
 def re_numpify_recursive(owner, key):
     obj = getattr(owner, key)
     if obj is None:
         return
-    if isinstance(obj, list) and len(obj) and not isinstance(obj[0], str):
+    if isinstance(obj, list) and len(obj) and _is_purely_numeric(obj):
         object.__setattr__(owner, key, np.array(obj))
     elif hasattr(obj, "__dict__"):
         for k in obj.__dict__:
@@ -77,10 +87,10 @@ def check_domain(**kwargs):
         try:
             phare_utilities.check_iterables(kwargs["domain_size"], kwargs["dl"])
             phare_utilities.check_equal_size(kwargs["domain_size"], kwargs["dl"])
-        except ValueError:
+        except ValueError as e:
             raise ValueError(
                 "Error: 'domain_size' and 'dl' must have the same dimension"
-            )
+            ) from e
 
         domain_size = phare_utilities.listify(kwargs["domain_size"])
         dl = phare_utilities.listify(kwargs["dl"])
@@ -100,12 +110,11 @@ def check_domain(**kwargs):
         try:
             phare_utilities.check_iterables(kwargs["cells"], kwargs["dl"])
             phare_utilities.check_equal_size(kwargs["cells"], kwargs["dl"])
-        except ValueError:
+        except ValueError as e:
             raise ValueError(
-                "Error: 'cells' and 'dl' must have the same dimension ({} and {})".format(
-                    kwargs["cells"], kwargs["dl"]
-                )
-            )
+                "Error: 'cells' and 'dl' must have the same dimension"
+                f" ({kwargs['cells']} and {kwargs['dl']})"
+            ) from e
 
         dl = phare_utilities.listify(kwargs["dl"])
         cells = phare_utilities.listify(kwargs["cells"])
@@ -114,10 +123,10 @@ def check_domain(**kwargs):
         try:
             phare_utilities.check_iterables(kwargs["cells"], kwargs["domain_size"])
             phare_utilities.check_equal_size(kwargs["cells"], kwargs["domain_size"])
-        except ValueError:
+        except ValueError as e:
             raise ValueError(
                 "Error: 'cells' and 'domain_size' must have the same dimension"
-            )
+            ) from e
 
         cells = phare_utilities.listify(kwargs["cells"])
         domain_size = phare_utilities.listify(kwargs["domain_size"])
@@ -157,7 +166,7 @@ def hybrid_is_active(interp_order):
 
 def check_interp_order(**kwargs):
     model_options = phare_utilities.listify(kwargs.get("model_options", "HybridModel"))
-    interp_order = kwargs.get("interp_order", None)
+    interp_order = kwargs.get("interp_order")
 
     if interp_order is None:
         return 1 if "HybridModel" in model_options else no_hybrid_interp_order
@@ -177,7 +186,7 @@ def check_interp_order(**kwargs):
 def check_pusher(**kwargs):
     pusher = kwargs.get("particle_pusher", "modified_boris")
     if pusher not in ["modified_boris"]:
-        raise ValueError("Error: invalid pusher ({})".format(pusher))
+        raise ValueError(f"Error: invalid pusher ({pusher})")
     return pusher
 
 
@@ -187,7 +196,7 @@ def check_pusher(**kwargs):
 def check_layout(**kwargs):
     layout = kwargs.get("layout", "yee")
     if layout not in ("yee"):
-        raise ValueError("Error: invalid layout ({})".format(layout))
+        raise ValueError(f"Error: invalid layout ({layout})")
     return layout
 
 
@@ -202,39 +211,9 @@ def check_path(**kwargs):
 # ------------------------------------------------------------------------------
 
 
-def check_boundaries(ndim, **kwargs):
-    valid_boundary_types = ("periodic",)
-    boundary_types = kwargs.get("boundary_types", ["periodic"] * ndim)
-    phare_utilities.check_iterables(boundary_types)
-
-    if phare_utilities.none_iterable(boundary_types):
-        bc_length = 1
-        if boundary_types not in valid_boundary_types:
-            raise ValueError(
-                "Error: '{}' is not a valid boundary type".format(boundary_types)
-            )
-        boundary_types = phare_utilities.listify(boundary_types)
-    else:
-        bc_length = len(boundary_types)
-        for bc in boundary_types:
-            if bc not in valid_boundary_types:
-                raise ValueError("Error: '{}' is not a valid boundary type".format(bc))
-
-    if bc_length != ndim:
-        raise ValueError(
-            "Error- boundary_types should have length {} and is of length {}".format(
-                ndim, bc_length
-            )
-        )
-
-    return boundary_types
-
-
-# ------------------------------------------------------------------------------
-
 
 # See: https://github.com/PHAREHUB/PHARE/wiki/exactSplitting
-# This should match possibleSimulators() in meta_utilities.h
+# This should match possibleSimulators() in src/simulator/simulator_def.hpp
 valid_refined_particle_nbr = {
     # dim : {interp : [valid list refined_particle_nbr]}
     1: {1: [2, 3], 2: [2, 3, 4], 3: [2, 3, 4, 5]},
@@ -251,7 +230,7 @@ no_refined_particle_nbr = 0  # internal, C++-facing counterpart of no_hybrid_int
 
 def check_refined_particle_nbr(ndim, **kwargs):
     interp = kwargs["interp_order"]
-    refined_particle_nbr = kwargs.get("refined_particle_nbr", None)
+    refined_particle_nbr = kwargs.get("refined_particle_nbr")
 
     # like interp_order, a run with no hybrid model has no refined particle number, and
     # says so by omitting the key. 0 is again only what C++ SimOpts is given.
@@ -268,10 +247,8 @@ def check_refined_particle_nbr(ndim, **kwargs):
 
     if refined_particle_nbr not in valid_refined_particle_nbr[ndim][interp]:
         raise ValueError(
-            "Invalid split particle number, valid values for dim({}) ".format(ndim)
-            + "interp({}) include {}".format(
-                interp, valid_refined_particle_nbr[ndim][interp]
-            )
+            f"Invalid split particle number, valid values for dim({ndim}) "
+            + f"interp({interp}) include {valid_refined_particle_nbr[ndim][interp]}"
         )
 
     return refined_particle_nbr
@@ -294,18 +271,18 @@ def as_list_per_level(refinement_boxes):
         else:
             level_key = "L" + str(level_key)
 
-        if isinstance(boxes, list) and all([isinstance(box, Box) for box in boxes]):
+        if isinstance(boxes, list) and all(isinstance(box, Box) for box in boxes):
             list_per_level[level_key] = boxes
 
         elif isinstance(boxes, dict):
             list_per_level[level_key] = []
 
-            if all([isinstance(val, Box) for key, val in boxes.items()]):
-                for box_id, box in boxes.items():
+            if all(isinstance(val, Box) for key, val in boxes.items()):
+                for box in boxes.values():
                     list_per_level[level_key] += [box]
 
-            elif all([isinstance(val, (tuple, list)) for key, val in boxes.items()]):
-                for box_id, box_coords in boxes.items():
+            elif all(isinstance(val, (tuple, list)) for key, val in boxes.items()):
+                for box_coords in boxes.values():
                     box_coords = [list(box_coord) for box_coord in box_coords]
                     list_per_level[level_key] += [Box(box_coords[0], box_coords[1])]
 
@@ -317,7 +294,7 @@ def check_refinement_boxes(ndim, **kwargs):
     returns tuple ( { "L0" : [Boxes]}, max_nbr_levels)
     """
 
-    refinement_boxes = kwargs.get("refinement_boxes", None)
+    refinement_boxes = kwargs.get("refinement_boxes")
 
     if (
         refinement_boxes is None or len(refinement_boxes) == 0
@@ -387,12 +364,11 @@ def check_patch_size(ndim, **kwargs):
         smallest_patch_size = phare_utilities.np_array_ify(
             kwargs["smallest_patch_size"], ndim
         )
-        if interp == 1:
-            if any([v == 4 or v == 5 for v in smallest_patch_size]):
-                samrai_bug_url = "https://github.com/llnl/SAMRAI/issues/311"
-                raise ValueError(
-                    f"Error: smallest_patch_size cannot be 4 or 5 in interp 1 because of {samrai_bug_url}"
-                )
+        if interp == 1 and any(v == 4 or v == 5 for v in smallest_patch_size):
+            samrai_bug_url = "https://github.com/llnl/SAMRAI/issues/311"
+            raise ValueError(
+                f"Error: smallest_patch_size cannot be 4 or 5 in interp 1 because of {samrai_bug_url}"
+            )
 
     cells = phare_utilities.np_array_ify(kwargs["cells"])
 
@@ -411,7 +387,7 @@ def check_patch_size(ndim, **kwargs):
             "Error - smallest_patch_size should be less than nbr of cells in all directions"
         )
 
-    largest_patch_size = kwargs.get("largest_patch_size", None)
+    largest_patch_size = kwargs.get("largest_patch_size")
     if largest_patch_size is not None:
         largest_patch_size = phare_utilities.np_array_ify(largest_patch_size, ndim)
 
@@ -454,16 +430,16 @@ def check_directory(directory, key):
     try:
         os.makedirs(directory, exist_ok=True)
         if not os.path.exists(directory):
-            raise ValueError("1. Creation of the directory %s failed" % directory)
-    except FileExistsError:
-        raise ValueError("Creation of the directory %s failed" % directory)
+            raise ValueError(f"1. Creation of the directory {directory} failed")
+    except FileExistsError as e:
+        raise ValueError(f"Creation of the directory {directory} failed") from e
 
     return directory
 
 
 # diag_options = {"format":"phareh5", "options": {"dir": "phare_ouputs/"}}
 def check_diag_options(**kwargs):
-    diag_options = kwargs.get("diag_options", None)
+    diag_options = kwargs.get("diag_options")
     formats = ["phareh5", "pharevtkhdf"]
     if diag_options is not None and "format" in diag_options:
         if diag_options["format"] not in formats:
@@ -492,7 +468,7 @@ def check_diag_options(**kwargs):
 
 
 def check_restart_options(**kwargs):
-    import pyphare.pharein.restarts as restarts
+    from pyphare.pharein import restarts
 
     valid_keys = [
         "dir",
@@ -503,10 +479,10 @@ def check_restart_options(**kwargs):
         "keep_last",  # delete obsolete
     ]
 
-    restart_options = kwargs.get("restart_options", None)
+    restart_options = kwargs.get("restart_options")
 
     if restart_options:
-        for key in restart_options.keys():
+        for key in restart_options:
             if key not in valid_keys:
                 raise ValueError(
                     f"invalid option ({key}), valid options are {valid_keys}"
@@ -535,7 +511,7 @@ def check_restart_options(**kwargs):
 
 
 def validate_restart_options(sim):
-    import pyphare.pharein.restarts as restarts
+    from pyphare.pharein import restarts
 
     if sim.restart_options is not None:
         restarts.validate(sim)
@@ -673,7 +649,10 @@ def check_mhd_constants(**kwargs):
     eta = kwargs.get("eta", 0.0)
     nu = kwargs.get("nu", 0.0)
 
-    return gamma, eta, nu
+    if not isinstance(gamma, (int, float)) or gamma <= 1:
+        raise ValueError(f"'gamma' must be a scalar greater than 1, got {gamma!r}")
+
+    return float(gamma), eta, nu
 
 
 def check_mhd_terms(**kwargs):
@@ -718,12 +697,13 @@ def checker(func):
             "time_step_nbr",
             "layout",
             "interp_order",
-            "boundary_types",
+            "domain_boundaries",
             "refined_particle_nbr",
             "path",
             "nesting_buffer",
             "refinement_boxes",
             "refinement",
+            "tagging",
             "tagging_threshold",
             "clustering",
             "smallest_patch_size",
@@ -788,7 +768,9 @@ def checker(func):
         ndim = compute_dimension(cells)
         kwargs["diag_options"] = check_diag_options(**kwargs)
 
-        kwargs["boundary_types"] = check_boundaries(ndim, **kwargs)
+        kwargs["periodicities"], kwargs["domain_boundaries"] = boundary.resolve_boundaries(
+            ndim, **kwargs
+        )
 
         kwargs["refined_particle_nbr"] = check_refined_particle_nbr(ndim, **kwargs)
 
@@ -800,6 +782,7 @@ def checker(func):
 
         kwargs["tag_buffer"] = kwargs.get("tag_buffer", 1)
 
+        kwargs["tagging"] = resolve_tagging(**kwargs)
         kwargs["refinement"] = check_refinement(**kwargs)
         if kwargs["refinement"] == "boxes":
             (
@@ -857,7 +840,7 @@ def checker(func):
 # ------------------------------------------------------------------------------
 
 
-class Simulation(object):
+class Simulation:
     """
 
     **Usage example:**
@@ -916,14 +899,22 @@ class Simulation(object):
           (``"value"`` is optional and may be replaced by ``final_time``/``time_step_nbr``).
         * ``{"mode": "adaptive", "cfl_wave": <w>, "cfl_diffusive": <d>}`` - the time step is
           recomputed each step from a CFL constraint. Requires ``final_time`` and
-          is incompatible with ``time_step_nbr``.
+          is incompatible with ``time_step_nbr``. MHD only: a hybrid run stops at start-up.
 
           * **cfl_wave** (``float``), hyperbolic/wave CFL coefficient. Normalized so 1 is
-            the stability limit; choose in (0, 1]. In hall mhd and hybrid, 
-            whistler wave speed limits is used.
+            the stability limit; choose in (0, 1]. In Hall MHD, the wave speed includes the
+            whistler speed at the grid scale. With mesh refinement, each level advances at
+            its own stable time step.
           * **cfl_diffusive** (``float``), diffusive CFL coefficient. Normalized so 1 is
             the diffusion stability limit; choose in (0, 1]. Defaults to ``cfl_wave``. Only
             relevant when resistivity is non-zero.
+          * **fine_level_substeps_max** (``int``), default 1000. The run stops when the stable
+            time step of a refined level is more than this many times smaller than the one of
+            the next coarser level, i.e. when a fine level would need more substeps than this
+            per coarser step.
+          * **level0_dt_shrink_max** (``int``), default 1000. The run stops when the stable
+            time step of level 0 is more than this many times smaller than the first one of the
+            run (at the start time, or at the restart time on a restart).
 
           With adaptive stepping there is no fixed dump grid, so diagnostics require explicit
           ``write_timestamps``.
@@ -1050,10 +1041,11 @@ class Simulation(object):
 
         * **refinement** (``str``), {"boxes" (default), "tagging"}, how refined regions are chosen.
 
-            * "tagging" - refined regions are recomputed at run time from the solution itself: cells where a gradient-based criterion exceeds `tagging_threshold` are tagged, then clustered into patches (buffered by `tag_buffer`). Refined regions therefore move and grow/shrink as the physics evolves. This is the mode used for actual science production runs.
+            * "tagging" - refined regions are recomputed at run time from the solution itself: cells where a criterion is met are tagged, then clustered into patches (buffered by `tag_buffer`). Refined regions therefore move and grow/shrink as the physics evolves. This is the mode used for actual science production runs. See :doc:`/usage/amr_tagging`.
             * "boxes" - refined regions are the fixed, user-given `refinement_boxes`, identical at every time step. Mostly used in tests, where fully deterministic, reproducible refined regions matter more than adapting to the physics.
 
-        * **tagging_threshold** (``float``), default=0.1, used only when `refinement="tagging"`. Threshold of the tagging criterion above which a cell is flagged for refinement. Lower values tag more cells and produce more/larger refined regions. See :ref:`tagging-for-refinement` for the underlying theory.
+        * **tagging_threshold** (``float``), default=0.1, used only when `refinement="tagging"`. Threshold applied to the magnetic field when `tagging` gives no quantities. See :doc:`/usage/amr_tagging`.
+        * **tagging** (``dict``), default=None, used only when `refinement="tagging"`. Tagging criterion and tagged quantities, each with its threshold and the per-quantity parameters of the criterion, as ``{"method": ..., "quantities": {name: threshold or {"threshold": ..., <parameter>: ...}, ...}}``. See :doc:`/usage/amr_tagging`.
         * **max_nbr_levels** (``int``), default=1, max number of levels in the hierarchy. With `refinement="boxes"` this is derived automatically from the number of levels given in `refinement_boxes`; with `refinement="tagging"` it must be given explicitly (it otherwise silently defaults to 1, i.e. no refinement).
         * **tag_buffer** (``int``), default=1, number of cells by which each tagged cell is grown, in every direction, before clustering into boxes. E.g. with `tag_buffer=1`, a single tagged cell becomes surrounded by a 1-cell-wide layer of also-tagged cells: 3 tagged cells in 1D, 9 in 2D. The larger `tag_buffer`, the wider refined regions will be around tagged cells.
         * **clustering** (``str``), {"berger", "tile" (default)}, type of :ref:`clustering` to use for AMR. :ref:`tile <tiling>` results in wider patches, less artifacts and better scalability than :ref:`berger <berger-rigoutsos>`.
@@ -1105,12 +1097,12 @@ class Simulation(object):
     restarts from a previous checkpoint.
 
         * **restart_options** (``dict``), default=None (no restart files are read or written at all)
-            * **dir** (``str``), default="./", path for restart files
+            * **dir** (``str``), default="phare_outputs", path for restart files
             * **mode** (``str``), default="conserve", mode of the restart files
                 * "conserve"  - (default), will conserve existing files
                 * "overwrite" - will overwrite existing files
 
-            * **restart_time** (``float`` or ``"auto"``), default=None (fresh start, not a restart), time at which to restart the simulation. If "auto", the latest available restart file in `dir` is used.
+            * **restart_time** (``float`` or ``"auto"``), default=None (fresh start, not a restart), time of the restart directory to load, whose name holds the time to 5 decimals. If "auto", the latest available restart file in `dir` is used.
             * **timestamps** (``list``), default=None, list of simulation times at which to dump a restart file. Must be in ascending order and consistent with `time_step`. If neither this nor `elapsed_timestamps` is set, no restart file is ever dumped.
             * **elapsed_timestamps** (``list`` of ``float`` seconds or ``datetime.timedelta``), default=None, dump a restart file every time this much wall-clock time has elapsed since the simulation started, instead of at fixed simulation times. Can be combined with `timestamps`.
             * **keep_last** (``int``), default=None (keep every restart directory ever written, nothing is deleted). If set, only the `keep_last` most recent restart directories are kept - older ones are deleted automatically as new ones are written. It is a count rather than a bool because it expresses *how many* to retain, not just whether to prune at all.
@@ -1138,7 +1130,7 @@ class Simulation(object):
         * **refined_particle_nbr** (``ìnt``), number of refined particles per coarse particle. This is not a
           free parameter: only a handful of values are valid, and which ones depends on `ndim` and
           `interp_order`. The authoritative list of valid combinations is `possibleSimulators()` in
-          `src/core/utilities/meta/meta_utilities.hpp`, since each combination corresponds to a distinct
+          `src/simulator/simulator_def.hpp`, since each combination corresponds to a distinct
           pre-compiled instantiation of the code - passing a value outside that list raises an error at
           `Simulation` construction time (mirrored on the Python side in `valid_refined_particle_nbr`,
           `pyphare/pharein/simulation.py`). If omitted, the first valid value for the given
@@ -1170,9 +1162,8 @@ class Simulation(object):
 
         * **description** (``string``), [default=None] arbitrary string for per simulation context - injected in output files when feasible
         * **strict** (``bool``), turns warnings into errors (default False)
-        * **boundary_types** (``str`` or ``tuple``) type of boundary conditions (default is "periodic" for each direction)
         * **dry_run** (``bool``), default=False (or the `PHARE_DRY_RUN` environment variable if set), builds and validates the simulation - constructing models, populating the dict, building the hierarchy - without actually initializing or advancing it. `Simulator.initialize()`, `advance()` and `run()` become no-ops. Useful to check that a script is well-formed without paying for a real run.
-
+        * **domain_boundaries** (``dict``) domain boundaries per location (e.g. "xlower"); a direction is periodic unless both of its locations are given (MHD only)
     """
 
     @checker
@@ -1190,6 +1181,7 @@ class Simulation(object):
         self.diagnostics = {}
         self.model = None
         self.electrons = None
+        self.external_field = None
         self.load_balancer = None
 
         validate_restart_options(self)
@@ -1208,8 +1200,10 @@ class Simulation(object):
         raise NotImplementedError("Error: 2D and 3D not implemented yet")
 
     def restart_file_path(self):
+        from pyphare.pharein import restarts
+
         assert self.restart_options is not None
-        return self.restart_options.get("dir", "phare_outputs")
+        return restarts.restart_dir(self.restart_options)
 
     def start_time(self):
         return self.time_stepper.start_time
@@ -1241,9 +1235,7 @@ class Simulation(object):
 
         """
         if diag.name in self.diagnostics:
-            raise ValueError(
-                "Error: diagnostics {} already registered".format(diag.name)
-            )
+            raise ValueError(f"Error: diagnostics {diag.name} already registered")
 
         # check whether the spatial extent of the diagnostics is valid, given the domain size
         if diag.extent() is not None and not self.within_simulation_extent(
@@ -1262,7 +1254,7 @@ class Simulation(object):
         """
         # to be considered https://github.com/PHAREHUB/PHARE/issues/666
 
-        import pyphare.pharein.restarts as restarts
+        from pyphare.pharein import restarts
 
         return restarts.is_restartable_compared_to(self, sim)
 
@@ -1297,6 +1289,13 @@ class Simulation(object):
         """
         self.electrons = electrons
 
+    def set_external_field(self, external_field):
+        """
+
+        :meta private:
+        """
+        self.external_field = external_field
+
 
 # ------------------------------------------------------------------------------
 
@@ -1307,15 +1306,17 @@ def serialize(sim):
     :meta private:
     """
     # pickle cannot handle simulation objects
-    import dill
     import codecs
+
+    import dill
 
     return codecs.encode(dill.dumps(de_numpify_simulation(deepcopy(sim))), "hex")
 
 
 def deserialize(hex):
     """:meta private:"""
-    import dill
     import codecs
+
+    import dill
 
     return re_numpify_simulation(dill.loads(codecs.decode(hex, "hex")))

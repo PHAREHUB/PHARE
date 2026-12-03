@@ -1,4 +1,5 @@
 import numbers
+
 import numpy as np
 
 from pyphare import cpp
@@ -9,7 +10,7 @@ from pyphare.pharein import global_vars
 from pyphare.pharein.vector_potential import magnetic_model_dict, magnetic_non_periodic
 
 
-class MaxwellianFluidModel(object):
+class MaxwellianFluidModel:
     """
     MaxwellianFluidModel sets up the Hybrid simulation type: the magnetic field
     profile and one or more ion populations, each assumed to locally follow a
@@ -83,7 +84,7 @@ class MaxwellianFluidModel(object):
         * **vthx**, **vthy**, **vthz** (*function or number*), default=1, thermal velocity profile, per direction.
         * **nbr_part_per_cell** (``int``), default=100, number of macro-particles loaded per cell for this population.
         * **density_cut_off** (``float``), default=1e-16, cells where `density` evaluates below this value are not populated with particles.
-        * **init** (``dict``), optional ``{"seed": <int>}`` to fix the random seed used to draw this population's particle positions/velocities (default: unseeded, i.e. different particles on every run).
+        * **init** (``dict``), optional ``{"seed": <int>}`` to fix the random seed used to draw this population's particle positions/velocities (default: unseeded, i.e. different particles on every run). Each cell draws from its own stream, keyed by the seed, the population name and the cell, so a seeded run gives the same particles whatever the patch layout or number of MPI ranks (for a given compiler and standard library). Two populations with the same seed still get different particles, and renaming a population changes its particles.
 
     All profile functions (`density`, `vbulk*`, `vth*`, and `bx`/`by`/`bz` above)
     take the spatial coordinates as arguments and must return a value (or an
@@ -144,6 +145,7 @@ class MaxwellianFluidModel(object):
         )
         self.validated = False
         if should_validate:
+            # on every rank so a strict failure stops them all, rather than rank 0 alone
             self.validate(global_vars.sim)
             self.validated = True
 
@@ -172,7 +174,7 @@ class MaxwellianFluidModel(object):
         vthx=None,
         vthy=None,
         vthz=None,
-        init={},
+        init=None,
         density_cut_off=1e-16,
     ):
         """
@@ -185,13 +187,15 @@ class MaxwellianFluidModel(object):
         `nbr_part_per_cell`, `density_cut_off`, `init`).
         """
 
+        init = init if init is not None else {}
+
         init_keys = ["seed"]
         wrong_keys = phare_utilities.not_in_keywords_list(init_keys, **init)
         if len(wrong_keys) > 0:
             raise ValueError(
                 "Model Error: invalid init arguments - " + " ".join(wrong_keys)
             )
-        init["seed"] = init["seed"] if "seed" in init else None
+        init["seed"] = init.get("seed", None)
 
         density = self.defaulter(density, 1.0)
 
@@ -272,10 +276,10 @@ class MaxwellianFluidModel(object):
             else:
                 xL, xR = primal_left, primal_right
 
-            is_periodic &= np.allclose(b_i(xL), b_i(xL), atol=atol, rtol=0)
+            is_periodic &= np.allclose(b_i(xL), b_i(xR), atol=atol, rtol=0)
 
         for pop in self.populations:
-            functions = ("vx", "vy", "vz", "vthx", "vthy", "vthz")
+            functions = ("density", "vx", "vy", "vz", "vthx", "vthy", "vthz")
             xL, xR = primal_left, primal_right
 
             for fn in functions:
@@ -319,7 +323,7 @@ class MaxwellianFluidModel(object):
         phare_utilities.debug_print("2d periodic validation")
         for idir in np.arange(sim.ndim):
             phare_utilities.debug_print("validating direction ...", idir)
-            if sim.boundary_types[idir] == "periodic":
+            if sim.periodicities[idir]:
                 phare_utilities.debug_print(f"direction {idir} is periodic?")
                 dual_left = (np.arange(-nbrDualGhosts, nbrDualGhosts) + 0.5) * sim.dl[
                     idir
@@ -345,7 +349,7 @@ class MaxwellianFluidModel(object):
                     is_periodic &= check
 
                 for pop in self.populations:
-                    functions = ("vx", "vy", "vz", "vthx", "vthy", "vthz")
+                    functions = ("density", "vx", "vy", "vz", "vthx", "vthy", "vthz")
                     L, R = primal_left, primal_right
                     coordsL, coordsR = getCoord(L, R, idir)
 
@@ -413,7 +417,7 @@ class MaxwellianFluidModel(object):
         phare_utilities.debug_print("3d periodic validation")
         for idir in np.arange(sim.ndim):
             phare_utilities.debug_print("validating direction ...", idir)
-            if sim.boundary_types[idir] == "periodic":
+            if sim.periodicities[idir]:
                 phare_utilities.debug_print(f"direction {idir} is periodic?")
                 dual_left = (np.arange(-nbrDualGhosts, nbrDualGhosts) + 0.5) * sim.dl[
                     idir
@@ -439,7 +443,7 @@ class MaxwellianFluidModel(object):
                     is_periodic &= check
 
                 for pop in self.populations:
-                    functions = ("vx", "vy", "vz", "vthx", "vthy", "vthz")
+                    functions = ("density", "vx", "vy", "vz", "vthx", "vthy", "vthz")
                     L, R = primal_left, primal_right
                     coordsL, coordsR = getCoord(L, R, idir)
 

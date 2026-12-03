@@ -1,12 +1,15 @@
 import numbers
 
+import numpy as np
+
 from pyphare import cpp
 
 from . import global_vars
+from .boundary import SuperMagnetofastInflowBoundary
 from .vector_potential import magnetic_model_dict, magnetic_non_periodic
 
 
-class MHDModel(object):
+class MHDModel:
     """
     MHDModel sets up the MHD simulation type: the initial density, velocity,
     magnetic field and pressure profiles of the single MHD fluid.
@@ -45,7 +48,6 @@ class MHDModel(object):
     instead of ``ax, ay``. A is not supported in 1D. A need not be periodic, only
     its curl does (e.g. a Harris sheet Az).
     """
-
     def defaulter(self, input, value):
         if input is not None:
             if isinstance(input, numbers.Real):
@@ -121,6 +123,8 @@ class MHDModel(object):
             self.validate(global_vars.sim)
             self.validated = True
 
+        self.validate_inflow_normal_b(global_vars.sim)
+
         global_vars.sim.set_model(self)
 
     def validate(self, sim, atol=1e-15):
@@ -136,3 +140,37 @@ class MHDModel(object):
             )
             if sim.strict:
                 raise RuntimeError("Simulation is not periodic")
+
+    def validate_inflow_normal_b(self, sim, rtol=1e-6):
+        domain = sim.simulation_domain()
+        b_functions = [self.model_dict[name] for name in ("bx", "by", "bz")]
+
+        for location, bc in sim.domain_boundaries.items():
+            if not isinstance(bc, SuperMagnetofastInflowBoundary):
+                continue
+
+            normal = "xyz".index(location[0])
+            face = 0.0 if location[1:] == "lower" else domain[normal]
+            axes = [
+                (
+                    np.array([face])
+                    if idir == normal
+                    else (np.arange(sim.cells[idir]) + 0.5) * sim.dl[idir]
+                )
+                for idir in range(sim.ndim)
+            ]
+            coords = [c.ravel() for c in np.meshgrid(*axes, indexing="ij")]
+            bn = np.broadcast_to(
+                np.asarray(b_functions[normal](*coords), dtype=float), coords[0].shape
+            )
+
+            expected = bc.B[normal]
+            scale = np.linalg.norm(bc.B) or 1.0
+            deviation = np.abs(bn - expected)
+            if not np.all(deviation <= rtol * scale):
+                raise ValueError(
+                    f"the initial {'xyz'[normal]} magnetic field on the inflow boundary "
+                    f"'{location}' must equal the boundary value B[{normal}]={expected}, since "
+                    f"the normal magnetic field stays at its initial value on an inflow face; "
+                    f"max deviation {np.max(deviation)}"
+                )

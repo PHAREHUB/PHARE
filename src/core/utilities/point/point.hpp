@@ -1,37 +1,24 @@
 #ifndef PHARE_CORE_UTILITIES_POINT_POINT_HPP
 #define PHARE_CORE_UTILITIES_POINT_POINT_HPP
 
-#include <cassert>
+#include "core/def.hpp"
+#include "core/utilities/array.hpp"
+#include "core/utilities/numeric.hpp"
+#include "core/utilities/strings.hpp"
+#include "core/utilities/meta/type_equality_meta.hpp"
+#include "core/utilities/meta/container_meta.hpp"
+
 #include <array>
+#include <vector>
+#include <cassert>
 #include <cstddef>
 #include <sstream>
 #include <ostream>
-
-#include "core/utilities/meta/meta_utilities.hpp"
-#include "core/def.hpp"
 
 namespace PHARE
 {
 namespace core
 {
-    template<typename T, typename Index, typename Attempt = void>
-    struct has_subscript_operator : std::false_type
-    {
-    };
-
-
-    template<typename T, typename Index>
-    struct has_subscript_operator<
-        T, Index, tryToInstanciate<decltype(std::declval<T>()[std::declval<Index>()])>>
-        : std::true_type
-    {
-    };
-
-
-    template<typename T, typename Index = int>
-    using is_subscriptable = std::enable_if_t<has_subscript_operator<T, Index>::value, dummy::type>;
-
-
     template<typename Type, std::size_t dim>
     class Point
     {
@@ -54,7 +41,7 @@ namespace core
         {
         }
 
-        template<typename Container, is_subscriptable<Container> = dummy::value>
+        template<Subscriptable Container>
         Point(Container c)
         {
             for (std::size_t i = 0; i < dim; ++i)
@@ -137,7 +124,9 @@ namespace core
             Point p;
             std::istringstream split(csv);
             std::vector<std::string> tokens;
-            for (std::string each; std::getline(split, each, ','); tokens.push_back(each)) {}
+            for (std::string each; std::getline(split, each, ','); tokens.push_back(each))
+            {
+            }
             assert(tokens.size() == dimension);
             for (std::size_t i = 0; i < tokens.size(); i++)
             {
@@ -258,6 +247,16 @@ namespace core
                 return as<std::int32_t>();
             // else no return cause not yet handled
         }
+
+
+        NO_DISCARD constexpr Point<Type, dim> shift(std::size_t d, int offset) const
+        {
+            assert(d < dim);
+            Point<Type, dim> result = *this;
+            result[d] += static_cast<Type>(offset);
+            return result;
+        }
+
 
     private:
         std::array<Type, dim> r{};
