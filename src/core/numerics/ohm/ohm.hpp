@@ -155,10 +155,12 @@ private:
 
         auto E_ = ideal_<Tag>(Ve, B, {ijk...}) + pressureTerm(ijk...);
 
+        // each term adds its product to E_ with fixed_fma: gcc may otherwise fuse it differently in
+        // the vectorized loop and its scalar remainder (#1611)
         if constexpr (withResistivity)
-            E_ += resistive_<Tag>(J, {ijk...});
+            E_ = resistive_<Tag>(E_, J, {ijk...});
         if constexpr (withHyperResistivity)
-            E_ += hyperresistive_<Tag, hyperMode>(J, B, n, {ijk...});
+            E_ = hyperresistive_<Tag, hyperMode>(E_, J, B, n, {ijk...});
 
         Exyz(ijk...) = E_;
     }
@@ -230,7 +232,7 @@ private:
 
 
     template<auto component, typename VecField>
-    PHARE_ALWAYS_INLINE auto resistive_(VecField const& J,
+    PHARE_ALWAYS_INLINE auto resistive_(double const E, VecField const& J,
                                         MeshIndex<VecField::dimension> index) const
     {
         auto const& Jxyx = J(component);
@@ -238,44 +240,45 @@ private:
         if constexpr (component == Component::X)
         {
             auto const jxOnEx = GridLayout::template project<Scalar::Jx, Scalar::Ex>(Jxyx, index);
-            return eta * jxOnEx;
+            return fixed_fma(eta, jxOnEx, E);
         }
 
         if constexpr (component == Component::Y)
         {
             auto const jyOnEy = GridLayout::template project<Scalar::Jy, Scalar::Ey>(Jxyx, index);
-            return eta * jyOnEy;
+            return fixed_fma(eta, jyOnEy, E);
         }
 
         if constexpr (component == Component::Z)
         {
             auto const jzOnEz = GridLayout::template project<Scalar::Jz, Scalar::Ez>(Jxyx, index);
-            return eta * jzOnEz;
+            return fixed_fma(eta, jzOnEz, E);
         }
     }
 
     template<auto component, HyperMode hyperMode, typename VecField, typename Field>
-    PHARE_ALWAYS_INLINE auto hyperresistive_(VecField const& J, VecField const& B, Field const& n,
+    PHARE_ALWAYS_INLINE auto hyperresistive_(double const E, VecField const& J, VecField const& B,
+                                             Field const& n,
                                              MeshIndex<VecField::dimension> index) const
     {
         if constexpr (hyperMode == HyperMode::constant)
-            return constant_hyperresistive_<component>(J, index);
+            return constant_hyperresistive_<component>(E, J, index);
         else
-            return spatial_hyperresistive_<component>(J, B, n, index);
+            return spatial_hyperresistive_<component>(E, J, B, n, index);
     }
 
 
     template<auto component, typename VecField>
-    PHARE_ALWAYS_INLINE auto constant_hyperresistive_(VecField const& J,
+    PHARE_ALWAYS_INLINE auto constant_hyperresistive_(double const E, VecField const& J,
                                                       MeshIndex<VecField::dimension> index) const
     { // TODO : https://github.com/PHAREHUB/PHARE/issues/3
-        return -nu * laplacian(layout_, J(component), index);
+        return fixed_fma(-nu, laplacian(layout_, J(component), index), E);
     }
 
 
     template<auto component, typename VecField, typename Field>
-    PHARE_ALWAYS_INLINE auto spatial_hyperresistive_(VecField const& J, VecField const& B,
-                                                     Field const& n,
+    PHARE_ALWAYS_INLINE auto spatial_hyperresistive_(double const E, VecField const& J,
+                                                     VecField const& B, Field const& n,
                                                      MeshIndex<VecField::dimension> index) const
     {
         // 1 / 4^level without pow: a libcall the loop vectoriser cannot hoist (errno)
@@ -290,9 +293,9 @@ private:
             auto const BzOnE
                 = GridLayout::template project<Scalar::Bz, dst>(B(Component::Z), index);
             auto const nOnE = GridLayout::template project<Scalar::rho, dst>(n, index);
-            auto b          = std::sqrt(BxOnE * BxOnE + ByOnE * ByOnE + BzOnE * BzOnE);
-            return -nu * (b / (nOnE + min_density) + 1) * lvlCoeff
-                   * laplacian(layout_, J(component), index);
+            auto b = std::sqrt(fixed_fma(BzOnE, BzOnE, fixed_fma(ByOnE, ByOnE, BxOnE * BxOnE)));
+            return fixed_fma(-nu * (b / (nOnE + min_density) + 1) * lvlCoeff,
+                                         laplacian(layout_, J(component), index), E);
         };
         if constexpr (component == Component::X)
         {
