@@ -7,6 +7,7 @@
 
 #include "amr/data/field/coarsening/electric_field_coarsener.hpp"
 #include "amr/data/field/coarsening/field_coarsen_operator.hpp"
+#include "amr/data/field/coarsening/mean_field_coarsener.hpp"
 #include "amr/data/field/coarsening/mhd_flux_coarsener.hpp"
 #include "amr/data/field/refine/field_refine_operator.hpp"
 #include "amr/data/field/refine/composite_field_refiner.hpp"
@@ -29,6 +30,8 @@
 #include "SAMRAI/hier/RefineOperator.h"
 #include "SAMRAI/hier/CoarsenOperator.h"
 
+#include <algorithm>
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -223,6 +226,7 @@ namespace amr
 
             registerGhostComms_(mhdInfo);
             registerInitComms_(mhdInfo);
+            registerInitialCoarsening_(mhdInfo);
         }
 
 
@@ -372,6 +376,30 @@ namespace amr
             // The ghosts for B are obtained in the solver's reflux_euler. For B, this is because
             // refluxing is done through faraday which is computed on the ghost box for the other
             // quantities, the ghosts are filled in the end of the euler step anyways.
+        }
+
+        void synchronizeInitialData(hierarchy_ptr const& hierarchy, level_t& fineLevel,
+                                    IPhysicalModel&, level_t& coarseLevel, double const) override
+        {
+            initialCoarsenAlgo_
+                .createSchedule(hierarchy->getPatchLevel(coarseLevel.getLevelNumber()),
+                                hierarchy->getPatchLevel(fineLevel.getLevelNumber()))
+                ->coarsenData();
+        }
+
+        void refreshInitialLevel(hierarchy_ptr const& hierarchy, IPhysicalModel& model,
+                                 level_t& level, double const time) override
+        {
+            auto const levelNumber = level.getLevelNumber();
+            if (levelNumber == rootLevelNumber)
+            {
+                fillRootGhosts(model, level, time);
+                return;
+            }
+
+            fillStateGhosts(static_cast<MHDModel&>(model).state, level, time);
+            magMaxRefiners_.fillTransient(hierarchy, hierarchy->getPatchLevel(levelNumber), time);
+            prepareStep(model, level, time);
         }
 
         // Fills the ghosts of the conserved state (B, rho, rhoV, Etot).
@@ -599,6 +627,37 @@ namespace amr
 
 
 
+        void registerInitialCoarsening_(std::unique_ptr<MHDMessengerInfo> const& info)
+        {
+            auto const id = [&](std::string const& name) {
+                auto const maybeId = resourcesManager_->getID(name);
+                if (!maybeId)
+                    throw std::runtime_error("MHDMessenger: missing variable ID for " + name);
+                return *maybeId;
+            };
+
+            auto const rho  = id(info->modelDensity);
+            auto const rhoV = id(info->modelMomentum);
+            auto const Etot = id(info->modelTotalEnergy);
+            initialCoarsenAlgo_.registerCoarsen(rho, rho, meanFieldCoarseningOp_);
+            initialCoarsenAlgo_.registerCoarsen(rhoV, rhoV, meanVecFieldCoarseningOp_);
+            initialCoarsenAlgo_.registerCoarsen(Etot, Etot, meanFieldCoarseningOp_);
+
+            auto const& fromPotential = info->magneticFromPotential;
+            std::array<bool, 3> const averaged{!fromPotential[0], !fromPotential[1],
+                                               !fromPotential[2]};
+
+            if (std::ranges::any_of(averaged, [](bool const a) { return a; }))
+            {
+                auto const B = id(info->modelMagnetic);
+                initialCoarsenAlgo_.registerCoarsen(
+                    B, B, meanVecFieldCoarseningOp_,
+                    std::make_shared<TensorFieldComponentsFillPattern<>>(averaged));
+            }
+        }
+
+
+
         // registers the reflux of the fluxes of one direction, and the refill of their ghosts so
         // that they agree with the newly refluxed cells (both run in reflux)
         void registerFluxReflux_(int const rho, int const rhoV, int const Etot, int const rhoSum,
@@ -735,6 +794,8 @@ namespace amr
         std::map<int, std::shared_ptr<SAMRAI::xfer::CoarsenSchedule>> refluxSchedules_;
         std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> patchGhostRefluxedSchedules_;
 
+        SAMRAI::xfer::CoarsenAlgorithm initialCoarsenAlgo_{SAMRAI::tbox::Dimension{dimension}};
+
         // Level objects each level's schedules were built against: {L} for same-level schedules,
         // [root, L] for inter-level ones (coarse interpolation can read below L-1). SAMRAI
         // replaces a reinitialised level object and never changes a kept one in place.
@@ -783,6 +844,8 @@ namespace amr
         using MHDFluxCoarsenOp       = FieldCoarseningOp<MHDFluxCoarsener<dimension>>;
         using MHDVecFluxCoarsenOp    = VecFieldCoarsenOp<MHDFluxCoarsener<dimension>>;
         using ElectricFieldCoarsenOp = VecFieldCoarsenOp<ElectricFieldCoarsener<dimension>>;
+        using MeanFieldCoarsenOp     = FieldCoarseningOp<MeanFieldCoarsener<dimension>>;
+        using MeanVecFieldCoarsenOp  = VecFieldCoarsenOp<MeanFieldCoarsener<dimension>>;
 
         SynchronizerPool<rm_t> electroSynchronizers_{resourcesManager_};
 
@@ -816,6 +879,8 @@ namespace amr
         CoarsenOp_ptr mhdFluxCoarseningOp_{std::make_shared<MHDFluxCoarsenOp>()};
         CoarsenOp_ptr mhdVecFluxCoarseningOp_{std::make_shared<MHDVecFluxCoarsenOp>()};
         CoarsenOp_ptr electricFieldCoarseningOp_{std::make_shared<ElectricFieldCoarsenOp>()};
+        CoarsenOp_ptr meanFieldCoarseningOp_{std::make_shared<MeanFieldCoarsenOp>()};
+        CoarsenOp_ptr meanVecFieldCoarseningOp_{std::make_shared<MeanVecFieldCoarsenOp>()};
 
         using FieldRefinePatchStrategyT = FieldRefinePatchStrategy<FieldDataT, BoundaryManagerT>;
         using VectorFieldRefinePatchStrategyT

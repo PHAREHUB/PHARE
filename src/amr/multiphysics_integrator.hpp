@@ -721,7 +721,7 @@ namespace solver
         // has advanced yet)
         void synchronizeNewLevels(std::shared_ptr<SAMRAI::hier::PatchHierarchy> const& hierarchy,
                                   int const coarsestLevel, int const finestLevel,
-                                  double const syncTime, bool const /*initialTime*/) override
+                                  double const syncTime, bool const initialTime) override
         {
             PHARE_LOG_SCOPE(1, "Multiphys::synchronizeNewLevels");
 
@@ -734,6 +734,21 @@ namespace solver
                 toCoarser.postSynchronize(getModel_(iCoarseLevel),
                                           *hierarchy->getPatchLevel(iCoarseLevel), syncTime);
             }
+
+            if (!initialTime)
+                return;
+
+            for (auto ilvl = finestLevel; ilvl > coarsestLevel; --ilvl)
+            {
+                auto const iCoarseLevel = ilvl - 1;
+                getMessengerWithCoarser_(ilvl).synchronizeInitialData(
+                    hierarchy, *hierarchy->getPatchLevel(ilvl), getModel_(iCoarseLevel),
+                    *hierarchy->getPatchLevel(iCoarseLevel), syncTime);
+            }
+
+            for (auto ilvl = coarsestLevel; ilvl <= finestLevel; ++ilvl)
+                getMessengerWithCoarser_(ilvl).refreshInitialLevel(
+                    hierarchy, getModel_(ilvl), *hierarchy->getPatchLevel(ilvl), syncTime);
         }
 
 

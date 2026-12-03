@@ -12,6 +12,7 @@ import numpy as np
 from ddt import ddt
 
 import pyphare.pharein as ph
+from pyphare.core import box as boxm
 from pyphare.core.box import nDBox
 from pyphare.core.phare_utilities import assert_fp_any_all_close
 from tests.simulator import SimulatorTest, basicSimulatorArgs
@@ -104,6 +105,15 @@ def _curl_of_edge_sampled(patch, vecpot, m=1):
 def _domain(pd, data=None):
     data = pd.dataset[:] if data is None else data
     return data[tuple(slice(g, -g) for g in pd.ghosts_nbr)]
+
+
+def _uncovered_cells(box, finer_patches):
+    keep = np.ones(box.shape, dtype=bool)
+    for patch in finer_patches:
+        overlap = boxm.coarsen(patch.box, 2) * box
+        if overlap is not None:
+            boxm.DataSelector(keep)[boxm.amr_to_local(overlap, box)] = False
+    return keep
 
 
 def _divB_domain(patch):
@@ -219,7 +229,8 @@ class InitializationTest(SimulatorTest):
     ):
         """
         A mode: B is the discrete curl of A sampled on the Yee edges, on level 0 (every
-        level in MHD), and the discrete div B is at round-off on every level.
+        level in MHD, a directly given component only where no finer level covers it),
+        and the discrete div B is at round-off on every level.
         """
         print(f"test_B_from_vector_potential : dim {dim} interp_order : {interp_order}")
         hier = self.getHierarchy(
@@ -248,6 +259,7 @@ class InitializationTest(SimulatorTest):
         a_max, b_max = 0.0, 0.0
         for ilvl in checked:
             m = 2 ** (sim.max_nbr_levels - 1 - ilvl) if is_mhd else 1
+            finer = levels[ilvl + 1].patches if is_mhd and ilvl + 1 in levels else []
             curl_err = 0.0
             for patch in levels[ilvl].patches:
                 curl = _curl_of_edge_sampled(patch, vecpot, m)
@@ -264,13 +276,14 @@ class InitializationTest(SimulatorTest):
                     pd = patch.patch_datas[name]
                     actual = pd.dataset[:].astype(np.float64)
                     self.assertEqual(actual.shape, tuple(pd.size))
+                    keep = np.ones(_domain(pd).shape, dtype=bool)
                     if name == "Bz" and "z" in direct:
                         expected = np.zeros(actual.shape) + direct["z"](*pd.meshgrid())
+                        keep = _uncovered_cells(patch.box, finer)
                     self.assertEqual(actual.shape, expected.shape)
                     b_max = max(b_max, np.max(np.abs(actual)))
-                    curl_err = max(
-                        curl_err, np.max(np.abs(_domain(pd) - _domain(pd, expected)))
-                    )
+                    error = np.abs(_domain(pd) - _domain(pd, expected))[keep]
+                    curl_err = max(curl_err, np.max(error, initial=0.0))
 
             # fp32 diagnostics (no PHARE_DIAG_DOUBLES) are bounded by the dump rounding of B
             dl = min(levels[ilvl].patches[0].patch_datas["Bx"].dl)

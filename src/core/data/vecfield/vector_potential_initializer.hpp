@@ -80,6 +80,8 @@ public:
         }
     }
 
+    std::array<bool, 3> fromPotential() const { return {!direct_[0], !direct_[1], !direct_[2]}; }
+
 private:
     static std::optional<InitFn> read_optional_(initializer::PHAREDict const& dict,
                                                 std::string const& key)
