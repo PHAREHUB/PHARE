@@ -114,17 +114,14 @@ private:
         return GridLayout::template project<Bb, Edst>(onBFace, idx);
     }
 
-    // Hall field (J x B) / rho on the edges of E_c.
+    // Hall field (J x B) / rho on the edges of E_c:
+    // (J x B)_c = J_a B_b - J_b B_a, with (c, a, b) cyclic: (X,Y,Z), (Y,Z,X), (Z,X,Y).
     template<Component c>
     double hall_(auto const& J, auto const& B, auto const& rho, MeshIndex<dimension> idx) const
     {
-        using enum Component;
-        if constexpr (c == X) // Jy Bz - Jz By
-            return jbOverRho_<X, Y, Z>(J, B, rho, idx) - jbOverRho_<X, Z, Y>(J, B, rho, idx);
-        else if constexpr (c == Y) // Jz Bx - Jx Bz
-            return jbOverRho_<Y, Z, X>(J, B, rho, idx) - jbOverRho_<Y, X, Z>(J, B, rho, idx);
-        else // Jx By - Jy Bx
-            return jbOverRho_<Z, X, Y>(J, B, rho, idx) - jbOverRho_<Z, Y, X>(J, B, rho, idx);
+        constexpr auto a = static_cast<Component>((static_cast<std::size_t>(c) + 1) % 3);
+        constexpr auto b = static_cast<Component>((static_cast<std::size_t>(c) + 2) % 3);
+        return jbOverRho_<c, a, b>(J, B, rho, idx) - jbOverRho_<c, b, a>(J, B, rho, idx);
     }
 
     template<auto component, HyperMode hyper>
