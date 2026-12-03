@@ -247,6 +247,8 @@ namespace amr
         // SAMRAI replaces a level on all ranks at once.
         void onHierarchyChanged(hierarchy_ptr const& hierarchy, int const levelNumber) override
         {
+            removeLevelsAbove_(hierarchy->getFinestLevelNumber());
+
             if (!builtOnCurrentLevels_(sameLevelBuiltOn_, hierarchy, levelNumber, levelNumber))
             {
                 buildSameLevelSchedules_(hierarchy, levelNumber);
@@ -457,6 +459,24 @@ namespace amr
         {
             forEachGhostFieldPool_([&](auto& pool) { pool.removeLevel(levelNumber); });
             refluxSchedules_.erase(levelNumber);
+        }
+
+        // Schedules hold their levels strongly: drop all of a level number SAMRAI removed, or
+        // the removed level and the coarser levels its schedules read stay allocated.
+        void removeLevelsAbove_(int const finestLevelNumber)
+        {
+            while (!sameLevelBuiltOn_.empty()
+                   and sameLevelBuiltOn_.rbegin()->first > finestLevelNumber)
+                removeLevel_(sameLevelBuiltOn_.rbegin()->first);
+        }
+
+        void removeLevel_(int const levelNumber)
+        {
+            sameLevelBuiltOn_.erase(levelNumber);
+            interLevelBuiltOn_.erase(levelNumber);
+            removeInterLevelSchedules_(levelNumber);
+            patchGhostRefluxedSchedules_.erase(levelNumber);
+            pendingGhostRefills_.erase(levelNumber);
         }
 
         // The init and regrid schedules interpolate in space only and read the coarser levels at

@@ -172,6 +172,9 @@ pointers); ``onHierarchyChanged`` runs for every level and rebuilds only stale
 sets (``builtOnCurrentLevels_``,
 :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L725-L744`;
 :src:`src/amr/multiphysics_integrator.hpp#L372-L378`). :pr:`1419`
+The weak pointers only detect staleness: a schedule holds its levels strongly, so
+``onHierarchyChanged`` also drops every schedule of a level number above the
+finest (``removeLevelsAbove_``), or a removed level stays allocated. :issue:`1633`
 
 Level 0 ghost refiners are same-level
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

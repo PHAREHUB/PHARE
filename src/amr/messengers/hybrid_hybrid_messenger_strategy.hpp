@@ -227,6 +227,8 @@ namespace amr
         // SAMRAI replaces a level on all ranks at once.
         void onHierarchyChanged(hierarchy_ptr const& hierarchy, int const levelNumber) override
         {
+            removeLevelsAbove_(hierarchy->getFinestLevelNumber());
+
             if (!builtOnCurrentLevels_(sameLevelBuiltOn_, hierarchy, levelNumber, levelNumber))
             {
                 buildSameLevelSchedules_(hierarchy, levelNumber);
@@ -753,6 +755,33 @@ namespace amr
             chargeDensitySynchronizers_.removeLevel(levelNumber);
             ionChargeFluxSynchronizers_.removeLevel(levelNumber);
             refluxSchedules.erase(levelNumber);
+        }
+
+        // Schedules hold their levels strongly: drop all of a level number SAMRAI removed, or
+        // the removed level and the coarser levels its schedules read stay allocated.
+        void removeLevelsAbove_(int const finestLevelNumber)
+        {
+            while (!sameLevelBuiltOn_.empty()
+                   and sameLevelBuiltOn_.rbegin()->first > finestLevelNumber)
+                removeLevel_(sameLevelBuiltOn_.rbegin()->first);
+        }
+
+        void removeLevel_(int const levelNumber)
+        {
+            sameLevelBuiltOn_.erase(levelNumber);
+            interLevelBuiltOn_.erase(levelNumber);
+            removeInterLevelSchedules_(levelNumber);
+
+            magPatchGhostsRefineSchedules.erase(levelNumber);
+            elecPatchGhostsRefineSchedules.erase(levelNumber);
+            patchGhostRefluxedSchedules.erase(levelNumber);
+            levelGhostOwnership_.erase(levelNumber);
+            domainGhostPartRefiners_.removeLevel(levelNumber);
+            chargeDensityPatchGhostsRefiners_.removeLevel(levelNumber);
+            for (auto& refiner : popFluxBorderSumRefiners_)
+                refiner.removeLevel(levelNumber);
+            for (auto& refiner : popDensityBorderSumRefiners_)
+                refiner.removeLevel(levelNumber);
         }
 
         // Select the field-refinement operators once at construction. The composite runtime

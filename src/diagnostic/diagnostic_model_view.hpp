@@ -204,7 +204,7 @@ public:
                 std::memcpy(tmpTensor_[c].data(), ions[popidx].momentumTensor()[c].data(),
                             ions[popidx].momentumTensor()[c].size() * sizeof(value_type));
 
-        MTAlgos[popidx].getOrCreateSchedule(this->hierarchy_, lvl.getLevelNumber()).fillData(time);
+        MTAlgos[popidx].fill(this->hierarchy_, lvl.getLevelNumber(), time);
 
         for (auto patch : rm.enumerate(lvl, ions, tmpTensor_))
             for (std::uint8_t c = 0; c < N; ++c)
@@ -247,39 +247,21 @@ protected:
 
     struct MTAlgo
     {
-        auto& getOrCreateSchedule(auto& hierarchy, int const ilvl)
+        // built per fill and not kept: a schedule holds its level strongly, so a cached one
+        // keeps a level replaced by a regrid allocated until the next dump
+        void fill(auto& hierarchy, int const ilvl, double const time) const
         {
             using PlusEqualsOp = core::PlusEquals<typename VecField::value_type>;
 
-            auto const level   = hierarchy.getPatchLevel(ilvl);
-            auto schedule_iter = MTschedules.find(ilvl);
-            auto const create_schedule
-                = schedule_iter == MTschedules.end() or schedule_iter->second.level.lock() != level;
-
-            if (create_schedule)
-                schedule_iter
-                    = MTschedules
-                          .insert_or_assign(
-                              ilvl,
-                              Entry{level,
-                                    MTalgo->createSchedule(
-                                        level, 0,
-                                        std::make_shared<amr::FieldBorderOpTransactionFactory<
-                                            typename Super::TensorFieldData_t, PlusEqualsOp>>())})
-                          .first;
-
-            return *schedule_iter->second.schedule;
+            MTalgo
+                ->createSchedule(hierarchy.getPatchLevel(ilvl), 0,
+                                 std::make_shared<amr::FieldBorderOpTransactionFactory<
+                                     typename Super::TensorFieldData_t, PlusEqualsOp>>())
+                ->fillData(time);
         }
-
-        struct Entry
-        {
-            std::weak_ptr<SAMRAI::hier::PatchLevel> level; // invalidadted if the Level is destroyed
-            std::shared_ptr<SAMRAI::xfer::RefineSchedule> schedule;
-        };
 
         std::unique_ptr<SAMRAI::xfer::RefineAlgorithm> MTalgo
             = std::make_unique<SAMRAI::xfer::RefineAlgorithm>();
-        std::map<int, Entry> MTschedules;
     };
 
     std::vector<MTAlgo> MTAlgos;
