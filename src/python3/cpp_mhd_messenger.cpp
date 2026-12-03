@@ -12,12 +12,11 @@
 namespace
 {
 using Types_t    = PHARE::solver::PHARE_Types<PHARE::pydata::resolve_simulator_options()>;
-using Model_t    = Types_t::MHD::Model_t;
-using Strategy_t = PHARE::amr::MHDMessenger<Model_t>;
+using MHDModel_t    = Types_t::MHD::Model_t;
+using MHDStrategy_t = PHARE::amr::MHDMessenger<MHDModel_t>;
 } // namespace
 
-template std::unique_ptr<PHARE::amr::IMessenger<Model_t::Interface>>
-PHARE::amr::try_make_messenger<Strategy_t, Model_t::Interface>(std::string const&,
-                                                               Model_t::Interface const&,
-                                                               Model_t::Interface const&, int,
-                                                               PHARE::amr::RefinementConfig const&);
+template std::unique_ptr<PHARE::amr::IMessenger<MHDModel_t::Interface>>
+PHARE::amr::try_make_messenger<MHDStrategy_t, MHDModel_t::Interface>(
+    std::string const&, MHDModel_t::Interface const&, MHDModel_t::Interface const&, int,
+    PHARE::amr::RefinementConfig const&);
