@@ -4,6 +4,7 @@
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "amr/messengers/messenger_info.hpp"
+#include "core/numerics/ion_updater/boundary_crossings.hpp"
 
 #include <SAMRAI/hier/PatchLevel.h>
 #include <SAMRAI/hier/PatchHierarchy.h>
@@ -75,6 +76,8 @@ namespace amr
         using hierarchy_ptr  = amr_types::hierarchy_ptr;
 
     public:
+        using Crossings = core::BoundaryCrossings<HybridModel::dimension>;
+
         /**
          * @brief allocate HybridMessengerStrategy internal resources on a given patch for a given
          * allocation time. The method is virtual and is implemented by a concrete
@@ -164,6 +167,13 @@ namespace amr
 
         virtual void fillFluxBorders(IonsT& ions, level_t& level, double const fillTime)    = 0;
         virtual void fillDensityBorders(IonsT& ions, level_t& level, double const fillTime) = 0;
+
+        /**
+         * @brief Where the ion updater counts the particles crossing the border of the level in
+         * the push of `patch` that moves the particles (core::UpdaterMode::all), when the
+         * messenger hands quantities built from them back to the coarser level; none otherwise.
+         */
+        virtual Crossings* boundaryCrossings(patch_t const& /*patch*/) { return nullptr; }
 
 
         std::string name() const { return stratname_; }
