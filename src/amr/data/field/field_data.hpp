@@ -217,7 +217,7 @@ namespace amr
             PHARE_LOG_SCOPE(3, "packStream");
 
             core::Scratch<value_type> scratch{getDataStreamSize_(overlap) / sizeof(value_type)};
-            auto const buffer = scratch.span();
+            auto buffer = scratch.span();
 
             packTo(buffer, overlap);
 
@@ -273,7 +273,7 @@ namespace amr
 
             // For unpacking we need to know how much element we will need to extract
             core::Scratch<value_type> scratch{getDataStreamSize(overlap) / sizeof(value_type)};
-            auto const buffer = scratch.span();
+            auto buffer = scratch.span();
 
             // We flush a portion of the stream on the buffer.
             stream.unpack(buffer.data(), buffer.size());
