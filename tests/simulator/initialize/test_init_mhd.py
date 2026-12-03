@@ -34,6 +34,7 @@ class MHDInitializationTest(InitializationTest):
         mhd_quantities=("rho", "V", "P"),
         magnetic=None,
         simulation_kwargs=None,
+        pressure=None,
         **kwargs,
     ):
         # the shared hybrid+MHD base passes this positionally: an MHD-only run
@@ -128,7 +129,14 @@ class MHDInitializationTest(InitializationTest):
                 vector_potential_init(ndim, L) if vecpot else dict(bx=bx, by=by, bz=bz)
             )
 
-        ph.MHDModel(density=density or _density, vx=vx, vy=vy, vz=vz, p=p, **magnetic)
+        ph.MHDModel(
+            density=density or _density,
+            vx=vx,
+            vy=vy,
+            vz=vz,
+            p=pressure or p,
+            **magnetic,
+        )
 
         if timestamps is None:
             timestamps = all_timestamps(ph.global_vars.sim)

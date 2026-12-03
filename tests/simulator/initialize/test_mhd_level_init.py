@@ -80,9 +80,9 @@ def curl_components(mode):
     return {"b": (), "a": ("Bx", "By", "Bz"), "a_bz": ("Bx", "By")}[mode]
 
 
-def level_array(level, name, ndim, ilvl):
+def level_array(level, name, ndim, ilvl, n=cells):
     centerings = level.patches[0].patch_datas[name].centerings
-    shape = [cells * 2**ilvl + (c == "primal") for c in centerings]
+    shape = [n * 2**ilvl + (c == "primal") for c in centerings]
     out = np.full(shape, np.nan)
     for patch in level.patches:
         values = _domain(patch.patch_datas[name]).astype(np.float64)
@@ -105,6 +105,66 @@ def mean_of_finer(fine, centerings):
                 + np.take(out, range(1, 2 * n, 2), axis=d)
             )
     return out
+
+
+def cell_average(values, centerings):
+    for d, centering in enumerate(centerings):
+        if centering == "primal":
+            n = values.shape[d] - 1
+            values = 0.5 * (
+                np.take(values, range(n), axis=d)
+                + np.take(values, range(1, n + 1), axis=d)
+            )
+    return values
+
+
+def conservative_pressure(hiers, ndim, ilvl, gamma, n=cells):
+    def array(qty, name):
+        return level_array(hiers[qty].level(ilvl), name, ndim, ilvl, n)
+
+    rho, _ = array("rho", "mhdRho")
+    etot, _ = array("Etot", "mhdEtot")
+    kinetic = sum(array("rhoV", f"mhdRhoV{c}")[0] ** 2 for c in "xyz") / (2 * rho)
+    magnetic = sum(0.5 * cell_average(*array("B", f"B{c}")) ** 2 for c in "xyz")
+    return (gamma - 1) * (etot - kinetic - magnetic), np.nanmax(np.abs(etot))
+
+
+def covered_by_finer(hier, ilvl, shape):
+    covered = np.zeros(shape, dtype=bool)
+    if ilvl + 1 in hier.levels():
+        for patch in hier.level(ilvl + 1).patches:
+            box = boxm.coarsen(patch.box, 2)
+            covered[
+                tuple(slice(lo, up + 1) for lo, up in zip(box.lower, box.upper))
+            ] = True
+    return covered
+
+
+def cell_centres(ndim, ilvl):
+    h = dl / 2**ilvl
+    x = (np.arange(cells * 2**ilvl) + 0.5) * h
+    return np.meshgrid(*([x] * ndim), indexing="ij")
+
+
+def pressure_fn(ndim):
+    k = 2 * np.pi / (cells * dl)
+
+    def pressure(*xyz):
+        return 1.0 + 0.3 * np.prod([np.sin(k * x + 0.5) for x in xyz], axis=0)
+
+    return pressure
+
+
+def curved_magnetic():
+    k = 2 * np.pi / (cells * dl)
+
+    def wave(offset, phase):
+        def component(*xyz):
+            return offset + 0.8 * np.prod([np.cos(k * x + phase) for x in xyz], axis=0)
+
+        return component
+
+    return dict(bx=wave(1.0, 0.0), by=wave(0.0, 1.0), bz=wave(0.5, 2.0))
 
 
 def covered_cells(box, finer_patches):
@@ -228,30 +288,50 @@ class MHDLevelInitTest(MHDInitializationTest):
             self.assertEqual(sorted(hier.levels().keys()), list(range(nbr_levels)))
         return hiers
 
+    def _assert_mean(self, coarse, expected, rtol, scale, dtype, label):
+        keep = np.isfinite(expected)
+        self.assertTrue(np.any(keep), label)
+        self.assertTrue(np.all(np.isfinite(coarse[keep])), label)
+        scale = scale if scale is not None else np.max(np.abs(expected[keep]))
+        atol = max(rtol, 4 * np.finfo(dtype).eps) * scale
+        err = np.max(np.abs(coarse - expected)[keep])
+        print(f"{label} coarse - mean of fine {err:.3e} ({atol:.3e})")
+        self.assertLessEqual(err, atol, label)
+        return keep
+
     def _assert_coarse_is_mean_of_fine(self, hiers, ndim, curl_names=()):
         compared = {}
-        for hier in hiers.values():
+        for qty, hier in hiers.items():
+            if qty == "Etot":
+                continue
             levels = hier.levels()
             for ilvl in range(nbr_levels - 1):
                 for name in levels[ilvl].patches[0].patch_datas:
                     coarse, centerings = level_array(levels[ilvl], name, ndim, ilvl)
                     fine, _ = level_array(levels[ilvl + 1], name, ndim, ilvl + 1)
-                    expected = mean_of_finer(fine, centerings)
-                    keep = np.isfinite(expected)
-                    self.assertTrue(np.any(keep), f"L{ilvl} {name}")
-                    self.assertTrue(
-                        np.all(np.isfinite(coarse[keep])), f"L{ilvl} {name}"
-                    )
                     dtype = levels[ilvl].patches[0].patch_datas[name].dataset.dtype
-                    scale = np.max(np.abs(expected[keep]))
                     rtol = 1e-12 if name in curl_names else 1e-13
-                    atol = max(rtol, 4 * np.finfo(dtype).eps) * scale
-                    err = np.max(np.abs(coarse - expected)[keep])
-                    print(
-                        f"L{ilvl} {name} coarse - mean of fine {err:.3e} ({atol:.3e})"
+                    compared[(ilvl, name)] = self._assert_mean(
+                        coarse,
+                        mean_of_finer(fine, centerings),
+                        rtol,
+                        None,
+                        dtype,
+                        f"L{ilvl} {name}",
                     )
-                    self.assertLessEqual(err, atol, f"L{ilvl} {name}")
-                    compared[(ilvl, name)] = keep
+        gamma = ph.global_vars.sim.gamma
+        dtype = hiers["Etot"].level(0).patches[0].patch_datas["mhdEtot"].dataset.dtype
+        for ilvl in range(nbr_levels - 1):
+            coarse, scale = conservative_pressure(hiers, ndim, ilvl, gamma)
+            fine, fine_scale = conservative_pressure(hiers, ndim, ilvl + 1, gamma)
+            compared[(ilvl, "P")] = self._assert_mean(
+                coarse,
+                mean_of_finer(fine, ["dual"] * ndim),
+                1e-13,
+                max(scale, fine_scale),
+                dtype,
+                f"L{ilvl} P from Etot",
+            )
         return compared
 
     def _assert_positive_pressure(self):
@@ -315,6 +395,84 @@ class MHDLevelInitTest(MHDInitializationTest):
     def test_shared_faces_agree(self, ndim, mode):
         print(f"\n{self._testMethodName} {ndim}d {mode}")
         self._assert_shared_faces_agree(self._run(ndim, magnetic_init(ndim, mode))["B"])
+
+    @data(2, 3)
+    def test_pressure_is_prescribed_on_uncovered_cells(self, ndim):
+        print(f"\n{self._testMethodName} {ndim}d")
+        pressure = pressure_fn(ndim)
+        hiers = self._run(ndim, curved_magnetic(), pressure=pressure)
+        gamma = ph.global_vars.sim.gamma
+        dtype = hiers["Etot"].level(0).patches[0].patch_datas["mhdEtot"].dataset.dtype
+        for ilvl in range(nbr_levels):
+            p_c, scale = conservative_pressure(hiers, ndim, ilvl, gamma)
+            keep = np.isfinite(p_c) & ~covered_by_finer(hiers["rho"], ilvl, p_c.shape)
+            self.assertTrue(np.any(keep), f"L{ilvl}")
+            expected = pressure(*cell_centres(ndim, ilvl))
+            atol = max(1e-12, 4 * np.finfo(dtype).eps) * scale
+            err = np.max(np.abs(p_c - expected)[keep])
+            print(f"L{ilvl} uncovered P from Etot - p {err:.3e} ({atol:.3e})")
+            self.assertLessEqual(err, atol, f"L{ilvl}")
+
+    def test_low_beta_curved_field(self):
+        print(f"\n{self._testMethodName}")
+        n, h, beta, p0 = 32, 0.1, 1e-3, 1.0
+        centre = (-0.5, 1.6)
+        lower, upper = (2, 8), (17, 23)
+
+        def dipole(x, y):
+            dx, dy = x - centre[0], y - centre[1]
+            r2 = dx * dx + dy * dy
+            r5 = r2 * r2 * np.sqrt(r2)
+            return 3 * dx * dy / r5, (3 * dy * dy - r2) / r5
+
+        fine = [
+            (np.arange(2 * lo, 2 * up + 2) + 0.5) * h / 2
+            for lo, up in zip(lower, upper)
+        ]
+        b2_max = np.max(sum(b**2 for b in dipole(*np.meshgrid(*fine, indexing="ij"))))
+        moment = np.sqrt(2 * p0 / beta / b2_max)
+
+        b_hier = self.getHierarchy(
+            2,
+            None,
+            qty="b",
+            refinement_boxes={"L0": {"B0": boxm.Box(lower, upper)}},
+            density=lambda x, y: 1.0 + 0 * x,
+            pressure=lambda x, y: p0 + 0 * x,
+            magnetic=dict(
+                bx=lambda x, y: moment * dipole(x, y)[0],
+                by=lambda x, y: moment * dipole(x, y)[1],
+                bz=lambda x, y: 0 * x,
+            ),
+            cells=n,
+            dl=h,
+            time_step=1e-8,
+            largest_patch_size=16,
+            max_mhd_level=2,
+            mhd_quantities=("rho", "rhoV", "Etot"),
+            diag_outputs=f"mhd_level_init/2/{self._testMethodName}",
+            simulation_kwargs={
+                "domain_boundaries": {
+                    side: {"type": "open"}
+                    for side in ("xlower", "xupper", "ylower", "yupper")
+                }
+            },
+        )
+        diag_dir = ph.global_vars.sim.diag_options["options"]["dir"]
+        hiers = {"B": b_hier}
+        for qty in ("rho", "rhoV", "Etot"):
+            hiers[qty] = hierarchy_from(h5_filename=f"{diag_dir}/mhd_{qty}.h5")
+        self.assertEqual(sorted(b_hier.levels().keys()), [0, 1])
+
+        gamma = ph.global_vars.sim.gamma
+        p_c = [conservative_pressure(hiers, 2, ilvl, gamma, n)[0] for ilvl in (0, 1)]
+        for ilvl, p in enumerate(p_c):
+            print(f"L{ilvl} min P from Etot {np.nanmin(p):.6e}")
+            self.assertGreater(np.nanmin(p), 0.0, f"L{ilvl}")
+        covered = covered_by_finer(hiers["rho"], 0, p_c[0].shape)
+        mean_fine = mean_of_finer(p_c[1], ["dual", "dual"])
+        ratio = np.min((p_c[0] / mean_fine)[covered])
+        self.assertGreater(ratio, 0.99)
 
     def test_periodic_non_periodic_A(self):
         print(f"\n{self._testMethodName}")
