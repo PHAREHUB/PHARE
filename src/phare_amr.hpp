@@ -6,8 +6,6 @@
 
 #include "phare_core.hpp"
 #include "amr/wrappers/hierarchy.hpp"
-#include "amr/data/particles/refine/splitter.hpp"
-#include "amr/data/particles/refine/particles_data_split.hpp"
 
 
 #include <SAMRAI/hier/Box.h>

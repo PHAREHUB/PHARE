@@ -4,6 +4,7 @@
 #include "initializer/data_provider.hpp"
 #include "amr/data/field/refine/field_refiner_kernel.hpp"
 
+#include <cstddef>
 #include <stdexcept>
 #include <string>
 
@@ -23,6 +24,7 @@ namespace PHARE::amr
 struct RefinementConfig
 {
     FieldRefinementOrder order = FieldRefinementOrder::Linear;
+    std::size_t nbRefinedPart  = 0;
 
     //! Read the optional field-refinement selection from the dict. Absent "AMR"/"refinement"/
     //! "order" nodes at any level of the path ⇒ the RefinementConfig default order. Only order 2
@@ -35,6 +37,8 @@ struct RefinementConfig
             throw std::runtime_error("unsupported field refinement order: "
                                      + std::to_string(rawOrder) + " (only 2 is supported)");
         config.order = static_cast<FieldRefinementOrder>(rawOrder);
+        config.nbRefinedPart = static_cast<std::size_t>(
+            cppdict::get_value(dict, "simulation/refined_particle_nbr", int{0}));
         return config;
     }
 };

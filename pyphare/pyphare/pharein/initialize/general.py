@@ -1,5 +1,6 @@
 import os
 
+from pyphare.cpp import mhd_ghosts
 from pyphare.pharein import restarts
 from pyphare.pharein.load_balancer import LoadBalancer
 from pyphare.pharein.simulation import deserialize as deserialize_sim
@@ -39,6 +40,7 @@ def populate_grid(dp, sim):
                 )
 
     dp.add_int("simulation/interp_order", sim.interp_order)
+    dp.add_int("simulation/mhd_ghosts", mhd_ghosts(sim))
     dp.add_int("simulation/refined_particle_nbr", sim.refined_particle_nbr)
 
     sim.time_stepper.populate_dict(dp)

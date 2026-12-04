@@ -3,6 +3,7 @@
 
 
 #include "amr/messengers/messenger.hpp"
+#include "amr/messengers/mhd_messenger.hpp"
 #include "amr/messengers/mhd_messenger_info.hpp"
 #include "amr/physical_models/physical_model.hpp"
 #include "amr/solvers/solver.hpp"

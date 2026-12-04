@@ -20,14 +20,8 @@
 
 #include "dict.hpp"
 
-#if PHARE_HAS_HIGHFIVE
-
-#include "diagnostic_model_view.hpp"
-
-#include "diagnostic/detail/h5writer.hpp"
-#include "diagnostic/detail/vtkh5_writer.hpp"
-
-#endif
+#include <stdexcept>
+#include <string>
 
 namespace PHARE::diagnostic
 {
@@ -46,6 +40,15 @@ struct NullOpDiagnosticsManager : public IDiagnosticsManager
     void flush() override {} // no files
 };
 
+template<typename Hierarchy, typename Model>
+std::unique_ptr<IDiagnosticsManager>
+make_phareh5_diagnostics_manager(Hierarchy& hier, Model& model, initializer::PHAREDict const& dict);
+
+template<typename Hierarchy, typename Model>
+std::unique_ptr<IDiagnosticsManager>
+make_pharevtkhdf_diagnostics_manager(Hierarchy& hier, Model& model,
+                                     initializer::PHAREDict const& dict);
+
 struct DiagnosticsManagerResolver
 {
     template<typename Hierarchy, typename Model>
@@ -53,13 +56,12 @@ struct DiagnosticsManagerResolver
     make_unique(Hierarchy& hier, Model& model, initializer::PHAREDict const& dict)
     {
 #if PHARE_HAS_HIGHFIVE
-        using ModelView_t = ModelView<Hierarchy, Model>;
         auto const format = cppdict::get_value(dict, "format", std::string{"phareh5"});
 
         if (format == "phareh5")
-            return DiagnosticsManager<h5::H5Writer<ModelView_t>>::make_unique(hier, model, dict);
+            return make_phareh5_diagnostics_manager(hier, model, dict);
         if (format == "pharevtkhdf")
-            return DiagnosticsManager<vtkh5::H5Writer<ModelView_t>>::make_unique(hier, model, dict);
+            return make_pharevtkhdf_diagnostics_manager(hier, model, dict);
         throw std::runtime_error("DiagnosticsManagerResolver - unknown format " + format);
 #else
         return std::make_unique<NullOpDiagnosticsManager>();

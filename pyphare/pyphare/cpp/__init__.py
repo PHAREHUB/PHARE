@@ -10,18 +10,21 @@ def _simulator_id_parts(sim):
     parts = [str(sim.ndim)]
 
     if sim.interp_order:
-        parts += [str(sim.interp_order), str(sim.refined_particle_nbr)]
+        parts.append(str(sim.interp_order))
 
     if sim.mhd_timestepper:
-        hall_active = "true" if sim.hall else "false"
-        parts += [
-            sim.reconstruction,
-            sim.limiter,
-            sim.riemann,
-            hall_active,
-        ]
+        parts.append(f"mhd{mhd_ghosts(sim)}")
 
     return parts
+
+
+def mhd_ghosts(sim):
+    if not sim.mhd_timestepper:
+        return 0
+
+    from pyphare.core.gridlayout import mhdGhostNbrFromReconstruction
+
+    return mhdGhostNbrFromReconstruction(sim.reconstruction)
 
 
 def simulator_id(sim):
@@ -29,9 +32,7 @@ def simulator_id(sim):
 
 
 def permutation_line(sim):
-    """The res/sim permutation file line that builds this simulation's module.
-    Not derivable from simulator_id by splitting: field values contain '_'
-    (SSPRK4_5)."""
+    """The res/sim permutation file line that builds this simulation's module."""
     return ",".join(_simulator_id_parts(sim))
 
 
@@ -93,12 +94,9 @@ def build_config_as_json():
     return json.dumps(build_config())
 
 
-def splitter_type(sim):
-    return cpp_lib(sim).Splitter
-
-
 def split_pyarrays_fn(sim):
-    return cpp_lib(sim).split_pyarray_particles
+    split = cpp_lib(sim).split_pyarray_particles
+    return lambda particles: split(particles, sim.refined_particle_nbr)
 
 
 def mpi_rank():

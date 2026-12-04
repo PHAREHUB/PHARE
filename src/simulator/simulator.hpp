@@ -25,6 +25,8 @@
 
 #include "restarts/restarts.hpp"
 #include "simulator/simulator_def.hpp"
+#include "simulator/solver_mhd_factory.hpp"
+#include "simulator/solver_ppc_factory.hpp"
 
 #include <stdexcept>
 #include <vector>
@@ -41,9 +43,8 @@ class Simulator : public ISimulator
 public:
     auto static constexpr options = opts;
 
-    std::size_t static constexpr dimension     = opts.dimension;
-    std::size_t static constexpr interp_order  = opts.interp_order;
-    std::size_t static constexpr nbRefinedPart = opts.nbRefinedPart;
+    std::size_t static constexpr dimension    = opts.dimension;
+    std::size_t static constexpr interp_order = opts.interp_order;
 
     using SAMRAITypes            = PHARE::amr::SAMRAI_Types;
     using PHARETypes             = solver::PHARE_Types<opts>;
@@ -325,7 +326,6 @@ template<auto opts>
 void Simulator<opts>::hybrid_init(initializer::PHAREDict const& dict)
 {
     using HybridModel = PHARETypes::Hybrid::Model_t;
-    using SolverPPC   = PHARETypes::Hybrid::Solver_t;
 
     hyb_.model_ = std::make_shared<HybridModel>(dict["simulation"], hyb_.resman_);
     hyb_.resman_->registerResources(hyb_.model_->state); // still valid, never moved
@@ -335,8 +335,9 @@ void Simulator<opts>::hybrid_init(initializer::PHAREDict const& dict)
     // since for now it is the only model available, same for the solver
     multiphysInteg_->registerModel(maxMHDLevel_, maxLevelNumber_ - 1, hyb_.model_);
 
-    multiphysInteg_->registerAndInitSolver(maxMHDLevel_, maxLevelNumber_ - 1,
-                                           std::make_unique<SolverPPC>(dict["simulation"]["algo"]));
+    multiphysInteg_->registerAndInitSolver(
+        maxMHDLevel_, maxLevelNumber_ - 1,
+        solver::make_ppc_solver<opts>(dict["simulation"]["algo"]));
 
     multiphysInteg_->registerAndSetupMessengers(messengerFactory_);
 
@@ -361,8 +362,7 @@ void Simulator<opts>::hybrid_init(initializer::PHAREDict const& dict)
 template<auto opts>
 void Simulator<opts>::mhd_init(initializer::PHAREDict const& dict)
 {
-    using MHDModel  = PHARETypes::MHD::Model_t;
-    using SolverMHD = PHARETypes::MHD::Solver_t;
+    using MHDModel = PHARETypes::MHD::Model_t;
 
     mhd_.model_ = std::make_shared<MHDModel>(dict["simulation"], mhd_.resman_);
     mhd_.resman_->registerResources(mhd_.model_->state);
@@ -372,8 +372,8 @@ void Simulator<opts>::mhd_init(initializer::PHAREDict const& dict)
     // since for now it is the only model available, same for the solver
     multiphysInteg_->registerModel(0, maxMHDLevel_ - 1, mhd_.model_);
 
-    multiphysInteg_->registerAndInitSolver(0, maxMHDLevel_ - 1,
-                                           std::make_unique<SolverMHD>(dict["simulation"]["algo"]));
+    multiphysInteg_->registerAndInitSolver(
+        0, maxMHDLevel_ - 1, solver::make_mhd_solver<opts>(dict["simulation"]["algo"]));
 
     multiphysInteg_->registerAndSetupMessengers(messengerFactory_);
 

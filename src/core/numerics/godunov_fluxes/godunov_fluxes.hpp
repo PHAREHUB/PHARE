@@ -1,6 +1,7 @@
 #ifndef PHARE_CORE_NUMERICS_GODUNOV_FLUXES_HPP
 #define PHARE_CORE_NUMERICS_GODUNOV_FLUXES_HPP
 
+#include "core/def.hpp"
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/utilities/meta/for_N.hpp"
 #include "core/utilities/index/index.hpp"
@@ -51,22 +52,21 @@ auto getGrow(int const nghosts)
     return p;
 }
 
-struct GodunovInfo : public OhmInfo
+struct GodunovInfo
 {
     double const gamma;
 
     GodunovInfo static FROM(initializer::PHAREDict const& dict)
     {
-        return {{OhmInfo::FROM(dict)}, dict["heat_capacity_ratio"].template to<double>()};
+        return {dict["heat_capacity_ratio"].template to<double>()};
     }
 };
 
 
 template<typename GridLayout, template<typename> typename Reconstruction, typename RiemannSolver,
          typename Equations>
-class Godunov : public GodunovInfo
+class Godunov
 {
-    using Super                     = GodunovInfo;
     using Reconstruction_t          = Reconstruction<GridLayout>;
     using Reconstructor_t           = Reconstructor<Reconstruction_t>;
     using RiemannSolver_t           = RiemannSolver;
@@ -74,22 +74,19 @@ class Godunov : public GodunovInfo
     using Scalar                    = GridLayout::Scalar;
 
 public:
-    using Info_t      = Super;
+    using Info_t      = GodunovInfo;
     using Equations_t = Equations;
 
     template<typename T>
     using Rec = Reconstruction<T>;
 
-    constexpr static auto Hall = Equations::hall;
-
-    static_assert(GridLayout::options.field_ghost_width >= Reconstruction_t::nghosts + 1,
-                  "MHD ghost width too small for the reconstruction stencil plus ampere's layer");
+    static_assert(GridLayout::options.field_ghost_width >= Reconstruction_t::nghosts,
+                  "MHD ghost width too small for the reconstruction stencil");
 
     explicit Godunov(GodunovInfo const& info, GridLayout const& layout)
-        : Super{info}
-        , layout_{layout}
-        , equations_{gamma}
-        , riemann_{gamma}
+        : layout_{layout}
+        , equations_{info.gamma}
+        , riemann_{info.gamma}
     {
     }
 
@@ -106,7 +103,8 @@ public:
 
             layout_.evalOnBiggerBox(
                 fluxes.template expose_centering<direction>(),
-                getGrow<direction, dimension>(Reconstruction_t::nghosts), [&](auto&... indices) {
+                getGrow<direction, dimension>(Reconstruction_t::nghosts),
+                [&](auto&... indices) PHARE_LAMBDA_FLATTEN {
                     auto&& [uL, uR]
                         = Reconstructor_t::template reconstruct<direction>(state, {indices...});
                     auto&& u = std::forward_as_tuple(uL, uR);
@@ -124,7 +122,7 @@ public:
 
             if (non_ideal_electric_state.active())
                 layout_.evalOnBox(fluxes.template expose_centering<direction>(),
-                                  [&](auto&... indices) {
+                                  [&](auto&... indices) PHARE_LAMBDA_FLATTEN {
                                       auto F = fluxes.template get_dir<direction>({indices...});
                                       auto const [Et, Bt] = transverse_on_face_<direction>(
                                           non_ideal_electric_state.E(), state.B, {indices...});

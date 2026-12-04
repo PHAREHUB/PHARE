@@ -211,21 +211,18 @@ def check_path(**kwargs):
 # ------------------------------------------------------------------------------
 
 
-
 # See: https://github.com/PHAREHUB/PHARE/wiki/exactSplitting
-# This should match possibleSimulators() in src/simulator/simulator_def.hpp
+# This should match refinedParticleCounts() in src/amr/data/particles/refine/refined_particle_counts.hpp
 valid_refined_particle_nbr = {
     # dim : {interp : [valid list refined_particle_nbr]}
     1: {1: [2, 3], 2: [2, 3, 4], 3: [2, 3, 4, 5]},
     2: {1: [4, 5, 8, 9], 2: [4, 5, 8, 9, 16], 3: [4, 5, 8, 9, 25]},
-    3: {
-        1: [6, 7, 8, 9, 12, 13, 14, 15, 18, 19, 20, 21, 26, 27],
-        2: [6, 7, 8, 9, 12, 13, 14, 15, 18, 19, 20, 21, 26, 27, 64],
-        3: [6, 7, 8, 9, 12, 13, 14, 15, 18, 19, 20, 21, 26, 27, 125],
-    },
+    3: {1: [6, 12, 27], 2: [6, 12, 27], 3: [6, 12, 27]},
 }  # Default refined_particle_nbr per dim/interp is considered index 0 of list
 
-no_refined_particle_nbr = 0  # internal, C++-facing counterpart of no_hybrid_interp_order
+no_refined_particle_nbr = (
+    0  # internal, C++-facing counterpart of no_hybrid_interp_order
+)
 
 
 def check_refined_particle_nbr(ndim, **kwargs):
@@ -661,11 +658,60 @@ def check_mhd_terms(**kwargs):
     return hall
 
 
+_riemann_solvers = {"rusanov": "Rusanov", "hll": "HLL", "hlld": "HLLD"}
+
+_reconstruction_schemes = {
+    ("Constant", "None"): "constant",
+    ("Linear", "VanLeer"): "linear_vanleer",
+    ("Linear", "MinMod"): "linear_minmod",
+    ("WENO3", "None"): "weno3",
+    ("WENOZ", "None"): "wenoz",
+    ("MP5", "None"): "mp5",
+}
+
+
+def reconstruction_scheme(reconstruction, limiter):
+    return _reconstruction_schemes[check_reconstruction(reconstruction, limiter)]
+
+
+def check_reconstruction(reconstruction, limiter):
+    canonical = {
+        (r.lower(), lim.lower()): (r, lim) for r, lim in _reconstruction_schemes
+    }
+    key = (str(reconstruction).lower(), str(limiter).lower())
+    if key not in canonical:
+        valid = ", ".join(f"({r!r}, {lim!r})" for r, lim in _reconstruction_schemes)
+        raise ValueError(
+            f"Error: invalid (reconstruction, limiter) pair ({reconstruction!r}, {limiter!r}),"
+            f" valid pairs (case-insensitive) are {valid}"
+        )
+    return canonical[key]
+
+
+def check_riemann_solver(riemann):
+    if not riemann:
+        raise ValueError(
+            "Error: riemann is required for an MHD simulation,"
+            f" valid values (case-insensitive) are {list(_riemann_solvers.values())}"
+        )
+    name = str(riemann).lower()
+    if name not in _riemann_solvers:
+        raise ValueError(
+            f"Error: invalid riemann {riemann!r},"
+            f" valid values (case-insensitive) are {list(_riemann_solvers.values())}"
+        )
+    return _riemann_solvers[name]
+
+
 def check_mhd_parameters(**kwargs):
     reconstruction = kwargs.get("reconstruction", "")
     limiter = kwargs.get("limiter", "")
     riemann = kwargs.get("riemann", "")
     mhd_timestepper = kwargs.get("mhd_timestepper", "")
+
+    if mhd_timestepper:
+        reconstruction, limiter = check_reconstruction(reconstruction, limiter)
+        riemann = check_riemann_solver(riemann)
 
     return reconstruction, limiter, riemann, mhd_timestepper
 
@@ -768,8 +814,8 @@ def checker(func):
         ndim = compute_dimension(cells)
         kwargs["diag_options"] = check_diag_options(**kwargs)
 
-        kwargs["periodicities"], kwargs["domain_boundaries"] = boundary.resolve_boundaries(
-            ndim, **kwargs
+        kwargs["periodicities"], kwargs["domain_boundaries"] = (
+            boundary.resolve_boundaries(ndim, **kwargs)
         )
 
         kwargs["refined_particle_nbr"] = check_refined_particle_nbr(ndim, **kwargs)
@@ -1129,10 +1175,10 @@ class Simulation:
 
         * **refined_particle_nbr** (``ìnt``), number of refined particles per coarse particle. This is not a
           free parameter: only a handful of values are valid, and which ones depends on `ndim` and
-          `interp_order`. The authoritative list of valid combinations is `possibleSimulators()` in
-          `src/simulator/simulator_def.hpp`, since each combination corresponds to a distinct
-          pre-compiled instantiation of the code - passing a value outside that list raises an error at
-          `Simulation` construction time (mirrored on the Python side in `valid_refined_particle_nbr`,
+          `interp_order`. The authoritative list is `refinedParticleCounts()` in
+          `src/amr/data/particles/refine/refined_particle_counts.hpp`; the value is read at run time,
+          and passing a value outside that list raises an error at `Simulation` construction time
+          (mirrored on the Python side in `valid_refined_particle_nbr`,
           `pyphare/pharein/simulation.py`). If omitted, the first valid value for the given
           `ndim`/`interp_order` is used as the default.
 
@@ -1150,13 +1196,15 @@ class Simulation:
         * **eta** (``float``), default=0.0, MHD resistivity.
         * **nu** (``float``), default=0.0, MHD hyper-resistivity.
         * **hall** (``bool``), default=False, whether the Hall term is included in the MHD Ohm's law.
-        * **reconstruction** (``str``), spatial reconstruction scheme used by the MHD finite-volume solver (e.g. "WENOZ").
-        * **limiter** (``str``), slope limiter used with the reconstruction scheme (e.g. "None").
-        * **riemann** (``str``), Riemann solver used at cell interfaces (e.g. "Rusanov").
+        * **reconstruction** (``str``), spatial reconstruction scheme used by the MHD finite-volume solver, one of "Constant", "Linear", "WENO3", "WENOZ", "MP5" (case-insensitive).
+        * **limiter** (``str``), slope limiter used with the reconstruction scheme: "VanLeer" or "MinMod" with "Linear", "None" with the others (case-insensitive).
+        * **riemann** (``str``), Riemann solver used at cell interfaces, one of "Rusanov", "HLL", "HLLD" (case-insensitive).
         * **mhd_timestepper** (``str``), mandatory for an MHD simulation, time integration scheme for the MHD solver (e.g. "TVDRK3").
 
-        `reconstruction`, `limiter`, `riemann` and `hall` select which pre-compiled MHD module is
-        loaded, so their combination must be one that was built (see ``res/sim/all.txt``).
+        `reconstruction`, `limiter`, `riemann` and `hall` are runtime options. The ghost width
+        the reconstruction needs (2 for "Constant", "Linear" and "WENO3", 4 for "WENOZ" and
+        "MP5") selects which pre-compiled MHD module is loaded, so a module of that width must be
+        built (see ``res/sim/all.txt``).
 
     Misc:
 

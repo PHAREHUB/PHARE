@@ -2,6 +2,7 @@
 #define PHARE_UPWIND_CONSTRAINED_TRANSPORT_HPP
 
 
+#include "core/def.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 #include "core/numerics/ohm/ohm.hpp"
@@ -39,9 +40,12 @@ public:
         auto& Ey = E(Component::Y);
         auto& Ez = E(Component::Z);
 
-        layout_.evalOnBox(Ex, [&](auto&... args) { ExEq_(ct_state, Ex, B, {args...}); });
-        layout_.evalOnBox(Ey, [&](auto&... args) { EyEq_(ct_state, Ey, B, {args...}); });
-        layout_.evalOnBox(Ez, [&](auto&... args) { EzEq_(ct_state, Ez, B, {args...}); });
+        layout_.evalOnBox(Ex, [&](auto&... args)
+                                  PHARE_LAMBDA_FLATTEN { ExEq_(ct_state, Ex, B, {args...}); });
+        layout_.evalOnBox(Ey, [&](auto&... args)
+                                  PHARE_LAMBDA_FLATTEN { EyEq_(ct_state, Ey, B, {args...}); });
+        layout_.evalOnBox(Ez, [&](auto&... args)
+                                  PHARE_LAMBDA_FLATTEN { EzEq_(ct_state, Ez, B, {args...}); });
 
         if (non_ideal_electric_state.active())
         {

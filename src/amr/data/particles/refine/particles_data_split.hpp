@@ -11,6 +11,7 @@
 #include "amr/data/particles/particles_data.hpp"
 
 #include "split.hpp" // IWYU pragma: keep
+#include "refined_particle_counts.hpp"
 
 #include <SAMRAI/hier/Box.h>
 #include <SAMRAI/pdat/CellOverlap.h>
@@ -51,7 +52,7 @@ namespace amr
     /** \brief the ParticlesRefineOperator is the concrete RefineOperator PHARE provides to
      * SAMRAI to refine particles from coarse to fine levels.
      */
-    template<typename ParticleArray, ParticlesDataSplitType splitType, typename Splitter>
+    template<typename ParticleArray, ParticlesDataSplitType splitType, std::size_t interp>
     class ParticlesRefineOperator : public SAMRAI::hier::RefineOperator
     {
         using Particle_t = ParticleArray::value_type;
@@ -61,13 +62,15 @@ namespace amr
               || splitType == ParticlesDataSplitType::coarseBoundaryNew;
 
     public:
-        static constexpr auto dim           = Splitter::dimension;
-        static constexpr auto interpOrder   = Splitter::interp_order;
-        static constexpr auto nbRefinedPart = Splitter::nbRefinedPart;
+        static constexpr auto dim         = Particle_t::dimension;
+        static constexpr auto interpOrder = interp;
 
-        ParticlesRefineOperator()
+        explicit ParticlesRefineOperator(std::size_t const nbRefinedPart)
             : SAMRAI::hier::RefineOperator{"ParticlesDataSplit_" + splitName_(splitType)}
+            , nbRefinedPart_{nbRefinedPart}
         {
+            core::Constexprifier{RefinedParticleCount<dim, interp>{nbRefinedPart_}}(
+                []<std::size_t>() {});
         }
 
         virtual ~ParticlesRefineOperator() = default;
@@ -124,10 +127,18 @@ namespace amr
 
 
             // We have a correct data type, we can now perform the refine
-            refine_(*destinationParticlesData, *sourceParticlesData, destinationFieldOverlap);
+            core::Constexprifier{RefinedParticleCount<dim, interp>{nbRefinedPart_}}(
+                [&]<std::size_t N>() {
+                    refine_<N>(*destinationParticlesData, *sourceParticlesData,
+                               destinationFieldOverlap);
+                });
         }
 
     private:
+        template<std::size_t N>
+        using Splitter_t = Splitter<core::DimConst<dim>, core::InterpConst<interpOrder>,
+                                    core::RefinedParticlesConst<N>>;
+
         std::string splitName_(ParticlesDataSplitType splitTypeUsed)
         {
             switch (splitTypeUsed)
@@ -140,18 +151,19 @@ namespace amr
             }
         }
 
-        template<typename Fn>
+        template<std::size_t N, typename Fn>
         static void reserve_(ParticleArray& particles, Fn&& counter)
         { // only reserve for regular refinement of domain to start with
           // on top of what's there, e.g. particles copied from the old level on regrid
             if constexpr (!putParticlesInCoarseBoundary)
-                particles.reserve(particles.size() + counter() * nbRefinedPart);
+                particles.reserve(particles.size() + counter() * N);
         }
 
         /** @brief given two ParticlesData (destination and source),
          * an overlap, a ratio and the geometry of both patches, perform the
          * splitting of coarse particles onto the destination patch
          */
+        template<std::size_t N>
         void refine_(ParticlesData<ParticleArray>& destParticlesData,
                      ParticlesData<ParticleArray> const& srcParticlesData,
                      SAMRAI::pdat::CellOverlap const& destFieldOverlap) const
@@ -188,19 +200,19 @@ namespace amr
                 std::size_t incoming_estimate = 0;
                 for (auto const& destinationBox : destBoxes)
                     incoming_estimate += srcInteriorParticles.nbr_particles_in(
-                        coarsen(phare_box_from<dim>(getSplitBox(destinationBox))));
+                        coarsen(phare_box_from<dim>(getSplitBox<N>(destinationBox))));
                 return incoming_estimate;
             };
-            reserve_(destDomainParticles, count_expected);
+            reserve_<N>(destDomainParticles, count_expected);
 
-            Splitter split;
+            Splitter_t<N> split;
 
             // The PatchLevelFillPattern had compute boxes that correspond to the expected filling.
             // In case of a coarseBoundary it will most likely give multiple boxes
             // in case of interior, this will be just one box usually
             for (auto const& destinationBox : destBoxes)
             {
-                auto const splitBox = getSplitBox(destinationBox);
+                auto const splitBox = getSplitBox<N>(destinationBox);
 
                 auto const isInDest = [&destinationBox](auto const& particle) {
                     return isInBox(destinationBox, particle);
@@ -209,7 +221,7 @@ namespace amr
 
                 for (auto const& particle : srcInteriorParticles)
                 {
-                    std::array<typename ParticleArray::value_type, nbRefinedPart> refinedParticles;
+                    std::array<Particle_t, N> refinedParticles;
                     auto particleRefinedPos = toFineGrid<interpOrder>(particle);
 
                     if (isInBox(splitBox, particleRefinedPos))
@@ -264,6 +276,7 @@ namespace amr
         }
 
 
+        template<std::size_t N>
         SAMRAI::hier::Box getSplitBox(SAMRAI::hier::Box const& destinationBox) const
         {
             SAMRAI::hier::Box splitBox{destinationBox};
@@ -272,12 +285,14 @@ namespace amr
 
             for (auto iDim = 0u; iDim < dim; ++iDim)
             {
-                growingVec[iDim] = splitBoxGrowth<Splitter>();
+                growingVec[iDim] = splitBoxGrowth<Splitter_t<N>>();
             }
             splitBox.grow(growingVec);
 
             return splitBox;
         }
+
+        std::size_t nbRefinedPart_;
     };
 
 } // namespace amr
@@ -286,19 +301,17 @@ namespace amr
 
 namespace PHARE::amr
 {
-template<typename ParticleArray, typename Splitter>
+template<typename ParticleArray, std::size_t interp>
 struct RefinementParams
 {
     using InteriorParticleRefineOp
-        = ParticlesRefineOperator<ParticleArray, ParticlesDataSplitType::interior, Splitter>;
+        = ParticlesRefineOperator<ParticleArray, ParticlesDataSplitType::interior, interp>;
 
     using CoarseToFineRefineOpOld
-        = ParticlesRefineOperator<ParticleArray, ParticlesDataSplitType::coarseBoundaryOld,
-                                  Splitter>;
+        = ParticlesRefineOperator<ParticleArray, ParticlesDataSplitType::coarseBoundaryOld, interp>;
 
     using CoarseToFineRefineOpNew
-        = ParticlesRefineOperator<ParticleArray, ParticlesDataSplitType::coarseBoundaryNew,
-                                  Splitter>;
+        = ParticlesRefineOperator<ParticleArray, ParticlesDataSplitType::coarseBoundaryNew, interp>;
 };
 
 } // namespace PHARE::amr

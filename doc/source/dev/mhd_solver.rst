@@ -74,7 +74,7 @@ One Euler stage
   on the edges (``NonIdealElectricField``) if Hall, η or ν; ``Godunov`` per direction, then
   the non-ideal E added to the face fluxes of B and energy; back to conservative;
   ``UpwindConstrainedTransport``, which adds the non-ideal E to the edge E;
-  fill E ghosts (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L63-L90`).
+  fill E ghosts (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L78-L112`).
 * ``EulerUsingComputedFlux`` does panel 5 and fills the new state's ghosts
   (:src:`src/amr/solvers/time_integrator/euler_using_computed_flux.hpp#L24-L35`).
 * Panel 2: the normal B is not reconstructed, only the transverse ones
@@ -118,16 +118,30 @@ The integrator around the stages
 The tricks
 ----------
 
-Compile-time scheme, run-time integrator
-   **Problem.** Reconstruction, limiter, Riemann solver and Hall sit in the per-face loop.
-   **Fix.** Template parameters (:src:`src/amr/solvers/mhd_resolver.hpp#L35-L131`); Python
-   loads the compiled module for that combination (:src:`pyphare/pyphare/cpp/__init__.py#L8-L35`).
-   Integrator, η, ν stay run-time. :pr:`1233` (runtime integrator and resistivity).
+Compile-time kernels, run-time scheme and integrator
+   **Problem.** Reconstruction, limiter and Riemann solver sit in the per-face loop.
+   **Fix.** Template parameters of the flux kernel (``GodunovStrategies``,
+   :src:`src/amr/solvers/mhd_resolver.hpp#L41-L51`). Reconstruction and limiter form
+   one ``ReconstructionScheme``
+   (:src:`src/core/numerics/reconstructions/reconstruction_scheme.hpp`). The MHD ghost width
+   (2 or 4) is the only MHD part of the module identity: Python loads the module of the
+   width the reconstruction needs (:src:`pyphare/pyphare/cpp/__init__.py#L8-L27`), and
+   that module holds the kernels of every reconstruction of its width with each of the three
+   Riemann solvers. ``ComputeFluxes`` picks one once per flux computation of a level with
+   ``Constexprifier``, outside the loops, and the constrained transport likewise.
+   Integrator, η, ν and Hall stay run-time: the Hall, resistive and hyper-resistive fields
+   are computed outside the per-face loop, on the edges, by ``NonIdealElectricField``, which
+   runs one loop per active term and tests the flags outside the loops. :pr:`1233` (runtime
+   integrator and resistivity).
 
-Invalid reconstruction/limiter pairs do not compile
-   **Problem.** Only ``Linear`` uses a limiter; a half-configured build must not guess.
-   **Fix.** Every valid pair is an explicit specialisation; any other fails to compile
-   (:src:`src/amr/solvers/mhd_resolver.hpp#L70-L110`).
+Invalid reconstruction/limiter pairs do not exist
+   **Problem.** Only ``Linear`` uses a limiter; an input must not be silently reinterpreted.
+   **Fix.** ``ReconstructionScheme`` has one value per valid pair
+   (:src:`src/core/models/options/mhd_options_def.hpp`); Python rejects any other pair at
+   ``Simulation(...)`` (``check_reconstruction`` in
+   :src:`pyphare/pyphare/pharein/simulation.py`). A scheme of another ghost width than the
+   module's is refused when ``ComputeFluxes`` is built, with the list of the module's
+   schemes.
 
 Stage ghosts at the stage's own time
    **Problem.** A combined state (U² in TVDRK3) has domain values only, and lives at t + Δt/2.
@@ -135,16 +149,19 @@ Stage ghosts at the stage's own time
    (:src:`src/amr/solvers/time_integrator/tvdrk3_integrator.hpp#L57-L66`).
 
 Ghost width follows the reconstruction
-   **Problem.** The stencil reads several cells, and J (computed on the ghost box minus one).
-   **Fix.** Width = stencil + 1, rounded up to even, checked at compile time
-   (:src:`src/core/utilities/ghost_width_calculator.hpp#L47-L68`,
-   :src:`src/core/numerics/godunov_fluxes/godunov_fluxes.hpp#L85-L86`).
+   **Problem.** The stencil reads several cells. J, computed on the ghost box minus one, is
+   only read on the domain edges by the non-ideal electric field.
+   **Fix.** Width = stencil, rounded up to even (2 for ``Constant``, ``Linear`` and ``WENO3``,
+   4 for ``WENOZ`` and ``MP5``); a module of width ``g`` compiles only the schemes that need
+   exactly ``g``, checked at compile time
+   (:src:`src/core/utilities/ghost_width_calculator.hpp#L48-L67`,
+   :src:`src/core/numerics/godunov_fluxes/godunov_fluxes.hpp#L83-L84`).
 
 What the solver does not do
    No density or pressure floor (clamp commented out,
    :src:`src/core/numerics/primite_conservative_converter/to_primitive_converter.hpp#L24-L32`);
    no whistler speed in the Riemann solvers (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L123-L130`);
-   ``nu > 0`` needs ``hall=True`` (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L56-L60`).
+   ``nu > 0`` needs ``hall=True`` (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L72-L75`).
 
 Go deeper
 ---------
