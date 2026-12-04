@@ -265,8 +265,8 @@ def mhdGhostNbrFromReconstruction(reconstruction):
         return None
     return {
         "constant": 2,
-        "linear": 4,
-        "weno3": 4,
+        "linear": 2,
+        "weno3": 2,
         "wenoz": 4,
         "mp5": 4,
     }.get(reconstruction)

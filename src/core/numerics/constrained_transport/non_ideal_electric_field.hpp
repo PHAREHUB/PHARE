@@ -6,7 +6,6 @@
 #include "core/numerics/differential_operators.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/utilities/index/index.hpp"
-#include "core/utilities/meta/enum_meta.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 
@@ -41,17 +40,16 @@ private:
 };
 
 
-template<typename GridLayout, bool Hall>
-class NonIdealElectricField : public OhmInfo
+template<typename GridLayout>
+class NonIdealElectricField : NonIdealInfo // private: the kernel uses its settings, it is not one
 {
-    using Super                     = OhmInfo;
     constexpr static auto dimension = GridLayout::dimension;
 
 public:
-    using Info_t = Super;
+    using Info_t = NonIdealInfo;
 
-    NonIdealElectricField(OhmInfo const& info, GridLayout const& layout)
-        : Super{info}
+    NonIdealElectricField(NonIdealInfo const& info, GridLayout const& layout)
+        : NonIdealInfo{info}
         , layout_{layout}
     {
     }
@@ -63,29 +61,55 @@ public:
         auto const& B   = mhd_state.B;
         auto const& rho = mhd_state.rho;
 
-        Constexprifier{isResistive(), isHyperResistive(),
-                       hyper_mode}([&]<bool isResistive, bool isHyperResistive, HyperMode hyper>() {
-            for_N<3>([&](auto i) {
-                constexpr auto component = static_cast<Component>(i());
-                auto& Ec                 = E(component);
-                auto const& Jc           = J(component);
-                layout_.evalOnBox(Ec, [&](auto&... args) {
-                    MeshIndex<dimension> idx{args...};
-                    double e = 0.;
-                    if constexpr (isResistive)
-                        e += eta * Jc(idx);
-                    if constexpr (isHyperResistive)
-                        e -= hyper_coef_<component, hyper>(B, rho, idx)
-                             * laplacian(layout_, Jc, idx);
-                    if constexpr (Hall)
-                        e += hall_<component>(J, B, rho, idx);
-                    Ec(idx) = e;
-                });
-            });
+        for_N<3>([&](auto i) {
+            constexpr auto component = static_cast<Component>(i());
+            auto& Ec                 = E(component);
+            auto const& Jc           = J(component);
+
+            zeroOnBox_(Ec);
+            if (isResistive)
+                addOnBox_(Ec, [&](auto const& idx) { return eta * Jc(idx); });
+            if (isHyperResistive)
+                addHyperResistive_<component>(Ec, Jc, B, rho);
+            if (isHall)
+                addOnBox_(Ec, [&](auto const& idx) { return hall_<component>(J, B, rho, idx); });
         });
     }
 
 private:
+    void zeroOnBox_(auto& Ec) const
+    {
+        layout_.evalOnBox(Ec, [&](auto&... args) { Ec(args...) = 0.; });
+    }
+
+    // one pass over the E_c edges per active term, so each loop is compiled for that term only
+    void addOnBox_(auto& Ec, auto const& term) const
+    {
+        layout_.evalOnBox(Ec, [&](auto&... args) {
+            MeshIndex<dimension> idx{args...};
+            Ec(idx) += term(idx);
+        });
+    }
+
+    // constant or spatial nu is chosen here, once, so the edge loop is compiled for one mode
+    template<auto component>
+    void addHyperResistive_(auto& Ec, auto const& Jc, auto const& B, auto const& rho) const
+    {
+        if (hyper_mode == HyperMode::constant)
+            addOnBox_(Ec, hyperResistiveTerm_<component, HyperMode::constant>(Jc, B, rho));
+        else
+            addOnBox_(Ec, hyperResistiveTerm_<component, HyperMode::spatial>(Jc, B, rho));
+    }
+
+    // -nu_eff laplacian(J_c), nu_eff = nu (constant) or nu dx^2 (|B| / rho + 1) (spatial)
+    template<auto component, HyperMode hyper>
+    auto hyperResistiveTerm_(auto const& Jc, auto const& B, auto const& rho) const
+    {
+        return [&, this](auto const& idx) {
+            return -hyper_coef_<component, hyper>(B, rho, idx) * laplacian(layout_, Jc, idx);
+        };
+    }
+
     template<auto src, auto face>
     static double toFace_(auto const& field, MeshIndex<dimension> const& p)
     {

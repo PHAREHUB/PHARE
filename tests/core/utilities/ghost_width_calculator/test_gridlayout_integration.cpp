@@ -52,7 +52,7 @@ TEST(GridLayoutIntegration, MHDConstantReconstruction)
     static constexpr auto opts = mhdOpts(MHDOpts::ReconstructionType::Constant);
     using Layout               = PHARE_Types<opts>::MHD::GridLayout_t;
 
-    // Constant: nghosts=1, field_ghost_width = roundUpToEven(1+1) = 2
+    // Constant: nghosts=1, field_ghost_width = roundUpToEven(1) = 2
     EXPECT_EQ(Layout::options.field_ghost_width, 2u);
 }
 
@@ -61,8 +61,8 @@ TEST(GridLayoutIntegration, MHDLinearReconstruction)
     static constexpr auto opts = mhdOpts(MHDOpts::ReconstructionType::Linear);
     using Layout               = PHARE_Types<opts>::MHD::GridLayout_t;
 
-    // Linear: nghosts=2, field_ghost_width = roundUpToEven(2+1) = 4
-    EXPECT_EQ(Layout::options.field_ghost_width, 4u);
+    // Linear: nghosts=2, field_ghost_width = roundUpToEven(2) = 2
+    EXPECT_EQ(Layout::options.field_ghost_width, 2u);
 }
 
 TEST(GridLayoutIntegration, MHDWENOZReconstruction)
@@ -70,7 +70,7 @@ TEST(GridLayoutIntegration, MHDWENOZReconstruction)
     static constexpr auto opts = mhdOpts(MHDOpts::ReconstructionType::WENOZ);
     using Layout               = PHARE_Types<opts>::MHD::GridLayout_t;
 
-    // WENOZ: nghosts=3, field_ghost_width = roundUpToEven(3+1) = 4
+    // WENOZ: nghosts=3, field_ghost_width = roundUpToEven(3) = 4
     EXPECT_EQ(Layout::options.field_ghost_width, 4u);
 }
 

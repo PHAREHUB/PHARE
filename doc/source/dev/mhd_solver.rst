@@ -119,10 +119,13 @@ The tricks
 ----------
 
 Compile-time scheme, run-time integrator
-   **Problem.** Reconstruction, limiter, Riemann solver and Hall sit in the per-face loop.
+   **Problem.** Reconstruction, limiter and Riemann solver sit in the per-face loop.
    **Fix.** Template parameters (:src:`src/amr/solvers/mhd_resolver.hpp#L35-L131`); Python
    loads the compiled module for that combination (:src:`pyphare/pyphare/cpp/__init__.py#L8-L35`).
-   Integrator, η, ν stay run-time. :pr:`1233` (runtime integrator and resistivity).
+   Integrator, η, ν and Hall stay run-time: the Hall, resistive and hyper-resistive fields
+   are computed outside the per-face loop, on the edges, by ``NonIdealElectricField``, which
+   runs one loop per active term and tests the flags outside the loops. :pr:`1233` (runtime
+   integrator and resistivity).
 
 Invalid reconstruction/limiter pairs do not compile
    **Problem.** Only ``Linear`` uses a limiter; a half-configured build must not guess.
@@ -135,10 +138,11 @@ Stage ghosts at the stage's own time
    (:src:`src/amr/solvers/time_integrator/tvdrk3_integrator.hpp#L57-L66`).
 
 Ghost width follows the reconstruction
-   **Problem.** The stencil reads several cells, and J (computed on the ghost box minus one).
-   **Fix.** Width = stencil + 1, rounded up to even, checked at compile time
-   (:src:`src/core/utilities/ghost_width_calculator.hpp#L47-L68`,
-   :src:`src/core/numerics/godunov_fluxes/godunov_fluxes.hpp#L85-L86`).
+   **Problem.** The stencil reads several cells. J, computed on the ghost box minus one, is
+   only read on the domain edges by the non-ideal electric field.
+   **Fix.** Width = stencil, rounded up to even, checked at compile time
+   (:src:`src/core/utilities/ghost_width_calculator.hpp#L48-L67`,
+   :src:`src/core/numerics/godunov_fluxes/godunov_fluxes.hpp#L82-L83`).
 
 What the solver does not do
    No density or pressure floor (clamp commented out,
