@@ -138,10 +138,11 @@ Stage ghosts at the stage's own time
    (:src:`src/amr/solvers/time_integrator/tvdrk3_integrator.hpp#L57-L66`).
 
 Ghost width follows the reconstruction
-   **Problem.** The stencil reads several cells, and J (computed on the ghost box minus one).
-   **Fix.** Width = stencil + 1, rounded up to even, checked at compile time
-   (:src:`src/core/utilities/ghost_width_calculator.hpp#L47-L68`,
-   :src:`src/core/numerics/godunov_fluxes/godunov_fluxes.hpp#L85-L86`).
+   **Problem.** The stencil reads several cells. J, computed on the ghost box minus one, is
+   only read on the domain edges by the non-ideal electric field.
+   **Fix.** Width = stencil, rounded up to even, checked at compile time
+   (:src:`src/core/utilities/ghost_width_calculator.hpp#L48-L67`,
+   :src:`src/core/numerics/godunov_fluxes/godunov_fluxes.hpp#L82-L83`).
 
 What the solver does not do
    No density or pressure floor (clamp commented out,

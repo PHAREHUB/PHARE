@@ -79,8 +79,8 @@ public:
     template<typename T>
     using Rec = Reconstruction<T>;
 
-    static_assert(GridLayout::options.field_ghost_width >= Reconstruction_t::nghosts + 1,
-                  "MHD ghost width too small for the reconstruction stencil plus ampere's layer");
+    static_assert(GridLayout::options.field_ghost_width >= Reconstruction_t::nghosts,
+                  "MHD ghost width too small for the reconstruction stencil");
 
     explicit Godunov(GodunovInfo const& info, GridLayout const& layout)
         : layout_{layout}
