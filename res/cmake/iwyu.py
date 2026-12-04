@@ -8,14 +8,15 @@ directories (dependencies, subprojects) are skipped, as are all but the first co
 a source in --compile_commands: the others are the same source with other options (e.g. the
 cpp_simulator.cpp permutations) and would mostly repeat its report.
 
-Most of src/ is headers no translation unit is named after, iwyu only reports on a translation
-unit and its own header. So when the translation unit is --headers_with, every header in the
---only directories is also checked on its own (-x c++-header), --jobs at a time. Headers in the
---only directory of --headers_with take its flags, it has every include path. Other headers (tests,
-benches) take the flags, from --compile_commands, of a translation unit that includes them,
-directly or through other headers: their targets add include paths (gtest, benchmark, pybind11,
-the test's own directories). Any other translation unit checks again the headers changed since
-their report, not those whose own includes changed: --headers_with recompiling checks them all.
+Most of src/ is headers no translation unit is named after, iwyu only reports on a translation unit
+and its own header. So when the translation unit is --headers_with, every header in the --only
+directories is also checked on its own (-x c++-header), as many at a time as the build runs (--jobs,
+else make's or ninja's -j), one header pass at a time. Headers in the --only directory of
+--headers_with take its flags, it has every include path. Other headers (tests, benches) take the
+flags, from --compile_commands, of a translation unit that includes them, directly or through other
+headers: their targets add include paths (gtest, benchmark, pybind11, the test's own directories).
+Any other translation unit checks again the headers changed since their report, not those whose own
+includes changed: --headers_with recompiling checks them all.
 
 A translation unit or header iwyu fails on (its report has errors, and no suggestions), or a
 header no compiled translation unit includes (e.g. tests of a disabled directory), is listed in
@@ -63,7 +64,7 @@ def main():
     output = rest[rest.index("-o") + 1]
     if not _is_checked(source, project, args.only):
         return 0
-    if not _is_first(source, output, args.compile_commands):
+    if not _is_first(source, output, args):
         return 0
     rest = _project_paths_not_system(rest, project, args)
 
@@ -76,12 +77,21 @@ def main():
     _write_report(report, proc.stdout + proc.stderr, str(source.relative_to(project)))
 
     if args.headers_with:
-        if source == (project / args.headers_with).resolve():
-            headers(args, project, reports, rest)
-        else:
-            stale = _stale_headers(project, args.only, reports)
-            if stale:
-                headers(args, project, reports, rest, stale)
+        # one header pass at a time, --jobs headers each: every translation unit of a parallel
+        # build would otherwise check the same stale headers with --jobs of its own. Only a
+        # unit with headers to check waits for the lock, not to hold its build slot idle while
+        # the full pass runs; which are stale is decided again under it, the ones waiting find
+        # those done
+        is_headers_with = source == (project / args.headers_with).resolve()
+        if is_headers_with or _stale_headers(project, args.only, reports):
+            with open(reports / ".headers.lock", "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if is_headers_with:
+                    headers(args, project, reports, rest)
+                else:
+                    stale = _stale_headers(project, args.only, reports)
+                    if stale:
+                        headers(args, project, reports, rest, stale)
 
     # parallel builds: each translation unit wrote its report before taking the lock,
     # so the last one to take it sees every report
@@ -135,7 +145,7 @@ def headers(args, project, reports, rest, files=None):
         )
         _write_report(report, proc.stdout + proc.stderr, str(rel))
 
-    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+    with concurrent.futures.ThreadPoolExecutor(args.jobs or _build_jobs()) as pool:
         list(pool.map(check, files))
 
 
@@ -145,6 +155,49 @@ def _headers(project, only):
 
 def _header_report_name(rel):
     return "header__" + str(rel).replace("/", "__") + ".out"
+
+
+def _cores():
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:
+        return os.cpu_count() or 1
+
+
+def _ancestors():
+    """(name, command line) of the processes above this one, nearest first, where /proc has them"""
+    pid = os.getppid()
+    while pid > 1:
+        try:
+            name = Path(f"/proc/{pid}/comm").read_text().strip()
+            args = Path(f"/proc/{pid}/cmdline").read_bytes().decode().split("\0")
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            return
+        yield name, args
+
+
+def _build_jobs():
+    """as many at a time as the build that runs this: make's -j from MAKEFLAGS (none is serial,
+    a bare -j unlimited), ninja's -j from its command line (0 unlimited, none its default of
+    cores + 2), else one"""
+    for name, args in _ancestors():
+        if name == "make" or name == "gmake":
+            flags = os.environ.get("MAKEFLAGS", "").split()
+            for flag in flags:
+                if m := re.fullmatch(r"-j(\d*)", flag):
+                    return int(m.group(1)) if m.group(1) else _cores()
+            return 1
+        if name == "ninja":
+            for i, arg in enumerate(args):
+                value = arg[2:] if arg.startswith("-j") and len(arg) > 2 else None
+                if arg == "-j" and i + 1 < len(args):
+                    value = args[i + 1]
+                if value is not None and value.isdigit():
+                    return int(value) or _cores()
+            cores = _cores()
+            return {0: 2, 1: 2, 2: 3}.get(cores, cores + 2)
+    return 1
 
 
 def _stale_headers(project, only, reports):
@@ -165,7 +218,7 @@ def _prune(args, project, reports, output):
         entries = json.loads(Path(args.compile_commands).read_text())
     except (OSError, ValueError):
         return
-    keep = {_tu_report_name(e["output"]) for e in entries if "output" in e}
+    keep = {_tu_report_name(_entry_output(e, args.build)) for e in entries if "output" in e}
     if _tu_report_name(output) not in keep:
         return
     keep |= {_header_report_name(f.relative_to(project)) for f in _headers(project, args.only)}
@@ -223,11 +276,16 @@ def diff(args, project, reports):
         patch = []
         for f in reported:
             rel = f.relative_to(project)
-            before, after = f.read_text(), (Path(tmp) / rel).read_text()
+            copy = Path(tmp) / rel
+            before, after = f.read_text(), copy.read_text()
             if after == before:
                 continue
+            spelled = _spell_from_root(after, before, f, project)
+            if spelled != after:
+                copy.write_text(spelled)
+                after = spelled
             if args.clang_format:
-                after = format_includes(args.clang_format, project, Path(tmp) / rel)
+                after = format_includes(args.clang_format, project, copy)
             patch += difflib.unified_diff(
                 before.splitlines(keepends=True),
                 after.splitlines(keepends=True),
@@ -235,6 +293,27 @@ def diff(args, project, reports):
                 f"b/{rel}",
             )
     return "".join(patch)
+
+
+def _spell_from_root(text, before, path, project):
+    """the "..." includes fix_include added that resolve only next to the file or in a directory
+    above it (a test target's own include paths), spelled from the project root as PHARE does:
+    "tests/..." rather than a bare name. Those resolving from src/ or the root are kept"""
+    kept = set(before.splitlines())
+    out = []
+    for line in text.splitlines(keepends=True):
+        m = re.match(r'(\s*#\s*include\s*)"([^"]+)"(.*)', line, re.S)
+        if m and line.rstrip("\n") not in kept:
+            name = m.group(2)
+            if not ((project / "src" / name).is_file() or (project / name).is_file()):
+                for d in [path.parent, *path.parent.parents]:
+                    if not d.is_relative_to(project):
+                        break
+                    if (d / name).is_file():
+                        line = f'{m.group(1)}"{(d / name).relative_to(project)}"{m.group(3)}'
+                        break
+        out.append(line)
+    return "".join(out)
 
 
 def format_includes(clang_format, project, path):
@@ -333,7 +412,7 @@ def _flags_by_source(project, args):
         by_source[source] = (
             entry["directory"],
             _project_paths_not_system(compile_args, project, args),
-            entry.get("output", ""),
+            _entry_output(entry, args.build, ""),
         )
     return by_source
 
@@ -390,15 +469,24 @@ def _only_root(path, project, only):
     return next((project / o for o in only if path.is_relative_to(project / o)), None)
 
 
-def _is_first(source, output, compile_commands):
+def _entry_output(entry, build, default=None):
+    """the output of a compile_commands.json entry relative to the build directory, as the -o of
+    the command line: CMake 4.1 and later write it absolute, 3.31 and 4.0 relative"""
+    output = entry.get("output", default)
+    if output is not None and os.path.isabs(output):
+        output = os.path.relpath(output, os.path.abspath(build))
+    return output
+
+
+def _is_first(source, output, args):
     """whether this is the first compile command of the source, any if there is no database"""
     try:
-        entries = json.loads(Path(compile_commands).read_text())
+        entries = json.loads(Path(args.compile_commands).read_text())
     except (OSError, ValueError):
         return True
     for entry in entries:
         if Path(entry["directory"], entry["file"]).resolve() == source:
-            return entry.get("output", output) == output
+            return _entry_output(entry, args.build, output) == output
     return True
 
 
@@ -416,7 +504,7 @@ def _parse_args(argv):
     parser.add_argument("--build", required=True)
     parser.add_argument("--compile_commands", default="")
     parser.add_argument("--headers_with", default="")
-    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--jobs", type=int, default=0)  # 0: as many as the build, _build_jobs
     parser.add_argument("--ninja", default="")
     parser.add_argument("--only", action="append", required=True)
     return parser.parse_args(argv)

@@ -1,4 +1,12 @@
+#include "core/def.hpp"
+
 #include "tests/amr/data/field/copy_pack/copy_overlap/test_copy_overlap_centered_ex.hpp"
+#include "tests/amr/data/field/copy_pack/field_data_test_param.hpp"
+
+#include <SAMRAI/hier/Index.h>
+#include <SAMRAI/hier/IntVector.h>
+
+#include <string>
 
 using namespace PHARE;
 

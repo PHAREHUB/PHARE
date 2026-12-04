@@ -7,7 +7,6 @@
 #include "core/utilities/index/index.hpp"
 
 #include <array>
-#include <tuple>
 #include <utility>
 
 namespace PHARE::core

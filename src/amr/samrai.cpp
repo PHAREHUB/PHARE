@@ -1,11 +1,11 @@
 
 #include "initializer/data_provider.hpp"
 
-#include "core/def/phlop.hpp" // IWYU pragma: keep // scope timing
-#include "core/utilities/env.hpp"
+#include "core/def/phlop.hpp"     // IWYU pragma: keep // scope timing
+#include "core/utilities/env.hpp" // IWYU pragma: keep // with phlop
 
-#include "mpi/mpi_utils.hpp"
-#include "phare_mpi.hpp" // IWYU pragma: keep
+#include "mpi/mpi_utils.hpp" // IWYU pragma: keep // with phlop
+#include "phare_mpi.hpp"     // IWYU pragma: keep
 
 #include "amr/samrai.hpp"
 

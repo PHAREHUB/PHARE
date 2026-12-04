@@ -16,6 +16,7 @@
 #include <SAMRAI/hier/IntVector.h>
 #include <SAMRAI/hier/Patch.h>
 #include <SAMRAI/hier/PatchGeometry.h>
+#include <SAMRAI/tbox/Dimension.h> // IWYU pragma: keep // in an assert
 #include <SAMRAI/xfer/RefinePatchStrategy.h>
 
 #include <cassert>

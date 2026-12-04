@@ -1,6 +1,13 @@
+#include "initializer/data_provider.hpp"
+
 #include "core/data/field/field_scratch.hpp"
 #include "core/data/tensorfield/tensorfield.hpp"
+#include "core/data/vecfield/vecfield_component.hpp"
+#include "core/data/vector.hpp"
+#include "core/models/external_field_updater.hpp"
 #include "core/models/external_field_updater_user_defined.hpp"
+#include "core/models/options/mhd_options_def.hpp"
+#include "core/utilities/meta/for_N.hpp"
 #include "core/utilities/point/point.hpp"
 #include "core/utilities/span.hpp"
 #include "phare_core.hpp"
@@ -15,10 +22,15 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <functional>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <numbers>
 #include <stdexcept>
+#include <string>
 
 using namespace PHARE;
 using namespace PHARE::core;

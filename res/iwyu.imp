@@ -83,4 +83,6 @@
   # CPython: the headers Python.h includes (python3.13), others like datetime.h stay public
   { include: ["@[<\"]cpython/.*[>\"]", "private", "<Python.h>", "public"] },
   { include: ["@[<\"](abstract|bltinmodule|boolobject|bytearrayobject|bytesobject|ceval|codecs|compile|complexobject|critical_section|descrobject|dictobject|enumobject|exports|fileobject|fileutils|floatobject|genericaliasobject|import|intrcheck|iterobject|listobject|lock|longobject|memoryobject|methodobject|modsupport|moduleobject|monitoring|object|objimpl|osmodule|patchlevel|pyatomic|pybuffer|pycapsule|pyconfig|pyerrors|pyframe|pyhash|pylifecycle|pymacconfig|pymacro|pymath|pymem|pyport|pystate|pystats|pystrcmp|pystrtod|pythonrun|pythread|pytypedefs|rangeobject|setobject|sliceobject|structseq|sysmodule|traceback|tupleobject|typeslots|unicodeobject|warnings|weakrefobject)\\.h[>\"]", "private", "<Python.h>", "public"] },
+  # google benchmark, cloned unpinned: its main splits benchmark.h into these
+  { include: ["@<benchmark/(benchmark_api|counter|export|macros|managers|registration|reporter|state|statistics|sysinfo|types|utils)\\.h>", "private", "<benchmark/benchmark.h>", "public"] },
 ]

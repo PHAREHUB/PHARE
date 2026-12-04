@@ -6,8 +6,6 @@
 #include "core/utilities/meta/container_meta.hpp"
 #include "core/utilities/tuple.hpp"
 
-#include "phare_mpi.hpp" // IWYU pragma: keep
-
 #include "hdf5/writer/particle_writer.hpp"
 
 #include "diagnostic/detail/h5typewriter.hpp"

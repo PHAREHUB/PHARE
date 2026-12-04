@@ -1,7 +1,6 @@
 #ifndef PHARE_CORE_NUMERICS_CONSTRAINED_TRANSPORT_NON_IDEAL_ELECTRIC_FIELD_HPP
 #define PHARE_CORE_NUMERICS_CONSTRAINED_TRANSPORT_NON_IDEAL_ELECTRIC_FIELD_HPP
 
-#include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 #include "core/def.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
@@ -9,11 +8,13 @@
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/utilities/meta/constexprifier.hpp"
-#include "core/utilities/meta/enum_meta.hpp"
+#include "core/utilities/meta/enum_meta.hpp" // IWYU pragma: keep // CountedEnum in Constexprifier
 #include "core/utilities/meta/for_N.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <vector>
 
 namespace PHARE::core

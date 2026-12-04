@@ -1,4 +1,7 @@
+#include "core/data/vecfield/vecfield_component.hpp"
 #include "core/models/external_field_updater_dipole.hpp"
+#include "core/models/options/mhd_options_def.hpp"
+#include "core/utilities/meta/for_N.hpp"
 #include "core/utilities/point/point.hpp"
 #include "phare_core.hpp"
 
@@ -9,11 +12,15 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <numbers>
 #include <numeric>
 #include <stdexcept>
+#include <string>
 
 using namespace PHARE;
 using namespace PHARE::core;

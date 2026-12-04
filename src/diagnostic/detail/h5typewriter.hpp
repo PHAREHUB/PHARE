@@ -4,7 +4,6 @@
 #include "core/utilities/tuple.hpp"
 
 #include "mpi/mpi_utils.hpp"
-#include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "hdf5/detail/h5/h5_file.hpp"
 
@@ -42,17 +41,20 @@ public:
     virtual void createFiles(DiagnosticProperties& diagnostic) = 0;
 
     virtual void getDataSetInfo(DiagnosticProperties& diagnostic, std::size_t iLevel,
-                                std::string const& patchID, Attributes& patchAttributes) = 0;
+                                std::string const& patchID, Attributes& patchAttributes)
+        = 0;
 
     virtual void
     initDataSets(DiagnosticProperties& diagnostic,
                  std::unordered_map<std::size_t, std::vector<std::string>> const& patchIDs,
-                 Attributes& patchAttributes, std::size_t maxLevel) = 0;
+                 Attributes& patchAttributes, std::size_t maxLevel)
+        = 0;
 
     virtual void writeAttributes(
         DiagnosticProperties&, Attributes&,
         std::unordered_map<std::size_t, std::vector<std::pair<std::string, Attributes>>>&,
-        std::size_t maxLevel) = 0;
+        std::size_t maxLevel)
+        = 0;
     //------------------------------------------------------------------------
 
 

@@ -17,6 +17,10 @@ if (withIWYU)
     set(IWYU_NINJA --ninja ${CMAKE_MAKE_PROGRAM})
   endif()
 
+  if(testMPI)
+    message(WARNING "withIWYU with testMPI=ON: the serial tests are not built, so not checked")
+  endif()
+
   # the diff of what iwyu suggests, absent if nothing: ${CMAKE_BINARY_DIR}/iwyu.diff
   set(CMAKE_CXX_INCLUDE_WHAT_YOU_USE
     ${Python_EXECUTABLE} ${PHARE_PROJECT_DIR}/res/cmake/iwyu.py
@@ -34,7 +38,6 @@ if (withIWYU)
       --only tools/bench
       # headers on their own, with the flags of a translation unit that has every include path
       --headers_with src/python3/cpp_simulator.cpp
-      --jobs 4
       ${IWYU_NINJA}
       --
       -Xiwyu --mapping_file=${PHARE_PROJECT_DIR}/res/iwyu.imp

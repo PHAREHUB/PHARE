@@ -41,15 +41,19 @@ Includes
 
   .. code-block:: bash
 
-     cmake -B build -DwithIWYU=ON
+     cmake -B build -DwithIWYU=ON -DCMAKE_BUILD_TYPE=Debug -Dbench=ON -DtestMPI=OFF
      cmake --build build -j 8
      git apply build/iwyu.diff
 
-  ``src/`` is always checked, ``tests/`` only with ``-Dtest=ON`` (the default) and ``tools/bench``
-  only with ``-Dbench=ON``: iwyu runs on what the build compiles.
+  This is the reference configuration: Debug, so includes used only in ``assert`` or
+  ``PHARE_DEBUG_DO`` are seen, ``-DtestMPI=OFF`` (``-DtestMPI=ON`` does not build the serial tests),
+  and without phlop. iwyu 0.23 with clang-format 20; another iwyu or standard library version may
+  move standard headers. The headers are also checked on their own, as many at a time as the build
+  runs (make's or ninja's ``-j``). ``src/`` is always checked, ``tests/`` only with ``-Dtest=ON``
+  (the default) and ``tools/bench`` only with ``-Dbench=ON``: iwyu runs on what the build compiles.
   ``build/iwyu.diff`` is absent when there is nothing to change. ``build/iwyu.errors`` lists headers
-  that don't compile on their own or that no built test includes. Mappings for headers iwyu
-  doesn't place correctly are in ``res/iwyu.imp``.
+  that don't compile on their own or that no built test includes. Mappings for headers iwyu doesn't
+  place correctly are in ``res/iwyu.imp``.
 * ``// IWYU pragma: keep // reason`` only when necessary: an include needed by a preprocessor branch
   iwyu doesn't see (it only analyses the active configuration), or a header that registers tests.
 
