@@ -7,7 +7,6 @@
 #include "core/numerics/constrained_transport/non_ideal_electric_field.hpp"
 #include "core/numerics/constrained_transport/upwind_constrained_transport.hpp"
 #include "core/numerics/primite_conservative_converter/to_primitive_converter.hpp"
-#include "core/numerics/primite_conservative_converter/to_conservative_converter.hpp"
 
 #include "amr/resources_manager/amr_utils.hpp"
 
@@ -15,39 +14,6 @@
 
 namespace PHARE::solver
 {
-
-
-template<typename Model>
-class ToConservativeTransformer
-{
-    using GridLayout = Model::gridlayout_type;
-    using level_t    = Model::amr_types::level_t;
-    using core_type  = core::ToConservativeConverter<GridLayout>;
-
-public:
-    explicit ToConservativeTransformer(level_t& level, auto& model)
-        : level{level}
-        , model{model}
-    {
-    }
-
-    void operator()(auto& state, double const gamma)
-    {
-        auto& rm = *model.resourcesManager;
-        for (auto& patch : rm.enumerate(level, state))
-        {
-            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
-            core_type{layout, gamma}(state.rho, state.V, state.B, state.P, state.rhoV, state.Etot);
-        }
-    }
-
-    level_t& level;
-    Model& model;
-};
-template<typename Model>
-ToConservativeTransformer(typename Model::amr_types::level_t&, Model&)
-    -> ToConservativeTransformer<Model>;
-
 
 
 template<typename Model>
@@ -98,7 +64,8 @@ public:
     template<typename T>
     using Rec = core_type::template Rec<T>;
 
-    constexpr static auto Hall = core_type::Hall;
+    constexpr static auto Hall             = core_type::Hall;
+    constexpr static auto uct_coefficients = core_type::uct_coefficients;
 
     explicit FVMethodTransformer(level_t& level, auto& model, info_type const& info)
         : level{level}
@@ -151,6 +118,18 @@ public:
         }
     }
 
+    // with the fluxes A + w B, see core::FiniteVolumeEuler
+    void operator()(Model::state_type& state, Model::state_type& statenew, auto& A, double const w,
+                    auto& B, double const dt)
+    {
+        auto& rm = *model.resourcesManager;
+        for (auto& patch : rm.enumerate(level, state, statenew, A, B))
+        {
+            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+            core_type{layout}(state, statenew, A, w, B, dt);
+        }
+    }
+
 
     level_t& level;
     Model& model;
@@ -197,11 +176,12 @@ public:
 
 
 
-template<typename GridLayout, typename Model, template<typename> typename Reconstruction>
+template<typename GridLayout, typename Model, template<typename> typename Reconstruction,
+         auto UCTCoefs>
 class ConstrainedTransportTransformer
 {
     using level_t   = Model::amr_types::level_t;
-    using core_type = core::UpwindConstrainedTransport<GridLayout, Reconstruction>;
+    using core_type = core::UpwindConstrainedTransport<GridLayout, Reconstruction, UCTCoefs>;
 
 public:
     using info_type = core_type::Info_t;
@@ -264,8 +244,7 @@ struct Dispatchers : FieldEvolverDispatchers<Model>
 
     // Ampere_t and Faraday_t inherited from FieldEvolverDispatchers<Model>
 
-    using ToPrimitiveConverter_t    = ToPrimitiveTransformer<Model>;
-    using ToConservativeConverter_t = ToConservativeTransformer<Model>;
+    using ToPrimitiveConverter_t = ToPrimitiveTransformer<Model>;
 
     template<typename FVMethodStrategy>
     using FVMethod_t = FVMethodTransformer<Model, FVMethodStrategy>;
@@ -275,9 +254,9 @@ struct Dispatchers : FieldEvolverDispatchers<Model>
     template<bool Hall>
     using NonIdealElectricField_t = NonIdealElectricFieldTransformer<Model, Hall>;
 
-    template<template<typename> typename Reconstruction>
+    template<template<typename> typename Reconstruction, auto UCTCoefs>
     using ConstrainedTransport_t
-        = ConstrainedTransportTransformer<GridLayout, Model, Reconstruction>;
+        = ConstrainedTransportTransformer<GridLayout, Model, Reconstruction, UCTCoefs>;
 
     using RKUtils_t = RKUtilsTransformer<Model>;
 };
