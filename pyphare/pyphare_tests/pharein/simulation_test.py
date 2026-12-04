@@ -185,6 +185,16 @@ class TestSimulation(unittest.TestCase):
         with self.assertRaises(ValueError):
             MHDModel(bx=lambda x, y: 0.5 + 0.01 * np.sin(2 * np.pi * y / 8.0))
 
+    def test_inflow_normal_b_from_vector_potential_accepted(self):
+        s = self._inflow_sim(cells=(80, 40), domain_size=(10.0, 8.0))
+        MHDModel(az=lambda x, y: 0.5 * y - 1.0 * x)
+        self.assertIsNotNone(s.model)
+
+    def test_inflow_normal_b_from_vector_potential_rejected(self):
+        self._inflow_sim(cells=(80, 40), domain_size=(10.0, 8.0))
+        with self.assertRaises(ValueError):
+            MHDModel(az=lambda x, y: 0.7 * y - 1.0 * x)
+
     def test_inflow_normal_b_checked_at_upper_face(self):
         global_vars.sim = None
         simulation.Simulation(

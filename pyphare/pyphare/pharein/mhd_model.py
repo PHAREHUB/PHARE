@@ -2,8 +2,15 @@ import numbers
 
 import numpy as np
 
+from pyphare import cpp
+
 from . import global_vars
 from .boundary import SuperMagnetofastInflowBoundary
+from .vector_potential import (
+    magnetic_component,
+    magnetic_model_dict,
+    magnetic_non_periodic,
+)
 
 
 class MHDModel:
@@ -33,10 +40,17 @@ class MHDModel:
         * **vx**, **vy**, **vz** (*function or number*), default=(1, 0, 0), velocity profile, per direction.
         * **bx**, **by**, **bz** (*function or number*), default=(1, 0, 0), magnetic field profile, per direction.
         * **p** (*function or number*), default=1, thermal pressure profile.
+        * **ax**, **ay**, **az** (*function or number*), default=None, vector potential profile, per direction.
 
     Each parameter is a function of the spatial coordinates (one argument per
     dimension: `f(x)`, `f(x, y)` or `f(x, y, z)`), or a plain number for a
     spatially uniform value.
+
+    Giving any of ``ax, ay, az`` sets B to the discrete curl of A on the Yee grid,
+    so that the initial div B is at round-off. Missing ``a*`` are 0. In this mode,
+    ``bx, by`` (and ``bz`` in 3D) cannot be given; in 2D, ``bz`` may be given
+    instead of ``ax, ay``. A is not supported in 1D. A need not be periodic, only
+    its curl does (e.g. a Harris sheet Az).
     """
     def defaulter(self, input, value):
         if input is not None:
@@ -63,7 +77,18 @@ class MHDModel:
             return lambda x, y, z: value
 
     def __init__(
-        self, density=None, vx=None, vy=None, vz=None, bx=None, by=None, bz=None, p=None
+        self,
+        density=None,
+        vx=None,
+        vy=None,
+        vz=None,
+        bx=None,
+        by=None,
+        bz=None,
+        p=None,
+        ax=None,
+        ay=None,
+        az=None,
     ):
         if global_vars.sim is None:
             raise RuntimeError("A simulation must be declared before a model")
@@ -77,9 +102,6 @@ class MHDModel:
         vx = self.defaulter(vx, 1.0)
         vy = self.defaulter(vy, 0.0)
         vz = self.defaulter(vz, 0.0)
-        bx = self.defaulter(bx, 1.0)
-        by = self.defaulter(by, 0.0)
-        bz = self.defaulter(bz, 0.0)
         p = self.defaulter(p, 1.0)
 
         self.model_dict = {}
@@ -90,21 +112,41 @@ class MHDModel:
                 "vx": vx,
                 "vy": vy,
                 "vz": vz,
-                "bx": bx,
-                "by": by,
-                "bz": bz,
                 "p": p,
             }
         )
+        self.model_dict.update(
+            magnetic_model_dict(self.dim, self.defaulter, bx, by, bz, ax, ay, az)
+        )
+
+        should_validate = not any(
+            [global_vars.sim.dry_run, global_vars.sim.is_from_restart()]
+        )
+        self.validated = False
+        if should_validate:
+            self.validate(global_vars.sim)
+            self.validated = True
 
         self.validate_inflow_normal_b(global_vars.sim)
 
         global_vars.sim.set_model(self)
 
+    def validate(self, sim, atol=1e-15):
+        """periodicity of the curl of A (A mode only)"""
+        if "vector_potential" not in self.model_dict:
+            return
+
+        not_periodic = magnetic_non_periodic(sim, self.model_dict, atol)
+        if not_periodic:
+            cpp.print_rank0(
+                "Warning: Simulation is periodic but some functions are not : ",
+                not_periodic,
+            )
+            if sim.strict:
+                raise RuntimeError("Simulation is not periodic")
+
     def validate_inflow_normal_b(self, sim, rtol=1e-6):
         domain = sim.simulation_domain()
-        b_functions = [self.model_dict[name] for name in ("bx", "by", "bz")]
-
         for location, bc in sim.domain_boundaries.items():
             if not isinstance(bc, SuperMagnetofastInflowBoundary):
                 continue
@@ -121,7 +163,13 @@ class MHDModel:
             ]
             coords = [c.ravel() for c in np.meshgrid(*axes, indexing="ij")]
             bn = np.broadcast_to(
-                np.asarray(b_functions[normal](*coords), dtype=float), coords[0].shape
+                np.asarray(
+                    magnetic_component(sim.ndim, sim.dl, self.model_dict, normal)(
+                        *coords
+                    ),
+                    dtype=float,
+                ),
+                coords[0].shape,
             )
 
             expected = bc.B[normal]

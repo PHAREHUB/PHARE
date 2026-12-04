@@ -60,11 +60,11 @@ public:
             = view_on<vecfield_type>("external_field_potential", buffer, tensor_type::E, layout);
 
         computePotential(potential, time, layout);
-        curlOnGhostBox_(state.B0(), potential, layout);
+        curlOnGhostBox(layout, potential, state.B0());
         if (isTimeDependent())
         {
             computePotentialTimeDerivative(potential, time, layout);
-            curlOnGhostBox_(state.dB0dt(), potential, layout);
+            curlOnGhostBox(layout, potential, state.dB0dt());
         }
     }
 
@@ -74,20 +74,6 @@ public:
         = 0;
 
     NO_DISCARD virtual bool isTimeDependent() const = 0;
-
-private:
-    void curlOnGhostBox_(vecfield_type& out, vecfield_type const& in, GridLayoutT const& layout)
-    {
-        auto& outX = out(component_type::X);
-        auto& outY = out(component_type::Y);
-        auto& outZ = out(component_type::Z);
-
-        auto const curlIn = curl(layout, in);
-
-        layout.evalOnGhostBox(outX, [&](auto const&... ijk) { outX(ijk...) = curlIn.x({ijk...}); });
-        layout.evalOnGhostBox(outY, [&](auto const&... ijk) { outY(ijk...) = curlIn.y({ijk...}); });
-        layout.evalOnGhostBox(outZ, [&](auto const&... ijk) { outZ(ijk...) = curlIn.z({ijk...}); });
-    }
 };
 
 } // namespace PHARE::core

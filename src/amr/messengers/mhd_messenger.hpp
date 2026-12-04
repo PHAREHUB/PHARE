@@ -4,14 +4,18 @@
 #include "phare_mpi.hpp"
 #include "core/data/ndarray/ndarray_vector.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
+#include "core/numerics/primite_conservative_converter/to_conservative_converter.hpp"
+#include "core/numerics/primite_conservative_converter/to_primitive_converter.hpp"
 
 #include "amr/data/field/coarsening/electric_field_coarsener.hpp"
 #include "amr/data/field/coarsening/field_coarsen_operator.hpp"
+#include "amr/data/field/coarsening/mean_field_coarsener.hpp"
 #include "amr/data/field/coarsening/mhd_flux_coarsener.hpp"
 #include "amr/data/field/refine/field_refine_operator.hpp"
 #include "amr/data/field/refine/composite_field_refiner.hpp"
 #include "amr/data/field/refine/magnetic_composite_refiner.hpp"
 #include "amr/messengers/refinement_config.hpp"
+#include "amr/resources_manager/amr_utils.hpp"
 #include "amr/data/field/time_interpolate/field_linear_time_interpolate.hpp"
 #include "amr/messengers/refiner.hpp"
 #include "amr/messengers/composite_refine_patch_strategy.hpp"
@@ -29,6 +33,8 @@
 #include "SAMRAI/hier/RefineOperator.h"
 #include "SAMRAI/hier/CoarsenOperator.h"
 
+#include <algorithm>
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -223,6 +229,7 @@ namespace amr
 
             registerGhostComms_(mhdInfo);
             registerInitComms_(mhdInfo);
+            registerInitialCoarsening_(mhdInfo);
         }
 
 
@@ -317,6 +324,12 @@ namespace amr
             fillGhostsAtInitTime_(mhdModel, level, initDataTime);
         }
 
+        void initLevelGhosts(IPhysicalModel& model, level_t& level,
+                             double const initDataTime) override
+        {
+            fillGhostsAtInitTime_(static_cast<MHDModel&>(model), level, initDataTime);
+        }
+
         void firstStep(IPhysicalModel& model, level_t& level, double const currentTime,
                        double const prevCoarserTIme, double const newCoarserTime) final
         {
@@ -376,6 +389,33 @@ namespace amr
             // The ghosts for B are obtained in the solver's reflux_euler. For B, this is because
             // refluxing is done through faraday which is computed on the ghost box for the other
             // quantities, the ghosts are filled in the end of the euler step anyways.
+        }
+
+        bool synchronizeInitialData(hierarchy_ptr const& hierarchy, level_t& fineLevel,
+                                    IPhysicalModel& coarseModel, level_t& coarseLevel,
+                                    double const) override
+        {
+            initialCoarsenAlgo_
+                .createSchedule(hierarchy->getPatchLevel(coarseLevel.getLevelNumber()),
+                                hierarchy->getPatchLevel(fineLevel.getLevelNumber()))
+                ->coarsenData();
+            rebuildTotalEnergy_(static_cast<MHDModel&>(coarseModel), coarseLevel);
+            return true;
+        }
+
+        void refreshInitialLevel(hierarchy_ptr const& hierarchy, IPhysicalModel& model,
+                                 level_t& level, double const time) override
+        {
+            auto const levelNumber = level.getLevelNumber();
+            if (levelNumber == rootLevelNumber)
+            {
+                fillRootGhosts(model, level, time);
+                return;
+            }
+
+            fillStateGhosts(static_cast<MHDModel&>(model).state, level, time);
+            magMaxRefiners_.fillTransient(hierarchy, hierarchy->getPatchLevel(levelNumber), time);
+            prepareStep(model, level, time);
         }
 
         // Fills the ghosts of the conserved state (B, rho, rhoV, Etot).
@@ -603,6 +643,64 @@ namespace amr
 
 
 
+        void registerInitialCoarsening_(std::unique_ptr<MHDMessengerInfo> const& info)
+        {
+            auto const id = [&](std::string const& name) {
+                auto const maybeId = resourcesManager_->getID(name);
+                if (!maybeId)
+                    throw std::runtime_error("MHDMessenger: missing variable ID for " + name);
+                return *maybeId;
+            };
+
+            auto const rho  = id(info->modelDensity);
+            auto const rhoV = id(info->modelMomentum);
+            auto const P    = id(info->modelPressure);
+            initialCoarsenAlgo_.registerCoarsen(rho, rho, meanFieldCoarseningOp_);
+            initialCoarsenAlgo_.registerCoarsen(rhoV, rhoV, meanVecFieldCoarseningOp_);
+            initialCoarsenAlgo_.registerCoarsen(P, P, meanFieldCoarseningOp_);
+
+            auto const& fromPotential = info->magneticFromPotential;
+            std::array<bool, 3> const averaged{!fromPotential[0], !fromPotential[1],
+                                               !fromPotential[2]};
+
+            if (std::ranges::any_of(averaged, [](bool const a) { return a; }))
+            {
+                auto const B = id(info->modelMagnetic);
+                initialCoarsenAlgo_.registerCoarsen(
+                    B, B, meanVecFieldCoarseningOp_,
+                    std::make_shared<TensorFieldComponentsFillPattern<>>(averaged));
+            }
+        }
+
+
+
+        void rebuildTotalEnergy_(MHDModel& model, level_t& level)
+        {
+            auto& state = model.state;
+            for (auto& patch : level)
+            {
+                auto const layout = layoutFromPatch<GridLayoutT>(*patch);
+                auto _ = resourcesManager_->setOnPatch(*patch, state.rho, state.V, state.B, state.P,
+                                                       state.rhoV, state.Etot);
+
+                layout.evalOnBox(state.rho, [&](auto const... args) {
+                    core::MeshIndex<dimension> const index{args...};
+                    auto const [vx, vy, vz]
+                        = core::rhoVToV(state.rho(index), state.rhoV(core::Component::X)(index),
+                                        state.rhoV(core::Component::Y)(index),
+                                        state.rhoV(core::Component::Z)(index));
+                    state.V(core::Component::X)(index) = vx;
+                    state.V(core::Component::Y)(index) = vy;
+                    state.V(core::Component::Z)(index) = vz;
+                });
+
+                core::ToConservativeConverter{layout, model.gamma_}(
+                    state.rho, state.V, state.B, state.P, state.rhoV, state.Etot);
+            }
+        }
+
+
+
         // registers the reflux of the fluxes of one direction, and the refill of their ghosts so
         // that they agree with the newly refluxed cells (both run in reflux)
         void registerFluxReflux_(int const rho, int const rhoV, int const Etot, int const rhoSum,
@@ -739,6 +837,8 @@ namespace amr
         std::map<int, std::shared_ptr<SAMRAI::xfer::CoarsenSchedule>> refluxSchedules_;
         std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> patchGhostRefluxedSchedules_;
 
+        SAMRAI::xfer::CoarsenAlgorithm initialCoarsenAlgo_{SAMRAI::tbox::Dimension{dimension}};
+
         // Level objects each level's schedules were built against: {L} for same-level schedules,
         // [root, L] for inter-level ones (coarse interpolation can read below L-1). SAMRAI
         // replaces a reinitialised level object and never changes a kept one in place.
@@ -787,6 +887,8 @@ namespace amr
         using MHDFluxCoarsenOp       = FieldCoarseningOp<MHDFluxCoarsener<dimension>>;
         using MHDVecFluxCoarsenOp    = VecFieldCoarsenOp<MHDFluxCoarsener<dimension>>;
         using ElectricFieldCoarsenOp = VecFieldCoarsenOp<ElectricFieldCoarsener<dimension>>;
+        using MeanFieldCoarsenOp     = FieldCoarseningOp<MeanFieldCoarsener<dimension>>;
+        using MeanVecFieldCoarsenOp  = VecFieldCoarsenOp<MeanFieldCoarsener<dimension>>;
 
         SynchronizerPool<rm_t> electroSynchronizers_{resourcesManager_};
 
@@ -820,6 +922,8 @@ namespace amr
         CoarsenOp_ptr mhdFluxCoarseningOp_{std::make_shared<MHDFluxCoarsenOp>()};
         CoarsenOp_ptr mhdVecFluxCoarseningOp_{std::make_shared<MHDVecFluxCoarsenOp>()};
         CoarsenOp_ptr electricFieldCoarseningOp_{std::make_shared<ElectricFieldCoarsenOp>()};
+        CoarsenOp_ptr meanFieldCoarseningOp_{std::make_shared<MeanFieldCoarsenOp>()};
+        CoarsenOp_ptr meanVecFieldCoarseningOp_{std::make_shared<MeanVecFieldCoarsenOp>()};
 
         using FieldRefinePatchStrategyT = FieldRefinePatchStrategy<FieldDataT, BoundaryManagerT>;
         using VectorFieldRefinePatchStrategyT

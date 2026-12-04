@@ -177,6 +177,8 @@ void MHDModel<GridLayoutT, VecFieldT, AMR_Types, Grid_t>::fillMessengerInfo(
     MHDInfo.modelTotalEnergy = state.Etot.name();
     MHDInfo.modelElectric    = state.E.name();
 
+    MHDInfo.magneticFromPotential = state.magneticFromPotential();
+
     MHDInfo.initDensity.push_back(MHDInfo.modelDensity);
     MHDInfo.initMomentum.push_back(MHDInfo.modelMomentum);
     MHDInfo.initMagnetic.push_back(MHDInfo.modelMagnetic);

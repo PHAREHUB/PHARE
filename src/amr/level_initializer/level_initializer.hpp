@@ -19,7 +19,7 @@ namespace solver
         virtual void initialize(hierarchy_ptr const& hierarchy, int levelNumber,
                                 level_ptr const& oldLevel, IPhysicalModelT& model,
                                 amr::IMessenger<IPhysicalModelT>& messenger, double initDataTime,
-                                bool isRegridding)
+                                bool isRegridding, bool initialTime)
             = 0;
 
 
