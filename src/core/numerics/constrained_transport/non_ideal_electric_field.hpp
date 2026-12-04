@@ -41,16 +41,15 @@ private:
 
 
 template<typename GridLayout>
-class NonIdealElectricField : public NonIdealInfo
+class NonIdealElectricField : NonIdealInfo // private: the kernel uses its settings, it is not one
 {
-    using Super                     = NonIdealInfo;
     constexpr static auto dimension = GridLayout::dimension;
 
 public:
-    using Info_t = Super;
+    using Info_t = NonIdealInfo;
 
     NonIdealElectricField(NonIdealInfo const& info, GridLayout const& layout)
-        : Super{info}
+        : NonIdealInfo{info}
         , layout_{layout}
     {
     }
@@ -67,38 +66,48 @@ public:
             auto& Ec                 = E(component);
             auto const& Jc           = J(component);
 
-            layout_.evalOnBox(Ec, [&](auto&... args) { Ec(args...) = 0.; });
-
-            if (isResistive())
-                layout_.evalOnBox(Ec, [&](auto&... args) {
-                    MeshIndex<dimension> idx{args...};
-                    Ec(idx) += eta * Jc(idx);
-                });
-
-            if (isHyperResistive())
-            {
-                if (hyper_mode == HyperMode::constant)
-                    hyper_loop_<component, HyperMode::constant>(Ec, Jc, B, rho);
-                else
-                    hyper_loop_<component, HyperMode::spatial>(Ec, Jc, B, rho);
-            }
-
-            if (isHall())
-                layout_.evalOnBox(Ec, [&](auto&... args) {
-                    MeshIndex<dimension> idx{args...};
-                    Ec(idx) += hall_<component>(J, B, rho, idx);
-                });
+            zeroOnBox_(Ec);
+            if (isResistive)
+                addOnBox_(Ec, [&](auto const& idx) { return eta * Jc(idx); });
+            if (isHyperResistive)
+                addHyperResistive_<component>(Ec, Jc, B, rho);
+            if (isHall)
+                addOnBox_(Ec, [&](auto const& idx) { return hall_<component>(J, B, rho, idx); });
         });
     }
 
 private:
-    template<auto component, HyperMode hyper>
-    void hyper_loop_(auto& Ec, auto const& Jc, auto const& B, auto const& rho) const
+    void zeroOnBox_(auto& Ec) const
+    {
+        layout_.evalOnBox(Ec, [&](auto&... args) { Ec(args...) = 0.; });
+    }
+
+    // one pass over the E_c edges per active term, so each loop is compiled for that term only
+    void addOnBox_(auto& Ec, auto const& term) const
     {
         layout_.evalOnBox(Ec, [&](auto&... args) {
             MeshIndex<dimension> idx{args...};
-            Ec(idx) -= hyper_coef_<component, hyper>(B, rho, idx) * laplacian(layout_, Jc, idx);
+            Ec(idx) += term(idx);
         });
+    }
+
+    // constant or spatial nu is chosen here, once, so the edge loop is compiled for one mode
+    template<auto component>
+    void addHyperResistive_(auto& Ec, auto const& Jc, auto const& B, auto const& rho) const
+    {
+        if (hyper_mode == HyperMode::constant)
+            addOnBox_(Ec, hyperResistiveTerm_<component, HyperMode::constant>(Jc, B, rho));
+        else
+            addOnBox_(Ec, hyperResistiveTerm_<component, HyperMode::spatial>(Jc, B, rho));
+    }
+
+    // -nu_eff laplacian(J_c), nu_eff = nu (constant) or nu dx^2 (|B| / rho + 1) (spatial)
+    template<auto component, HyperMode hyper>
+    auto hyperResistiveTerm_(auto const& Jc, auto const& B, auto const& rho) const
+    {
+        return [&, this](auto const& idx) {
+            return -hyper_coef_<component, hyper>(B, rho, idx) * laplacian(layout_, Jc, idx);
+        };
     }
 
     template<auto src, auto face>

@@ -11,6 +11,8 @@
 
 #include "initializer/data_provider.hpp"
 
+#include <stdexcept>
+
 
 namespace PHARE::core
 {
@@ -23,9 +25,17 @@ struct OhmInfo
     double const eta;
     double const nu;
     HyperMode const hyper_mode;
+    bool const isResistive;      // set from eta by the constructor, so it cannot contradict it
+    bool const isHyperResistive; // set from nu, likewise
 
-    bool isResistive() const { return eta > 0.0; }
-    bool isHyperResistive() const { return nu > 0.0; }
+    OhmInfo(double const resistivity, double const hyperResistivity, HyperMode const hyperMode)
+        : eta{resistivity}
+        , nu{hyperResistivity}
+        , hyper_mode{hyperMode}
+        , isResistive{resistivity > 0.0}
+        , isHyperResistive{hyperResistivity > 0.0}
+    {
+    }
 
     OhmInfo static FROM(initializer::PHAREDict const& dict)
     {
@@ -36,29 +46,39 @@ struct OhmInfo
 };
 
 
+// the MHD non-ideal terms: the resistive ones of OhmInfo, plus Hall, which hybrid always has
 struct NonIdealInfo : public OhmInfo
 {
-    bool const hall;
+    bool const isHall;
+    bool const isNonIdeal; // at least one term is on, so the non-ideal field must be computed
 
-    bool isHall() const { return hall; }
+    NonIdealInfo(OhmInfo const& resistiveTerms, bool const hall)
+        : OhmInfo{resistiveTerms}
+        , isHall{hall}
+        , isNonIdeal{hall or isResistive or isHyperResistive}
+    {
+        // hyper-resistivity is only meaningful alongside the Hall term
+        if (isHyperResistive and not isHall)
+            throw std::runtime_error(
+                "Error - hyper-resistivity (nu > 0) requires the Hall term to be enabled");
+    }
 
     NonIdealInfo static FROM(initializer::PHAREDict const& dict)
     {
-        return {{OhmInfo::FROM(dict)}, cppdict::get_value(dict, "hall", false)};
+        return {OhmInfo::FROM(dict), cppdict::get_value(dict, "hall", false)};
     }
 };
 
 
 template<typename GridLayout>
-class Ohm : public OhmInfo
+class Ohm : OhmInfo // private: Ohm uses its settings, it is not one
 {
-    using Super                     = OhmInfo;
     constexpr static auto dimension = GridLayout::dimension;
     using Scalar                    = GridLayout::Scalar;
 
 public:
     explicit Ohm(OhmInfo const& info, GridLayout const& layout)
-        : Super{info}
+        : OhmInfo{info}
         , layout_{layout}
     {
     }
@@ -76,16 +96,16 @@ public:
         // lift the resistive / hyper-resistive runtime flags into compile-time tags: the per-cell
         // E_Eq_ branches only via if constexpr, skipping the projection / laplacian when eta or
         // nu is zero without ever testing the flags inside the evalOnBox loop.
-        Constexprifier{isResistive(),
-                       isHyperResistive()}([&]<bool isResistiveV, bool isHyperResistiveV>() {
-            solve_<isResistiveV, isHyperResistiveV>(n, Ve, pressureTerm, B, J, Enew);
+        Constexprifier{isResistive,
+                       isHyperResistive}([&]<bool withResistivity, bool withHyperResistivity>() {
+            solve_<withResistivity, withHyperResistivity>(n, Ve, pressureTerm, B, J, Enew);
         });
     }
 
 private:
     GridLayout layout_;
 
-    template<bool isResistive, bool isHyperResistive, typename VecField, typename Field>
+    template<bool withResistivity, bool withHyperResistivity, typename VecField, typename Field>
     void solve_(Field const& n, VecField const& Ve, VecField const& pressureTerm, VecField const& B,
                 VecField const& J, VecField& Enew) const
     {
@@ -94,15 +114,15 @@ private:
         auto const& [Exnew, Eynew, Eznew] = Enew();
 
         layout_.evalOnBox(Exnew, [&](auto&... args) {
-            this->template E_Eq_<Component::X, isResistive, isHyperResistive>(
+            this->template E_Eq_<Component::X, withResistivity, withHyperResistivity>(
                 Pack{Enew, n, Ve, B, J}, pressureTerm(Component::X), args...);
         });
         layout_.evalOnBox(Eynew, [&](auto&... args) {
-            this->template E_Eq_<Component::Y, isResistive, isHyperResistive>(
+            this->template E_Eq_<Component::Y, withResistivity, withHyperResistivity>(
                 Pack{Enew, n, Ve, B, J}, pressureTerm(Component::Y), args...);
         });
         layout_.evalOnBox(Eznew, [&](auto&... args) {
-            this->template E_Eq_<Component::Z, isResistive, isHyperResistive>(
+            this->template E_Eq_<Component::Z, withResistivity, withHyperResistivity>(
                 Pack{Enew, n, Ve, B, J}, pressureTerm(Component::Z), args...);
         });
     }
@@ -116,7 +136,7 @@ private:
     };
 
 
-    template<auto Tag, bool isResistive, bool isHyperResistive, typename OhmPack,
+    template<auto Tag, bool withResistivity, bool withHyperResistivity, typename OhmPack,
              typename PressureTerm, typename... IDXs>
     void E_Eq_(OhmPack&& pack, PressureTerm const& pressureTerm, IDXs const&... ijk) const
     {
@@ -127,9 +147,9 @@ private:
 
         auto E_ = ideal_<Tag>(Ve, B, {ijk...}) + pressureTerm(ijk...);
 
-        if constexpr (isResistive)
+        if constexpr (withResistivity)
             E_ += resistive_<Tag>(J, {ijk...});
-        if constexpr (isHyperResistive)
+        if constexpr (withHyperResistivity)
             E_ += hyperresistive_<Tag>(J, B, n, {ijk...});
 
         Exyz(ijk...) = E_;

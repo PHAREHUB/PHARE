@@ -9,7 +9,6 @@
 #include "initializer/data_provider.hpp"
 
 #include <cassert>
-#include <stdexcept>
 
 namespace PHARE::solver
 {
@@ -32,6 +31,7 @@ class ComputeFluxes
     using ConstrainedTransportInfo_t = ConstrainedTransport_t::info_type;
 
     using NonIdealElectricField_t = Dispatchers_t::NonIdealElectricField_t;
+    using NonIdealInfo_t          = NonIdealElectricField_t::info_type;
 
     using ToPrimitiveConverter_t    = Dispatchers_t::ToPrimitiveConverter_t;
     using ToConservativeConverter_t = Dispatchers_t::ToConservativeConverter_t;
@@ -43,18 +43,14 @@ class ComputeFluxes
 public:
     ComputeFluxes(PHARE::initializer::PHAREDict const& dict)
         : fVMethodInfo_{FVMethodInfo_t::FROM(dict["fv_method"])}
+        , nonIdealInfo_{NonIdealInfo_t::FROM(dict["fv_method"])}
         , constrainedTransportInfo_{ConstrainedTransportInfo_t::FROM(dict["constrained_transport"])}
         , to_primitive_gamma_{dict["to_primitive"]["heat_capacity_ratio"]}
         , to_conservative_gamma_{dict["to_conservative"]["heat_capacity_ratio"]}
     {
         // eta/nu are duplicated into both info structs
-        assert(fVMethodInfo_.eta == constrainedTransportInfo_.eta
-               && fVMethodInfo_.nu == constrainedTransportInfo_.nu);
-
-        // hyper-resistivity is only meaningful alongside the Hall term
-        if (fVMethodInfo_.isHyperResistive() && !fVMethodInfo_.isHall())
-            throw std::runtime_error(
-                "Error - hyper-resistivity (nu > 0) requires the Hall term to be enabled");
+        assert(nonIdealInfo_.eta == constrainedTransportInfo_.eta
+               && nonIdealInfo_.nu == constrainedTransportInfo_.nu);
     }
 
     void operator()(MHDModel& model, auto& state, auto& fluxes, auto& bc, level_t& level,
@@ -63,11 +59,11 @@ public:
         ToPrimitiveConverter_t{level, model}(state, to_primitive_gamma_);
         TimeSetter{level, model, newTime}(state.rho, state.rhoV, state.Etot, state.V, state.P);
 
-        if (isNonIdeal_)
+        if (nonIdealInfo_.isNonIdeal)
         {
             Ampere_t{level, model}(state.B, state.J);
             TimeSetter{level, model, newTime}(state.B, state.J);
-            NonIdealElectricField_t{level, model, fVMethodInfo_}(non_ideal_electric_state_, state);
+            NonIdealElectricField_t{level, model, nonIdealInfo_}(non_ideal_electric_state_, state);
         }
 
         FVMethod_t{level, model, fVMethodInfo_}(ct_, non_ideal_electric_state_, state, fluxes);
@@ -97,12 +93,11 @@ public:
 
 private:
     FVMethodInfo_t fVMethodInfo_;
+    NonIdealInfo_t nonIdealInfo_;
     ConstrainedTransportInfo_t constrainedTransportInfo_;
-    bool const isNonIdeal_{fVMethodInfo_.isHall() || fVMethodInfo_.isResistive()
-                           || fVMethodInfo_.isHyperResistive()};
 
     core::UpwindConstrainedTransportState<VecField> ct_{};
-    core::NonIdealElectricFieldState<VecField> non_ideal_electric_state_{isNonIdeal_};
+    core::NonIdealElectricFieldState<VecField> non_ideal_electric_state_{nonIdealInfo_.isNonIdeal};
     double to_primitive_gamma_;
     double to_conservative_gamma_;
 };
