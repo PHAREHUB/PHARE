@@ -85,7 +85,7 @@ private:
     // one pass over the E_c edges per active term, so each loop is compiled for that term only
     void addOnBox_(auto& Ec, auto const& term) const
     {
-        layout_.evalOnBox(Ec, [&](auto&... args) {
+        layout_.evalOnBox(Ec, [&](auto&... args) PHARE_LAMBDA_FLATTEN {
             MeshIndex<dimension> idx{args...};
             Ec(idx) += term(idx);
         });
