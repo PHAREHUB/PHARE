@@ -31,7 +31,7 @@ option(cppcheck "Enable cppcheck xml report" OFF)
 #
 
 # -DwithIWYU=ON
-option(withIWYU "include-what-you-use on src/, the suggested changes in build/iwyu.diff" OFF)
+option(withIWYU "include-what-you-use on src/, tests/ and tools/bench/, the suggested changes in build/iwyu.diff" OFF)
 #
 
 # -Dasan=ON

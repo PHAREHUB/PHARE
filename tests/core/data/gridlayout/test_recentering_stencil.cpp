@@ -1,5 +1,11 @@
 #include "core/data/grid/grid.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
+#include "core/data/ndarray/ndarray_vector.hpp"
+#include "core/models/options/mhd_options_def.hpp"
+#include "core/models/quantities/hybrid_quantities.hpp"
+#include "core/models/quantities/mhd_quantities.hpp"
+#include "core/utilities/meta/for_N.hpp"
+#include "core/utilities/point/point.hpp"
 #include "phare_core.hpp"
 
 #include "simulator/simulator_def.hpp"
@@ -10,12 +16,15 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 using namespace PHARE::core;
@@ -217,7 +226,7 @@ TEST(RecenteringStencil, ProjectAppliesStencil)
     constexpr auto bxCentering = YeeLayout2D::centering(HybridQuantity::Scalar::Bx);
     constexpr auto exCentering = YeeLayout2D::centering(HybridQuantity::Scalar::Ex);
 
-    Point<std::size_t, 2> const index{5, 5};
+    Point<std::size_t, 2> const index{5u, 5u};
 
     constexpr auto stencil = recenteringStencil<bxCentering, exCentering>();
     double expected        = 0.;
@@ -246,7 +255,7 @@ TEST(RecenteringStencil, ProjectAcceptsAnExpression)
     constexpr auto bxCentering = YeeLayout2D::centering(HybridQuantity::Scalar::Bx);
     constexpr auto exCentering = YeeLayout2D::centering(HybridQuantity::Scalar::Ex);
 
-    Point<std::size_t, 2> const index{5, 5};
+    Point<std::size_t, 2> const index{5u, 5u};
     auto const product = [&](auto const& i) { return f(i) * g(i); };
 
     constexpr auto stencil = recenteringStencil<bxCentering, exCentering>();
@@ -276,9 +285,9 @@ TEST(GridLayoutProject, QuantityPairMatchesFreeProject)
         for (std::uint32_t j = 0; j < by.shape()[1]; ++j)
             by(i, j) = 1.0 * i * i + 3.0 * j;
 
-    EXPECT_EQ((YeeLayout2D::project<Scalar::By, Scalar::Ex>(by, {5, 5})),
+    EXPECT_EQ((YeeLayout2D::project<Scalar::By, Scalar::Ex>(by, {5u, 5u})),
               (project<YeeLayout2D::centering(Scalar::By), YeeLayout2D::centering(Scalar::Ex)>(
-                  by, Point<std::size_t, 2>{5, 5})));
+                  by, Point<std::size_t, 2>{5u, 5u})));
 
     auto const mhdLayout = TestGridLayout<MHDLayout2D>::make(10);
     MHDGrid2D rho{"rho", mhdLayout, MHDQuantity::Scalar::rho, 0.};
@@ -287,10 +296,10 @@ TEST(GridLayoutProject, QuantityPairMatchesFreeProject)
             rho(i, j) = 1.0 * i * i + 3.0 * j;
 
     EXPECT_EQ(
-        (MHDLayout2D::project<MHDQuantity::Scalar::rho, MHDQuantity::Scalar::Ex>(rho, {5, 5})),
+        (MHDLayout2D::project<MHDQuantity::Scalar::rho, MHDQuantity::Scalar::Ex>(rho, {5u, 5u})),
         (project<MHDLayout2D::centering(MHDQuantity::Scalar::rho),
                  MHDLayout2D::centering(MHDQuantity::Scalar::Ex)>(rho,
-                                                                  Point<std::size_t, 2>{5, 5})));
+                                                                  Point<std::size_t, 2>{5u, 5u})));
 }
 
 
@@ -309,13 +318,13 @@ TEST(GridLayoutProject, ProjectsAnExpression)
 
     auto const product = [&](auto const& i) { return ez(i) * byAtEz(i); };
 
-    auto const projected = YeeLayout2D::project<Scalar::Ez, Scalar::Bx>(product, {5, 5});
+    auto const projected = YeeLayout2D::project<Scalar::Ez, Scalar::Bx>(product, {5u, 5u});
 
     EXPECT_EQ(projected,
               (project<YeeLayout2D::centering(Scalar::Ez), YeeLayout2D::centering(Scalar::Bx)>(
-                  product, Point<std::size_t, 2>{5, 5})));
-    EXPECT_NE(projected, (YeeLayout2D::project<Scalar::Ez, Scalar::Bx>(ez, {5, 5})
-                          * YeeLayout2D::project<Scalar::Ez, Scalar::Bx>(byAtEz, {5, 5})));
+                  product, Point<std::size_t, 2>{5u, 5u})));
+    EXPECT_NE(projected, (YeeLayout2D::project<Scalar::Ez, Scalar::Bx>(ez, {5u, 5u})
+                          * YeeLayout2D::project<Scalar::Ez, Scalar::Bx>(byAtEz, {5u, 5u})));
 }
 
 
@@ -327,10 +336,10 @@ TEST(GridLayoutProject, ThrowsOnWrongCentering)
     Grid2D by{"By", layout, Scalar::By, 0.};
     Grid2D vx{"Vx", layout, Scalar::Vx, 0.};
 
-    EXPECT_THROW(static_cast<void>(YeeLayout2D::project<Scalar::Bx, Scalar::Ex>(by, {5, 5})),
+    EXPECT_THROW(static_cast<void>(YeeLayout2D::project<Scalar::Bx, Scalar::Ex>(by, {5u, 5u})),
                  std::runtime_error);
-    EXPECT_NO_THROW(static_cast<void>(YeeLayout2D::project<Scalar::Bx, Scalar::Ex>(bx, {5, 5})));
-    EXPECT_NO_THROW(static_cast<void>(YeeLayout2D::project<Scalar::rho, Scalar::Ex>(vx, {5, 5})));
+    EXPECT_NO_THROW(static_cast<void>(YeeLayout2D::project<Scalar::Bx, Scalar::Ex>(bx, {5u, 5u})));
+    EXPECT_NO_THROW(static_cast<void>(YeeLayout2D::project<Scalar::rho, Scalar::Ex>(vx, {5u, 5u})));
 }
 
 

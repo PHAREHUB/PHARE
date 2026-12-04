@@ -12,6 +12,7 @@
 #include "core/data/particles/particle_array.hpp"
 #include "core/data/tensorfield/tensorfield.hpp"
 #include "core/data/vecfield/vecfield.hpp"
+#include "core/data/vecfield/vecfield_component.hpp"
 #include "core/models/quantities/hybrid_quantities.hpp"
 #include "phare_core.hpp"
 

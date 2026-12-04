@@ -5,6 +5,7 @@
 #include "initializer/data_provider.hpp"
 
 #include "core/def.hpp"
+#include "core/errors.hpp" // IWYU pragma: keep // in PHARE_DEBUG_DO
 #include "core/logger.hpp"
 #include "core/numerics/boundary_condition/boundary_condition.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"

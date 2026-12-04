@@ -9,7 +9,6 @@
 
 #include <stdexcept>
 #include <tuple>
-#include <vector>
 
 namespace PHARE::core
 {

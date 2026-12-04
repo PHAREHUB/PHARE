@@ -1,6 +1,7 @@
 
 #include "initializer/data_provider.hpp"
 
+#include "core/data/particles/particle.hpp"
 #include "core/numerics/ion_updater/ion_updater.hpp"
 #include "core/utilities/box/box.hpp"
 #include "phare_core.hpp"

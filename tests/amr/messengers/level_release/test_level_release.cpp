@@ -1,8 +1,19 @@
-#include "phare_mpi.hpp"
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
+#include "amr/samrai.hpp"
+#include "amr/wrappers/hierarchy.hpp"
+#include "amr/wrappers/integrator.hpp"
 
 #include "tests/simulator/per_test.hpp"
 
+#include <SAMRAI/hier/PatchLevel.h>
+#include <SAMRAI/mesh/GriddingAlgorithmStrategy.h>
+#include <SAMRAI/mesh/TagAndInitializeStrategy.h>
+
+#include <gtest/gtest.h>
+
 #include <memory>
+#include <string>
 #include <vector>
 
 /*

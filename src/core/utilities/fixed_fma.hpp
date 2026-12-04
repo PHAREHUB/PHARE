@@ -1,7 +1,7 @@
 #ifndef PHARE_CORE_UTILITIES_FIXED_FMA_HPP
 #define PHARE_CORE_UTILITIES_FIXED_FMA_HPP
 
-#include <cmath>
+#include <cmath> // IWYU pragma: keep // std::fma, when the target has FMA
 
 namespace PHARE::core
 {
