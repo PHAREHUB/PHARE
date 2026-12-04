@@ -4,6 +4,7 @@
 
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
+#include "core/def.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
 
 #include <SAMRAI/hier/Box.h>
@@ -12,6 +13,9 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
 
 
 namespace PHARE::amr
@@ -25,6 +29,54 @@ namespace PHARE::amr
  * no order check of their own.
  */
 enum class FieldRefinementOrder { Linear = 2 };
+
+
+//! Slope rule limiting the refinement along the dual directions of a quantity, see
+//! core/numerics/refinement/slope_rules.hpp. None is the unlimited refinement.
+enum class FieldRefinementLimiter { None, MCGate, AO5Z };
+
+//! Name of a limiter in the simulation input ("none", "mc_gate", "ao5z").
+NO_DISCARD inline std::string limiterName(FieldRefinementLimiter const rule)
+{
+    switch (rule)
+    {
+        case FieldRefinementLimiter::None: return "none";
+        case FieldRefinementLimiter::MCGate: return "mc_gate";
+        case FieldRefinementLimiter::AO5Z: return "ao5z";
+    }
+    throw std::logic_error("unknown FieldRefinementLimiter");
+}
+
+//! Every limiter: what limiterFromName accepts. A new enumerator is added here too.
+inline constexpr std::array refinementLimiters{
+    FieldRefinementLimiter::None, FieldRefinementLimiter::MCGate, FieldRefinementLimiter::AO5Z};
+
+//! Limiter named `name` in the simulation input (inverse of limiterName); throws when unknown.
+NO_DISCARD inline FieldRefinementLimiter limiterFromName(std::string const& name)
+{
+    std::string known;
+    for (auto const rule : refinementLimiters)
+    {
+        if (name == limiterName(rule))
+            return rule;
+        known += (known.empty() ? "" : ", ") + limiterName(rule);
+    }
+    throw std::runtime_error("unknown refinement limiter: " + name + " (" + known + ")");
+}
+
+/**
+ * @brief Slope limiter of the field refinement and its optional parameter.
+ *
+ * An empty `param` means the rule's default. A parameter given to a rule that takes none is an
+ * error (ruleParameter, sweep_field_refiner.hpp).
+ */
+struct RefinementLimiter
+{
+    FieldRefinementLimiter rule = FieldRefinementLimiter::None;
+    std::optional<double> param = std::nullopt;
+
+    bool operator==(RefinementLimiter const&) const = default;
+};
 
 /**
  * @brief Runtime-dispatched field-refinement seam.
@@ -64,24 +116,26 @@ struct IFieldRefineKernel
 
 
 /**
- * @brief Build a composite field-refinement kernel for a given order.
+ * @brief Build the field-refinement kernel of an order and limiter: the unlimited compile-time
+ * table (CompositeFieldRefiner) without a limiter, the sweep kernel of the selected rule
+ * (SweepFieldRefiner) otherwise.
  *
- * Defined with the concrete kernels (composite_field_refiner.hpp); declared here so the refine
+ * Defined with the concrete kernels (sweep_field_refiner.hpp); declared here so the refine
  * operators and the messengers depend only on the seam.
  */
 template<typename GridLayoutT, typename FieldT>
 std::unique_ptr<IFieldRefineKernel<GridLayoutT, FieldT>>
-makeRefineKernel(FieldRefinementOrder order);
+makeRefineKernel(FieldRefinementOrder order, RefinementLimiter const& limiter = {});
 
 /**
  * @brief Build the stage-1 magnetic refinement kernel of the div-free magnetic prolongation.
  *
- * Fills every fine face per component with the composite tensor stencils, and makes no ∇·B claim:
+ * Fills every fine face per component with the kernel of makeRefineKernel, and makes no ∇·B claim:
  * ∇·B-freeness comes from the stage-2 touch-up (magnetic_refine_patch_strategy.hpp).
  */
 template<typename GridLayoutT, typename FieldT>
 std::unique_ptr<IFieldRefineKernel<GridLayoutT, FieldT>>
-makeMagneticRefineKernel(FieldRefinementOrder order);
+makeMagneticRefineKernel(FieldRefinementOrder order, RefinementLimiter const& limiter = {});
 
 
 } // namespace PHARE::amr

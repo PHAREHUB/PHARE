@@ -37,6 +37,16 @@ refinement_boxes = {"L0": {"B0": Box2D(10, 29)}, "L1": {"B0": Box2D(21, 58)}}
 y_boundaries = {"ylower": {"type": "reflective"}, "yupper": {"type": "open"}}
 
 
+# the periodic domain and the one closed along y without limiter, and one case per refinement
+# limiter: the 5-point one on the closed domain, where its coarse stencil reaches the boundary
+CASES = [
+    {},
+    {"domain_boundaries": y_boundaries},
+    {"refinement_limiter": "mc_gate"},
+    {"refinement_limiter": "ao5z", "domain_boundaries": y_boundaries},
+]
+
+
 def config(simulation, **kwargs):
     sim = simulation(
         time_step=time_step,
@@ -103,7 +113,7 @@ class MHDSharedFacesTest(SimulatorTest):
         super().tearDown()
         ph.global_vars.sim = None
 
-    @data({}, {"domain_boundaries": y_boundaries})
+    @data(*CASES)
     def test_shared_B_values_agree(self, kwargs):
         sim = config(self.simulation, **kwargs)
         diag_dir = sim.diag_options["options"]["dir"]

@@ -682,6 +682,72 @@ def check_refinement_operator(**kwargs):
     return order
 
 
+refinement_limiters = ("none", "mc_gate", "ao5z")
+# limiters taking a parameter (refinement_limiter_param)
+refinement_limiters_with_param = ("mc_gate",)
+# limiters reading 5 coarse cells: they need more than the 2 field ghost layers of the hybrid
+# model at interpolation order 1 and of the MHD model with constant reconstruction
+refinement_limiters_five_point = ("ao5z",)
+
+
+def check_refinement_limiter(**kwargs):
+    """Selects the slope limiter of the field refinement (prolongation).
+
+    "none" (default) is the unlimited linear refinement. "mc_gate" keeps the unlimited
+    slope while the refined values stay within a fraction (refinement_limiter_param) of
+    the coarse value, and takes the monotonized-central slope otherwise. "ao5z" blends
+    the unlimited slope with those of 3-point stencils, with WENO-AO(5,3) weights.
+    """
+    limiter = kwargs.get("refinement_limiter", "none")
+    if not isinstance(limiter, str) or limiter not in refinement_limiters:
+        raise ValueError(
+            f"Error: unknown refinement limiter: {limiter} ({', '.join(refinement_limiters)})"
+        )
+    if limiter in refinement_limiters_five_point:
+        model_options = phare_utilities.listify(kwargs.get("model_options", "HybridModel"))
+        if "HybridModel" in model_options and kwargs.get("interp_order") == 1:
+            raise ValueError(
+                f"Error: refinement limiter '{limiter}' needs interp_order 2 or 3 "
+                "(interp_order 1 has too few field ghost layers for its 5-point stencil)"
+            )
+        if "MHDModel" in model_options and kwargs.get("reconstruction") == "Constant":
+            raise ValueError(
+                f"Error: refinement limiter '{limiter}' cannot be used with the Constant "
+                "reconstruction (too few field ghost layers for its 5-point stencil)"
+            )
+    return limiter
+
+
+def check_refinement_limiter_param(**kwargs):
+    """Parameter of the refinement limiter: None (default) means the limiter's own
+    default. Only "mc_gate" takes one, a non-negative number."""
+    limiter = kwargs["refinement_limiter"]
+    param = kwargs.get("refinement_limiter_param", None)
+    if param is None:
+        return None
+
+    if isinstance(param, (bool, np.bool_)) or not isinstance(
+        param, (int, float, np.integer, np.floating)
+    ):
+        raise ValueError(
+            f"Error: refinement_limiter_param must be a number, got {param!r}"
+        )
+
+    if limiter not in refinement_limiters_with_param:
+        raise ValueError(
+            f"Error: refinement limiter '{limiter}' takes no parameter "
+            f"(refinement_limiter_param given: {param:g})"
+        )
+
+    if not np.isfinite(param) or param < 0:
+        raise ValueError(
+            f"Error: refinement_limiter_param of '{limiter}' must be a finite "
+            f"non-negative number (given: {param:g})"
+        )
+
+    return float(param)
+
+
 # ------------------------------------------------------------------------------
 
 
@@ -729,6 +795,8 @@ def checker(func):
             "riemann",
             "mhd_timestepper",
             "refinement_order",
+            "refinement_limiter",
+            "refinement_limiter_param",
         ]
 
         kwargs = deepcopy(kwargs_in)  # local copy - dictionaries are weird
@@ -831,6 +899,8 @@ def checker(func):
         kwargs["model_options"] = check_model_options(**kwargs)
 
         kwargs["refinement_order"] = check_refinement_operator(**kwargs)
+        kwargs["refinement_limiter"] = check_refinement_limiter(**kwargs)
+        kwargs["refinement_limiter_param"] = check_refinement_limiter_param(**kwargs)
 
         return func(simulation_object, **kwargs)
 
@@ -1088,6 +1158,12 @@ class Simulation:
         * **smallest_patch_size** (``int`` or ``tuple``), minimum number of cells in a patch in each direction
           This parameter cannot be smaller than the number of field ghost nodes
         * **largest_patch_size** (``int`` or ``tuple``), maximum size of a patch in each direction
+        * **refinement_limiter** (``str``), {"none" (default), "mc_gate", "ao5z"}, slope limiter of the field
+          refinement (prolongation) onto new, regridded and ghost fine cells. "none" is the unlimited linear
+          refinement. In an MHD run it applies to the density, momentum, total energy and magnetic field; in a
+          hybrid run to the magnetic field only.
+        * **refinement_limiter_param** (``float``), default=None, parameter of `refinement_limiter`, accepted by
+          "mc_gate" only: the relative variation (default 0.06) below which the slope is left unlimited.
 
 
 

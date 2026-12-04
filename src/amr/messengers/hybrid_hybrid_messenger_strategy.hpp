@@ -786,6 +786,8 @@ namespace amr
         // Particle refine operators (interior / level-ghost) are NOT touched.
         void makeRefineOperators_(RefinementConfig const& config)
         {
+            checkLimiterFitsGhostWidth(config.limiter, GridLayoutT::options.field_ghost_width);
+
             auto fieldKernel = [&] {
                 return std::make_shared<KernelFieldRefineOperator<GridLayoutT, GridT>>(
                     makeRefineKernel<GridLayoutT, GridT>(config.order));
@@ -794,9 +796,11 @@ namespace amr
                 return std::make_shared<KernelVecFieldRefineOperator<VectorFieldDataT>>(
                     makeRefineKernel<GridLayoutT, GridT>(config.order));
             };
+            // In the hybrid model the refinement limiter applies to B only (along the dual,
+            // transverse directions of each component); the other operators stay unlimited.
             auto magKernel = [&] {
                 return std::make_shared<KernelVecFieldRefineOperator<VectorFieldDataT>>(
-                    makeMagneticRefineKernel<GridLayoutT, GridT>(config.order));
+                    makeMagneticRefineKernel<GridLayoutT, GridT>(config.order, config.limiter));
             };
 
             fieldRefineOp_  = fieldKernel();
