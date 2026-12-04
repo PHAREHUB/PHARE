@@ -155,7 +155,7 @@ Ghost width follows the reconstruction
    4 for ``WENOZ`` and ``MP5``); a module of width ``g`` compiles only the schemes that need
    exactly ``g``, checked at compile time
    (:src:`src/core/utilities/ghost_width_calculator.hpp#L48-L67`,
-   :src:`src/core/numerics/godunov_fluxes/godunov_fluxes.hpp#L82-L83`).
+   :src:`src/core/numerics/godunov_fluxes/godunov_fluxes.hpp#L83-L84`).
 
 What the solver does not do
    No density or pressure floor (clamp commented out,
