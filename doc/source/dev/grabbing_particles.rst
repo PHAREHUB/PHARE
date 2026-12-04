@@ -54,13 +54,14 @@ The mechanism
 * **Push 2 only** (the real push): leavers in a neighbour's cells go to the
   patch ghost array, all leavers leave the domain array
   (``IonUpdater::updateAndDepositAll_``,
-  :src:`src/core/numerics/ion_updater/ion_updater.hpp#L258-L289`).
-* Domain and patch ghost particles are deposited (L306-L309); density and flux
-  are then summed over patch borders (:doc:`/dev/moments`).
+  :src:`src/core/numerics/ion_updater/ion_updater.hpp#L260-L291`).
+* Domain and patch ghost particles are deposited
+  (:src:`src/core/numerics/ion_updater/ion_updater.hpp#L308-L311`); density and
+  E-edge flux are then summed over patch borders (:doc:`/dev/moments`).
 * ``fillIonGhostParticles`` runs the grab schedule, then clears every patch
-  ghost array (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L375-L383`).
+  ghost array (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L397-L405`).
 * Push 1 also exchanges moments (border sums, level ghosts) but **no particles**
-  (:src:`src/amr/solvers/solver_ppc.hpp#L620-L664`).
+  (:src:`src/amr/solvers/solver_ppc.hpp#L621-L666`).
 * The receiving patch does not deposit the particle in this step: A already did.
 
 The tricks
@@ -71,7 +72,7 @@ Deposit before handing over
 
 **Problem.** A crossing particle must be counted once, though it changes owner.
 **Fix.** A deposits it from its patch ghost array; the border sum adds that to
-B's copy of the shared nodes (:src:`src/core/numerics/ion_updater/ion_updater.hpp#L306-L309`).
+B's copy of the shared nodes (:src:`src/core/numerics/ion_updater/ion_updater.hpp#L308-L311`).
 
 The exchange region
 ^^^^^^^^^^^^^^^^^^^
@@ -81,7 +82,7 @@ The exchange region
 (``ParticleDomainFromGhostFillPattern``,
 :src:`src/amr/data/particles/particles_variable_fill_pattern.hpp#L80-L90`);
 copy (same rank) or pack/unpack (other rank) from A's patch ghosts into B's domain
-(:src:`src/amr/data/particles/particles_data.hpp#L709-L793`). :pr:`1334`.
+(:src:`src/amr/data/particles/particles_data.hpp#L710-L794`). :pr:`1334`.
 
 One owner per cell
 ^^^^^^^^^^^^^^^^^^
@@ -89,15 +90,15 @@ One owner per cell
 **Problem.** SAMRAI can make same-level patches overlap: particles would be pushed
 and deposited twice.
 **Fix.** A cell belongs to the covering patch with the smallest global id
-(``makeNonOwnedBoxes``, :src:`src/amr/resources_manager/amr_utils.hpp#L246-L280`);
+(``makeNonOwnedBoxes``, :src:`src/amr/resources_manager/amr_utils.hpp#L256-L290`);
 after the grab each patch drops particles in cells it does not own
-(:src:`src/amr/solvers/solver_ppc.hpp#L651-L656`). :pr:`1334`.
+(:src:`src/amr/solvers/solver_ppc.hpp#L653-L658`). :pr:`1334`.
 
 Periodic neighbours
 ^^^^^^^^^^^^^^^^^^^
 
 SAMRAI gives the exchange a shift by the domain size; the particle cell index is
-shifted by it (:src:`src/amr/data/particles/particles_data.hpp#L713-L730`).
+shifted by it (:src:`src/amr/data/particles/particles_data.hpp#L714-L731`).
 
 How far a particle can move
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -107,13 +108,13 @@ How far a particle can move
 in a half push (:src:`src/core/numerics/pusher/boris.hpp#L157-L172`): at most
 about 2 cells forward, 3 backward. The message is only in ``.log/<rank>.out``.
 Cell maps cover that margin (``particleMapMargin``,
-:src:`src/core/data/grid/gridlayout.hpp#L59-L68`). :pr:`1592`.
+:src:`src/core/data/grid/gridlayout.hpp#L48-L57`). :pr:`1592`.
 
 .. admonition:: Known issue
    :class: note
 
    Same-level neighbours are searched with a width of 1 cell
-   (:src:`src/amr/resources_manager/amr_utils.hpp#L216-L220`) while the particle
+   (:src:`src/amr/resources_manager/amr_utils.hpp#L226-L230`) while the particle
    ghost width is 2 at orders 2-3: a neighbour touching the ghost box only at a
    corner can be missed, and a particle pushed there is erased. Fix proposed in
    :pr:`1593` (corner neighbour search).
