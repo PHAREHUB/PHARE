@@ -47,7 +47,7 @@ file (for example ``~/.bashrc``) to keep it.
 
    python3 -c "from pyphare import cpp; print(cpp.built_simulator_ids())"
 
-You should see a list like ``['1_1_2', '1_1_3', '1_2_2', ...]``. If it prints
+You should see a list like ``['1_1', '1_2', '1_3', ...]``. If it prints
 ``None``, Python does not find the build folder: check ``PYTHONPATH``. Now go to
 :doc:`first_simulation`.
 
@@ -57,10 +57,12 @@ What the build makes
 
 For speed, PHARE compiles a separate version of its core for each combination
 of a few settings that must be known at compile time: the number of dimensions,
-and, for hybrid runs, the interpolation order and the number of particles a
-particle is split into when it enters a finer mesh level; for :term:`MHD`
-runs, the numerical scheme (reconstruction, slope limiter, Riemann solver,
-Hall term).
+and, for hybrid runs, the interpolation order; for :term:`MHD`
+runs, the number of ghost cells the reconstruction needs (2 for ``Constant``,
+``Linear`` and ``WENO3``, 4 for ``WENOZ`` and ``MP5``).
+The number of particles a particle is split into when it enters a finer mesh
+level, the MHD reconstruction and slope limiter, the Riemann solver and the
+Hall term are chosen at run time.
 Each combination is one line of ``PHARE/res/sim/all.txt`` and one Python
 module in ``build/pybindlibs``. When you run a script, PHARE reads your
 ``Simulation`` settings and loads the matching module:
@@ -72,15 +74,16 @@ module in ``build/pybindlibs``. When you run a script, PHARE reads your
    * - Line in ``all.txt``
      - Module built
      - Loaded by a run with
-   * - ``1,1,2``
-     - ``cpp_1_1_2``
-     - 1D hybrid, ``interp_order=1``, ``refined_particle_nbr=2``
-   * - ``2,1,4``
-     - ``cpp_2_1_4``
-     - 2D hybrid, ``interp_order=1``, ``refined_particle_nbr=4``
-   * - ``1,Linear,VanLeer,Rusanov,false``
-     - ``cpp_1_Linear_VanLeer_Rusanov_false``
-     - 1D MHD with that scheme, no Hall term
+   * - ``1,1``
+     - ``cpp_1_1``
+     - 1D hybrid, ``interp_order=1``, any allowed ``refined_particle_nbr``
+   * - ``2,1``
+     - ``cpp_2_1``
+     - 2D hybrid, ``interp_order=1``, any allowed ``refined_particle_nbr``
+   * - ``1,mhd2``
+     - ``cpp_1_mhd2``
+     - 1D MHD with ``Constant``, ``Linear`` or ``WENO3``, any limiter and
+       Riemann solver, with or without the Hall term
 
 The default list covers 1D, 2D and 3D, and every combination used by PHARE's
 tests.
@@ -92,7 +95,7 @@ To build faster, or to add a combination, give your own file:
    cmake -S PHARE -B build -DCMAKE_BUILD_TYPE=Release -Dtest=OFF \
          -DPHARE_PERMUTATIONS=/path/to/my_list.txt
 
-For example, a file with the single line ``1,1,2`` builds only what
+For example, a file with the single line ``1,1`` builds only what
 :doc:`first_simulation` needs: on a 12-core workstation this build takes
 about 2 minutes with ``-j 8``, SAMRAI included.
 
@@ -153,11 +156,13 @@ A debug build, to run PHARE in a debugger:
 Common mistakes
 ---------------
 
-* ``ModuleNotFoundError: No module named 'pybindlibs.cpp_3_1_7'``, followed by
-  ``This run needs the build permutation``, the line ``3,1,7`` and the list of
+* ``ModuleNotFoundError: No module named 'pybindlibs.cpp_2_mhd2'``, followed by
+  ``This run needs the build permutation``, the line ``2,mhd2`` and the list of
   what is built
-  — your script asks for a combination your build does not have. Either change
-  your settings to one in the list, or add the line (here ``3,1,7``) to your
+  — your script asks for a combination your build does not have (here a 2D MHD
+  run with ``Constant``, ``Linear`` or ``WENO3``, with a combinations file that
+  lists only ``2,mhd4``). Either change
+  your settings to one in the list, or add the line (here ``2,mhd2``) to your
   combinations file and rebuild.
 * ``ModuleNotFoundError: No module named 'pybindlibs'`` — Python does not find
   the build folder. Add it to ``PYTHONPATH``.

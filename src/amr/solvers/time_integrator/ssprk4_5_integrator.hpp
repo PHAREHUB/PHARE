@@ -11,7 +11,7 @@
 
 namespace PHARE::solver
 {
-template<typename FVMethodStrategy, typename MHDModel,
+template<typename FVMethodStrategies, typename MHDModel,
          typename MessengerT = amr::MHDMessenger<MHDModel>>
 class SSPRK4_5Integrator : public BaseMHDTimestepper<MHDModel, MessengerT>
 {
@@ -152,8 +152,8 @@ private:
     static constexpr double c3_{w21_ * c2_ + w22_}; // state3
     static constexpr double c4_{w31_ * c3_ + w32_}; // state4
 
-    Euler<FVMethodStrategy, MHDModel> euler_;
-    ComputeFluxes<FVMethodStrategy, MHDModel> compute_fluxes_;
+    Euler<FVMethodStrategies, MHDModel> euler_;
+    ComputeFluxes<FVMethodStrategies, MHDModel> compute_fluxes_;
     EulerUsingComputedFlux<MHDModel> euler_using_butcher_fluxes_;
 };
 

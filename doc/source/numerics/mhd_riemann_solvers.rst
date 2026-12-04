@@ -272,10 +272,11 @@ How to choose
 
 * The solver sets the *diffusion*: in the run above ``Rusanov`` smears the contact most,
   ``HLLD`` least.
-* ``HLL`` and ``HLLD`` are built in 1D with ``Constant`` reconstruction only in the default
-  list of compiled modules (:doc:`mhd_finite_volume`).
-* No test of the repository checks the result of ``HLL`` or ``HLLD``: they are only
-  compiled (:doc:`/validation/mhd`). Every test deck uses ``Rusanov``.
+* The solver is chosen at run time: every compiled module runs ``Rusanov``, ``HLL`` and
+  ``HLLD`` (:doc:`mhd_finite_volume`).
+* No test of the repository checks the result of ``HLL`` or ``HLLD``: a test only runs each
+  of them a few steps with every built 1D reconstruction (:doc:`/validation/mhd`). Every
+  physics test deck uses ``Rusanov``.
 
 .. seealso::
    :doc:`mhd_reconstruction`, :doc:`mhd_time_integration`, :doc:`mhd_finite_volume`.

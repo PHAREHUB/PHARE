@@ -3,6 +3,9 @@
 
 
 #include "amr/data/particles/refine/particles_data_split.hpp"
+#include "amr/data/particles/refine/refined_particle_counts.hpp"
+
+#include "core/utilities/meta/constexprifier.hpp"
 
 #include "python3/pybind_def.hpp"
 
@@ -54,24 +57,29 @@ void assertParticlePyArraySizes(PyArrayTuple const& py_particles)
            or (vDims == 2 and shape_nd(v) * shape_nd(v, 1) == n_weight * 3));
 }
 
-template<typename Splitter>
-pyarray_particles_t splitPyArrayParticles(pyarray_particles_crt const& py_particles)
+template<std::size_t dim, std::size_t interp_order>
+pyarray_particles_t splitPyArrayParticles(pyarray_particles_crt const& py_particles,
+                                          std::size_t const nbRefinedPart)
 {
-    constexpr auto dim           = Splitter::dimension;
-    constexpr auto interp_order  = Splitter::interp_order;
-    constexpr auto nbRefinedPart = Splitter::nbRefinedPart;
-
     PHARE_DEBUG_DO(assertParticlePyArraySizes<dim>(py_particles));
 
-    auto particlesInView  = contiguousViewFrom<dim>(py_particles);
-    auto particlesOut     = makePyArrayTuple<dim>(particlesInView.size() * nbRefinedPart);
-    auto particlesOutView = contiguousViewFrom<dim>(particlesOut);
+    auto particlesInView = contiguousViewFrom<dim>(py_particles);
+    pyarray_particles_t particlesOut;
 
-    Splitter splitter;
+    core::Constexprifier{amr::RefinedParticleCount<dim, interp_order>{nbRefinedPart}}(
+        [&]<std::size_t N>() {
+            using Splitter = amr::Splitter<core::DimConst<dim>, core::InterpConst<interp_order>,
+                                           core::RefinedParticlesConst<N>>;
 
-    for (std::size_t i = 0; i < particlesInView.size(); i++)
-        splitter(amr::toFineGrid<interp_order>(std::copy(particlesInView[i])), particlesOutView,
-                 i * nbRefinedPart);
+            particlesOut          = makePyArrayTuple<dim>(particlesInView.size() * N);
+            auto particlesOutView = contiguousViewFrom<dim>(particlesOut);
+
+            Splitter splitter;
+
+            for (std::size_t i = 0; i < particlesInView.size(); i++)
+                splitter(amr::toFineGrid<interp_order>(std::copy(particlesInView[i])),
+                         particlesOutView, i * N);
+        });
 
     return particlesOut;
 }

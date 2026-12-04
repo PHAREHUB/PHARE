@@ -149,20 +149,22 @@ Options
   WENO: weighted essentially non-oscillatory; MP5: fifth-order monotonicity-preserving. The
   scheme is second order at best whatever the reconstruction (see `Order of the scheme`_): a
   wider reconstruction lowers the numerical diffusion, not the order. Ghost layers: 2 for
-  ``Constant``, 4 for the others. No default: must be given. Details:
-  :doc:`mhd_reconstruction`.
+  ``Constant``, ``Linear`` and ``WENO3``, 4 for ``WENOZ`` and ``MP5``. Chosen at run time among
+  the reconstructions of the build's ghost width (:ref:`below <which-combinations>`). No default:
+  must be given. Details: :doc:`mhd_reconstruction`.
 * ``limiter``: ``"None"``, ``"VanLeer"``, ``"MinMod"``. Only ``Linear`` uses a limiter, and it
   needs one: ``VanLeer`` or ``MinMod``. All other reconstructions need ``"None"``. No default:
-  must be given. ``MinMod`` is more diffusive than ``VanLeer``.
+  must be given, any other pair stops ``Simulation(...)``. Chosen at run time. ``MinMod`` is
+  more diffusive than ``VanLeer``.
 * ``riemann``: ``"Rusanov"``, ``"HLL"``, ``"HLLD"``. ``Rusanov`` uses one wave speed (the
   fastest) and is the most diffusive. ``HLL`` (a two-wave approximate solver) uses the
   fastest left- and right-going speeds. ``HLLD`` (HLL with intermediate discontinuities) also
   resolves the Alfvén and contact waves, so it is the least diffusive. The wave speeds are
-  fast-magnetosonic only, without the whistler speed. No default: must be given. Details:
-  :doc:`mhd_riemann_solvers`.
+  fast-magnetosonic only, without the whistler speed. No default: must be given. Chosen at
+  run time: any build runs each of the three. Details: :doc:`mhd_riemann_solvers`.
 * ``hall``: ``True`` or ``False``. Adds the Hall term :math:`\mathbf{J}\times\mathbf{B}/\rho` to
   the electric field (Hall MHD; :math:`\rho = n` in PHARE units). Its whistler waves make the
-  time step scale like :math:`\Delta x^2`.
+  time step scale like :math:`\Delta x^2`. Chosen at run time: any build runs with or without it.
 * ``gamma``: number > 1. Adiabatic index. Default 5/3.
 * ``eta``: number ≥ 0. Resistivity :math:`\eta`. Default 0.
 * ``nu``: number ≥ 0. Hyper-resistivity :math:`\nu`. Default 0. Requires ``hall=True``.
@@ -170,8 +172,8 @@ Options
   :math:`\nu\,\Delta x^2\,(|\mathbf{B}|/\rho + 1)` with :math:`\Delta x` the smallest cell
   size, so the dissipation follows the grid. Default ``"constant"``.
 
-``reconstruction``, ``limiter`` and ``riemann`` are written exactly as above
-(case-sensitive). ``mhd_timestepper`` is described on :doc:`mhd_time_integration`.
+``reconstruction``, ``limiter`` and ``riemann`` accept any letter case.
+``mhd_timestepper`` is described on :doc:`mhd_time_integration`.
 
 Order of the scheme
 -------------------
@@ -179,7 +181,7 @@ Order of the scheme
 **PHARE's MHD scheme is second order at best, in 1D, 2D and 3D.** The reason, in one line:
 the stored cell values are used as if they were point values, and each face gets one flux
 value, so the scheme cannot be better than second order whatever the reconstruction
-(:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L66`,
+(:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L91-L97`,
 :src:`src/core/numerics/godunov_fluxes/godunov_fluxes.hpp#L106-L146`). This is an argument from the
 code. The only measurement above one dimension is the 2D AMR convergence tests, which accept
 orders between 1.70 and 2.25 (:doc:`/validation/mhd`).
@@ -208,14 +210,15 @@ Only what the tests and measurements of this documentation support:
   ``Linear`` + ``VanLeer`` smears the contact over 7 cells, ``Constant`` + ``Rusanov`` over
   45 (:doc:`mhd_riemann_solvers`).
 * **Less diffusion for the same reconstruction.** ``HLLD`` smears the contact about half as
-  much as ``Rusanov`` on that test; it is built in 1D with ``Constant`` only in the default
-  list (:ref:`below <which-combinations>`).
+  much as ``Rusanov`` on that test; every built reconstruction runs it
+  (:ref:`below <which-combinations>`).
 * **Smooth flows.** ``WENOZ`` or ``MP5`` give the smallest left–right difference on a
   smooth profile (:doc:`mhd_reconstruction`); pair them with ``TVDRK3`` or ``SSPRK4_5``
   (a recommendation of the literature for WENO-Z; PHARE does not enforce it; the tests that use ``WENOZ``
   do so).
-* **Cost.** Ghost layers: 2 for ``Constant``, 4 for the others. Flux computations per
-  step: 1, 2, 3, 5 for ``Euler``, ``TVDRK2``, ``TVDRK3``, ``SSPRK4_5``.
+* **Cost.** Ghost layers: 2 for ``Constant``, ``Linear`` and ``WENO3``, 4 for ``WENOZ`` and
+  ``MP5``. Flux computations per step: 1, 2, 3, 5 for ``Euler``, ``TVDRK2``, ``TVDRK3``,
+  ``SSPRK4_5``.
 * **Hall.** With ``hall=True`` the step must follow the whistler limit, :math:`\Delta t\propto\Delta x^2`
   (:doc:`mhd_time_integration`). Without hyper-resistivity (``nu=0``) use ``TVDRK3`` or
   ``SSPRK4_5``: ``Euler`` and ``TVDRK2`` are unstable at the grid scale whatever the step.
@@ -251,18 +254,20 @@ Extra terms
 Which combinations exist
 ------------------------
 
-``reconstruction``, ``limiter``, ``riemann``, ``hall`` and the dimension are fixed when
-PHARE is compiled: each combination is a separate compiled module. The list built by
-default is in :src:`res/sim/all.txt`; among others it contains, in 1D, 2D and 3D,
-``Linear`` + ``VanLeer`` + ``Rusanov`` and ``WENOZ`` + ``None`` + ``Rusanov``. ``HLL`` and
-``HLLD`` are built in 1D only, with ``Constant``.
+The dimension and the number of ghost layers the reconstruction needs (2 for ``Constant``,
+``Linear`` and ``WENO3``, 4 for ``WENOZ`` and ``MP5``) are fixed when PHARE is compiled: each
+combination is a separate compiled
+module. ``reconstruction``, ``limiter``, ``riemann``, ``hall``, ``eta``, ``nu`` and the
+integrator are chosen at run time: a module runs every reconstruction of its ghost width,
+each Riemann solver, with or without the Hall term. The list built by default is in
+:src:`res/sim/all.txt`: widths 2 and 4 in 1D, 2D and 3D.
 
-If you ask for a combination that was not built, the run stops at start-up with a
-message like::
+If you ask for a combination that was not built (with your own list of combinations), the
+run stops at start-up with a message like::
 
-   No module named 'pybindlibs.cpp_2_MP5_None_HLLD_false'.
+   No module named 'pybindlibs.cpp_2_mhd2'.
    This run needs the build permutation
-       2,MP5,None,HLLD,false
+       2,mhd2
    Add it to a res/sim permutation file (res/sim/all.txt) and rebuild.
 
 followed by the list of combinations that are built. Add the printed line to the file
@@ -271,10 +276,9 @@ followed by the list of combinations that are built. Add the printed line to the
 Common mistakes
 ---------------
 
-* **A limiter with a non-linear reconstruction, or no limiter with** ``Linear`` — the
-  combination cannot be compiled — use ``"None"`` except with ``Linear``.
-* **Wrong case, for example** ``"weno3"`` — "No module named ..." at start-up — use the
-  exact names above.
+* **A limiter with a non-linear reconstruction, or no limiter with** ``Linear`` — a
+  ``ValueError`` from ``Simulation(...)`` listing the valid pairs — use ``"None"`` except
+  with ``Linear``.
 * **Setting** ``hyper_resistivity`` **in an MHD run** — no effect on MHD — that option is the
   hybrid one; MHD uses ``nu``.
 * ``nu > 0`` **without** ``hall=True`` — the run stops with
