@@ -105,7 +105,7 @@ class DiagnosticsTest(unittest.TestCase):
         time. VTKHDF keeps the full double (PHARE_DIAG_DOUBLES builds), so the drift would show
         at once; phareh5 keeps 10 decimals, which hide it here, so for phareh5 this checks the
         labels reach the file."""
-        import h5py  # see doc/conventions.md section 2.1.1
+        import h5py  # see doc/source/dev/conventions.rst
 
         nbr = simArgs["time_step_nbr"]
         requested = [round(i * 0.001, 3) for i in range(nbr + 1)]  # as typed: 0.009
