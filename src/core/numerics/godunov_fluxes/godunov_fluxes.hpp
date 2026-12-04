@@ -245,8 +245,9 @@ private:
         // face pass of one contiguous line (last dimension) starting at face f0, from the upper
         // values of its left cells (up) and the lower values of its right cells (lw). Every array
         // is read and written through a pointer to the line start, so consecutive faces are
-        // consecutive elements whatever each array's shape; the Riemann solver is copied so the
-        // per-face state it keeps in members (vt, uct_coefs) lives in registers.
+        // consecutive elements whatever each array's shape. The Riemann solver is built in each
+        // iteration: the per-face state it keeps in members (vt, uct_coefs) lives in registers and
+        // no state crosses iterations, as PHARE_VECTORIZE_IVDEP promises.
         auto const& Bn = state.B[static_cast<Component>(direction)];
         auto const ct  = [&]() {
             if constexpr (direction == Direction::X)
@@ -282,8 +283,6 @@ private:
             double* dLp                = &dL(f0);
             double* dRp                = &dR(f0);
 
-            auto riemann = riemann_;
-
             auto state_at = [&](double const* p, int k) PHARE_LAMBDA_ALWAYS_INLINE {
                 auto const B = [&]() -> PerIndexVector<double> {
                     if constexpr (direction == Direction::X)
@@ -301,7 +300,7 @@ private:
             constexpr bool storeY = dimension < 3 || direction != Direction::Y;
             constexpr bool storeZ = dimension < 3 || direction != Direction::Z;
 
-            auto store = [&](int k, auto const& F) PHARE_LAMBDA_ALWAYS_INLINE {
+            auto store = [&](int k, auto const& riemann, auto const& F) PHARE_LAMBDA_ALWAYS_INLINE {
                 fRho[k] = F.rho;
                 fVx[k]  = F.V.x;
                 fVy[k]  = F.V.y;
@@ -322,13 +321,15 @@ private:
             PHARE_VECTORIZE_IVDEP
             for (int k = 0; k < nf; ++k)
             {
-                auto uL = state_at(up, k);
-                auto uR = state_at(lw, k);
+                auto riemann = riemann_;
+                auto uL      = state_at(up, k);
+                auto uR      = state_at(lw, k);
 
                 auto const fL = equations_.template compute<direction>(uL);
                 auto const fR = equations_.template compute<direction>(uR);
 
-                store(k, riemann.template solve<direction>(uL, uR, fL, fR));
+                auto const F = riemann.template solve<direction>(uL, uR, fL, fR);
+                store(k, riemann, F);
             }
         };
 
