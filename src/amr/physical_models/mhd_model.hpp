@@ -9,6 +9,7 @@
 
 #include "amr/messengers/mhd_messenger_info.hpp"
 #include "amr/physical_models/external_field_manager.hpp"
+#include "amr/physical_models/models.hpp"
 #include "amr/physical_models/physical_model.hpp"
 #include "amr/resources_manager/resources_manager.hpp"
 
@@ -155,12 +156,8 @@ public:
 template<typename GridLayoutT, typename VecFieldT, typename AMR_Types, typename Grid_t>
 void MHDModel<GridLayoutT, VecFieldT, AMR_Types, Grid_t>::initialize(level_t& level)
 {
-    auto& rm = *(this->resourcesManager);
-    for (auto& patch : rm.enumerate(level, *this))
-    {
-        auto layout = amr::layoutFromPatch<GridLayoutT>(*patch);
-        state.initialize(layout);
-    }
+    amr::onLevel(amr::make_model_level_accessor(level, *this, *this),
+                 [&](auto& view) { state.initialize(view.layout); });
 }
 
 template<typename GridLayoutT, typename VecFieldT, typename AMR_Types, typename Grid_t>
