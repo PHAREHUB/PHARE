@@ -209,16 +209,6 @@ class RoutingTest(LegacyEnv, unittest.TestCase):
         with self.assertRaisesRegex(FileNotFoundError, "EM_B"):
             Run(vtk).GetMHDrho(0.1)
 
-    def test_empty_vtkhdf_file_raises_its_format_error(self):
-        _, vtk = _dirs("2d_tagged")
-        from pyphare.pharesee.amr.errors import FormatError
-        from pyphare.pharesee.amr.io import open_backend
-        from pyphare.pharesee.amr.io.files import find_quantity_file
-
-        path = find_quantity_file(vtk, "ions_momentum_tensor")
-        with self.assertRaisesRegex(FormatError, "does not write momentum_tensor"):
-            open_backend(path)
-
 
 # ============================================================================ getters
 
@@ -267,8 +257,7 @@ class GettersTest(LegacyEnv, unittest.TestCase):
                     self.assertEqual(rv.GetMass(pop), rl.GetMass(pop))
                     self.assertEqual(rv.GetCharge(pop), rl.GetCharge(pop))
                 vt, lt = rv.all_times(), rl.all_times()
-                written = set(lt) - {"tags", "ions_momentum_tensor"} - {
-                    f"ions_pop_{p}_momentum_tensor" for p in POPS}
+                written = set(lt) - {"tags"}
                 self.assertEqual(set(vt), written)
                 for k in written:
                     np.testing.assert_array_equal(vt[k], np.sort(lt[k]))
