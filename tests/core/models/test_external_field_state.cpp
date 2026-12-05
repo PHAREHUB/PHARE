@@ -1,10 +1,15 @@
+#include "core/data/field/field.hpp"
+#include "core/data/tensorfield/tensorfield.hpp"
 #include "core/models/external_field_state.hpp"
+#include "core/models/quantities/mhd_quantities.hpp"
 
 #include "tests/core/data/vecfield/test_vecfield_fixtures_mhd.hpp"
 
-#include "gtest/gtest.h"
+#include <gtest/gtest.h>
 
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 using namespace PHARE::core;
 

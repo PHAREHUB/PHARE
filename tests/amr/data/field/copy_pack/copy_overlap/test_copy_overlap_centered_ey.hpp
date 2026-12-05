@@ -1,15 +1,25 @@
 #ifndef PHARE_TEST_COPY_OVERLAP_CENTERED_EY_HPP
 #define PHARE_TEST_COPY_OVERLAP_CENTERED_EY_HPP
 
-#include "phare_mpi.hpp"
+#include "core/data/grid/gridlayoutdefs.hpp"
 
+#include "phare_mpi.hpp" // IWYU pragma: keep
 
-#include <SAMRAI/pdat/NodeDataFactory.h>
+#include "amr/data/field/field_overlap.hpp"
+
+#include "tests/amr/data/field/copy_pack/field_data_test_param.hpp"
+
+#include <SAMRAI/hier/Box.h>
+#include <SAMRAI/hier/BoxGeometry.h>
+#include <SAMRAI/hier/Transformation.h>
 #include <SAMRAI/pdat/NodeGeometry.h>
+#include <SAMRAI/pdat/NodeOverlap.h>
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
-#include "field_data_test_param.hpp"
+#include <array>
+#include <memory>
 
 using testing::Eq;
 

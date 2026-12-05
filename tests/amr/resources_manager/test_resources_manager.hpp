@@ -1,21 +1,29 @@
 #ifndef PHARE_TESTS_AMR_TOOLS_RESSOURCE_RESSOURCE_TEST_1D_HPP
 #define PHARE_TESTS_AMR_TOOLS_RESSOURCE_RESSOURCE_TEST_1D_HPP
 
-#include "phare_core.hpp"
-#include "simulator/simulator_def.hpp"
-
 #include "core/data/grid/grid.hpp"
 #include "core/data/ndarray/ndarray_vector.hpp"
+#include "core/models/quantities/hybrid_quantities.hpp"
+#include "phare_core.hpp"
+
+#include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "amr/resources_manager/resources_manager.hpp"
 
-#include "test_resources_manager_basic_hierarchy.hpp"
+#include "simulator/simulator_def.hpp"
 
 #include "input_config.h"
+#include "tests/amr/resources_manager/test_resources_manager_basic_hierarchy.hpp"
 
-#include "gtest/gtest.h"
+#include <SAMRAI/hier/PatchHierarchy.h>
+#include <SAMRAI/hier/PatchLevel.h>
 
+#include <gtest/gtest.h>
+
+#include <cstddef>
 #include <memory>
+#include <string>
+#include <tuple>
 
 using namespace PHARE::core;
 using namespace PHARE::amr;

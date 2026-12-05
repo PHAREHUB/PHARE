@@ -1,20 +1,35 @@
-#include "core/models/external_field_updater_factory.hpp"
-#include "core/models/external_field_updater_defs.hpp"
-#include "core/models/external_field_updater_dipole.hpp"
-#include "core/models/external_field_updater_user_defined.hpp"
-
 #include "initializer/data_provider.hpp"
 
+#include "core/data/field/field.hpp"
+#include "core/data/tensorfield/tensorfield.hpp"
+#include "core/data/vecfield/vecfield_component.hpp"
+#include "core/models/external_field_updater.hpp"
+#include "core/models/external_field_updater_defs.hpp"
+#include "core/models/external_field_updater_dipole.hpp"
+#include "core/models/external_field_updater_factory.hpp"
+#include "core/models/external_field_updater_user_defined.hpp"
+#include "core/models/options/mhd_options_def.hpp"
+#include "core/utilities/meta/for_N.hpp"
+#include "core/utilities/point/point.hpp"
 #include "phare_core.hpp"
+
 #include "simulator/simulator_def.hpp"
 
 #include "tests/core/data/gridlayout/test_gridlayout.hpp"
 #include "tests/core/models/test_external_field_fixtures.hpp"
 
-#include "gtest/gtest.h"
+#include <dict.hpp>
 
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <functional>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 using namespace PHARE;
 using namespace PHARE::core;

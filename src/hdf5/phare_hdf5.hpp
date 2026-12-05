@@ -4,7 +4,9 @@
 
 #if PHARE_HAS_HIGHFIVE
 
-#include "highfive/H5Version.hpp"
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
+#include <highfive/H5Version.hpp>
 
 #ifndef HIGHFIVE_VERSION_STRING
 #pragma message("Highfive must be at least version 2.7.1")

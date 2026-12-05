@@ -1,14 +1,25 @@
-#include "amr/physical_models/external_field_manager.hpp"
-#include "core/models/external_field_updater_defs.hpp"
-
 #include "initializer/data_provider.hpp"
 
+#include "core/data/tensorfield/tensorfield.hpp"
+#include "core/data/vecfield/vecfield_component.hpp"
+#include "core/models/external_field_updater_defs.hpp"
+#include "core/models/options/mhd_options_def.hpp"
+#include "core/utilities/point/point.hpp"
 #include "phare_core.hpp"
+
+#include "amr/physical_models/external_field_manager.hpp"
+
 #include "simulator/simulator_def.hpp"
 
 #include "tests/core/models/test_external_field_fixtures.hpp"
 
-#include "gtest/gtest.h"
+#include <dict.hpp>
+
+#include <gtest/gtest.h>
+
+#include <initializer_list>
+#include <string>
+#include <vector>
 
 using namespace PHARE;
 using namespace PHARE::core;

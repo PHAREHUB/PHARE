@@ -1,9 +1,11 @@
 #include "core/numerics/riemann_solvers/mhd_speeds.hpp"
 
-#include "gtest/gtest.h"
+#include <gtest/gtest.h>
 
 #include <cmath>
+#include <initializer_list>
 #include <numbers>
+#include <string>
 
 using namespace PHARE::core;
 

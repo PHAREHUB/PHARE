@@ -1,15 +1,24 @@
 #ifndef HIGHFIVEDIAGNOSTICWRITER_HPP
 #define HIGHFIVEDIAGNOSTICWRITER_HPP
 
-#include <string>
-#include <algorithm>
-#include <unordered_map>
+#include "core/utilities/tuple.hpp"
 
 #include "mpi/mpi_utils.hpp"
 
+#include "hdf5/detail/h5/h5_file.hpp"
+
+#include "diagnostic/diagnostic_props.hpp"
 #include "diagnostic/diagnostic_writer.hpp"
 
-#include "hdf5/detail/h5/h5_file.hpp"
+#include <cassert>
+#include <cstddef>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 
 namespace PHARE::diagnostic::h5
@@ -32,17 +41,20 @@ public:
     virtual void createFiles(DiagnosticProperties& diagnostic) = 0;
 
     virtual void getDataSetInfo(DiagnosticProperties& diagnostic, std::size_t iLevel,
-                                std::string const& patchID, Attributes& patchAttributes) = 0;
+                                std::string const& patchID, Attributes& patchAttributes)
+        = 0;
 
     virtual void
     initDataSets(DiagnosticProperties& diagnostic,
                  std::unordered_map<std::size_t, std::vector<std::string>> const& patchIDs,
-                 Attributes& patchAttributes, std::size_t maxLevel) = 0;
+                 Attributes& patchAttributes, std::size_t maxLevel)
+        = 0;
 
     virtual void writeAttributes(
         DiagnosticProperties&, Attributes&,
         std::unordered_map<std::size_t, std::vector<std::pair<std::string, Attributes>>>&,
-        std::size_t maxLevel) = 0;
+        std::size_t maxLevel)
+        = 0;
     //------------------------------------------------------------------------
 
 

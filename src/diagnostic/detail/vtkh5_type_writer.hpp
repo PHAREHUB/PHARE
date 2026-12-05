@@ -2,34 +2,44 @@
 #define PHARE_DIAGNOSTIC_DETAIL_VTK_H5_TYPE_WRITER_HPP
 
 
-#include "core/logger.hpp"
-#include "core/utilities/meta/for_N.hpp"
-#include "core/utilities/array.hpp"
-#include "core/utilities/numeric.hpp"
-#include "core/utilities/env.hpp"
-#include "core/utilities/algorithm.hpp"
-#include "mpi/mpi_utils.hpp"
 #include "core/data/tensorfield/tensorfield.hpp"
+#include "core/logger.hpp"
+#include "core/utilities/algorithm.hpp"
+#include "core/utilities/array.hpp"
+#include "core/utilities/box/box.hpp"
+#include "core/utilities/env.hpp"
+#include "core/utilities/meta/for_N.hpp"
+#include "core/utilities/numeric.hpp"
 
-#include "amr/resources_manager/amr_utils.hpp"
-
-#include "diagnostic/diagnostic_writer.hpp"
+#include "mpi/mpi_utils.hpp"
+#include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "hdf5/detail/h5/h5_file.hpp"
 
+#include "amr/resources_manager/amr_utils.hpp"
+
+#include "diagnostic/diagnostic_doubles.hpp"
+#include "diagnostic/diagnostic_props.hpp"
+#include "diagnostic/diagnostic_writer.hpp"
+
+#include <highfive/H5Attribute.hpp>
+#include <highfive/H5DataSet.hpp>
+#include <highfive/H5DataSpace.hpp>
+#include <highfive/H5Group.hpp>
+#include <highfive/H5Selection.hpp>
+#include <highfive/highfive.hpp>
+
+#include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
-#include <vector>
-#include <utility>
-#include <algorithm>
 #include <unordered_map>
-
-#if !defined(PHARE_DIAG_DOUBLES)
-#error // PHARE_DIAG_DOUBLES not defined
-#endif
+#include <utility>
+#include <vector>
 
 
 namespace PHARE::diagnostic::vtkh5
@@ -137,7 +147,7 @@ struct HierarchyData
 template<typename Writer>
 class H5TypeWriter : public PHARE::diagnostic::TypeWriter
 {
-    using FloatType = std::conditional_t<PHARE_DIAG_DOUBLES, double, float>;
+    using FloatType = DiagnosticFloat_t;
     // on disk type of the Steps/ offsets, mandated by VTK: its own writer stores them as
     //  vtkIdType / H5T_STD_I64LE. In memory the counts stay std::size_t, which is what
     //  box.size() and HighFive getDimensions/select/resize give and take. Narrowing this
@@ -193,7 +203,6 @@ public:
 
 protected:
     class VTKFileInitializer;
-
     class VTKFileWriter;
 
 

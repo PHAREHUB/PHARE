@@ -1,9 +1,11 @@
 #ifndef PHARE_CORE_MODELS_EXTERNAL_FIELD_UPDATER_USER_DEFINED_HPP
 #define PHARE_CORE_MODELS_EXTERNAL_FIELD_UPDATER_USER_DEFINED_HPP
 
-#include "core/models/external_field_updater.hpp"
-#include "core/data/user/user_field_updater.hpp"
 #include "initializer/data_provider.hpp"
+
+#include "core/data/user/user_field_updater.hpp"
+#include "core/def.hpp"
+#include "core/models/external_field_updater.hpp"
 
 #include <array>
 #include <cstddef>
