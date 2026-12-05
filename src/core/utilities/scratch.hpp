@@ -3,86 +3,104 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <iterator>
 #include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace PHARE::core
 {
 namespace detail
 {
+    // Use this instead of a vector to easily make default init allocations.
     template<typename T>
-    struct ScratchBuffer
+    struct Buffer
     {
         std::unique_ptr<T[]> data;
-        std::size_t capacity = 0;
-        bool held            = false;
+        std::size_t capacity;
     };
-
-    template<typename T>
-    inline thread_local std::vector<ScratchBuffer<T>> scratch_pool;
 } // namespace detail
 
 
-// A temporary array, rather than static vectors per class or function: size values of T of
-// unspecified content, taken from this thread's pool of T buffers and given back by the
-// destructor. It takes the first free buffer big enough, otherwise grows the first free one. Nested
-// handles get distinct buffers. A pool buffer only grows, clean_scratch<T>() frees those not held.
+// Allows to request a temporary working space with the required size. Under the hood, it manages a
+// pool of reusable buffers to minimize repeated allocations/deallocations.
 template<typename T>
 class Scratch
 {
 public:
     explicit Scratch(std::size_t const size)
-        : size_{size}
+        : buffer_{take_(size)}
+        , size_{size}
     {
-        auto& pool = detail::scratch_pool<T>;
-
-        auto it = std::ranges::find_if(pool, [size](auto const& buffer) {
-            return !buffer.held && buffer.data && buffer.capacity >= size;
-        });
-        if (it == pool.end())
-            it = std::ranges::find(pool, false, &detail::ScratchBuffer<T>::held);
-        if (it == pool.end())
-            it = pool.emplace(it);
-
-        if (!it->data || it->capacity < size)
-        {
-            it->data.reset();
-            it->data     = std::make_unique_for_overwrite<T[]>(size);
-            it->capacity = size;
-        }
-
-        it->held = true;
-        data_    = it->data.get();
-        slot_    = static_cast<std::size_t>(std::distance(pool.begin(), it));
     }
 
-    ~Scratch() { detail::scratch_pool<T>[slot_].held = false; }
+    ~Scratch() { buffer_pool_.push_back(std::move(buffer_)); }
 
     Scratch(Scratch const&)            = delete;
     Scratch& operator=(Scratch const&) = delete;
 
-    T* data() { return data_; }
+    T* data() { return buffer_.data.get(); }
     std::size_t size() const { return size_; }
-    std::span<T> span() { return {data_, size_}; }
+    std::span<T> span() { return {buffer_.data.get(), size_}; }
+
+    static void clean() noexcept { buffer_pool_.clear(); }
+
+    // getters for tests
+    static std::size_t pool_size() noexcept { return buffer_pool_.size(); }
+    static std::size_t pool_capacity() noexcept { return buffer_pool_.capacity(); }
 
 private:
-    T* data_;
+    // hands the smallest free buffer whose capacity >= size if possible; otherwise the smallest
+    // free buffer (if any) is dropped and a new buffer
+    // of size values, left uninitialized for trivial types, is made.
+    static detail::Buffer<T> take_(std::size_t size);
+
+    // the buffer associated with the current Scratch's instanciation.
+    detail::Buffer<T> buffer_;
+    // the size requested at construction, that can differ from the buffer_'s capacity.
     std::size_t size_;
-    std::size_t slot_;
+    // this thread's buffer pool
+    static inline thread_local std::vector<detail::Buffer<T>> buffer_pool_;
 };
+
+
+template<typename T>
+detail::Buffer<T> Scratch<T>::take_(std::size_t size)
+{
+    auto bestFit = buffer_pool_.end();
+
+    // look for the smallest buffer bigger than the requested size
+    for (auto it = buffer_pool_.begin(); it != buffer_pool_.end(); ++it)
+        if (it->capacity >= size
+            && (bestFit == buffer_pool_.end() || it->capacity <= bestFit->capacity))
+            bestFit = it;
+
+    // if it exists, remove it from the pool and returns it
+    if (bestFit != buffer_pool_.end())
+    {
+        auto buffer = std::move(*bestFit);
+        buffer_pool_.erase(bestFit);
+        return buffer;
+    }
+
+    // no buffer fits, a new one is going to be returned
+    if (buffer_pool_.empty())
+        // make room for the newly created buffer when it will be brought back in the pool
+        buffer_pool_.reserve(buffer_pool_.capacity() + 1);
+    else
+        // all too small: the smallest is dropped and a new one is made
+        buffer_pool_.erase(
+            std::ranges::min_element(buffer_pool_, {}, &detail::Buffer<T>::capacity));
+
+    // no-fill allocation for efficiency.
+    return {std::make_unique_for_overwrite<T[]>(size), size};
+}
 
 
 template<typename... Ts>
 void clean_scratch() noexcept
 {
-    auto const clean = []<typename T>() {
-        for (auto& buffer : detail::scratch_pool<T>)
-            if (!buffer.held)
-                buffer = detail::ScratchBuffer<T>{};
-    };
-    (clean.template operator()<Ts>(), ...);
+    (Scratch<Ts>::clean(), ...);
 }
 
 } // namespace PHARE::core
