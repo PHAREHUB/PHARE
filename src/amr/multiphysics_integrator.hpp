@@ -368,8 +368,9 @@ namespace solver
                                     int const coarsestLevel, int const finestLevel) override
         {
             // handle samrai restarts / schedule creation
-            // allocation of patch datas which may not want to be saved to restart files will
-            // likely need to go here somehow https://github.com/PHAREHUB/PHARE/issues/664
+            // patch datas not saved to restart files are allocated here as on a new level, see
+            // ResourcesManager::excludeFromRestarts and
+            // https://github.com/PHAREHUB/PHARE/issues/664
             if (!restartInitialized_ and SamraiLifeCycle::getRestartManager()->isFromRestart())
             {
                 auto& messenger = getMessengerWithCoarser_(coarsestLevel);
@@ -377,12 +378,18 @@ namespace solver
                 {
                     messenger.registerLevel(hierarchy, ilvl);
 
-                    auto& model = getModel_(ilvl);
-                    auto level  = hierarchy->getPatchLevel(ilvl);
+                    auto& model          = getModel_(ilvl);
+                    auto& solver         = getSolver_(ilvl);
+                    auto& levelMessenger = getMessengerWithCoarser_(ilvl);
+
+                    auto level = hierarchy->getPatchLevel(ilvl);
                     for (auto& patch : *level)
                     {
                         load_balancer_manager_->allocate(*patch, restartTime_);
+                        // restored datas are already allocated
                         model.allocate(*patch, restartTime_);
+                        solver.allocate(model, *patch, restartTime_);
+                        levelMessenger.allocate(*patch, restartTime_);
                     }
 
                     model.initializeExternalField(*level, restartTime_);
