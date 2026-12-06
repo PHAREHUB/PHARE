@@ -16,7 +16,7 @@
 
 namespace
 {
-using Types_t = PHARE::solver::PHARE_Types<PHARE::pydata::resolve_simulator_options()>;
+using Types_t    = PHARE::solver::PHARE_Types<PHARE::pydata::resolve_simulator_options()>;
 using MHDModel_t = Types_t::MHD::Model_t;
 } // namespace
 

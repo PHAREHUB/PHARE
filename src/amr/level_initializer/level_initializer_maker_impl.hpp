@@ -1,9 +1,7 @@
 #ifndef PHARE_AMR_LEVEL_INITIALIZER_MAKER_IMPL_HPP
 #define PHARE_AMR_LEVEL_INITIALIZER_MAKER_IMPL_HPP
 
-#include "amr/level_initializer/hybrid_level_initializer.hpp"
 #include "amr/level_initializer/level_initializer_maker.hpp"
-#include "amr/level_initializer/mhd_level_initializer.hpp"
 
 #include <memory>
 #include <string>

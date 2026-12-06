@@ -6,13 +6,14 @@
 
 #include "phare_solver.hpp"
 
+#include "amr/level_initializer/hybrid_level_initializer.hpp"
 #include "amr/level_initializer/level_initializer_maker_impl.hpp"
 #include "amr/tagging/tagger_factory_impl.hpp"
 
 
 namespace
 {
-using Types_t = PHARE::solver::PHARE_Types<PHARE::pydata::resolve_simulator_options()>;
+using Types_t       = PHARE::solver::PHARE_Types<PHARE::pydata::resolve_simulator_options()>;
 using HybridModel_t = Types_t::Hybrid::Model_t;
 } // namespace
 

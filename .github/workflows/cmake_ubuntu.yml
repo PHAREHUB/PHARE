@@ -58,8 +58,8 @@ jobs:
     - name: Configure CMake
       run: |
         set -ex
-        export CC=gcc CXX=g++
-        [ "${{ matrix.cc }}" = "clang" ] && export CC=clang CXX=clang++
+        export CC=gcc CXX=g++ UNITY_MODULES=ON
+        [ "${{ matrix.cc }}" = "clang" ] && export CC=clang CXX=clang++ UNITY_MODULES=OFF
         . /.venv/bin/activate;
         mkdir -p build && cd build
         cmake .. -DCMAKE_VERBOSE_MAKEFILE:BOOL=ON --fresh \
@@ -68,6 +68,7 @@ jobs:
               -DCMAKE_C_COMPILER_LAUNCHER=ccache \
               -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
               -DPHARE_PYTEST_SIMULATORS=1 -DdevMode=ON -Dbench=ON \
+              -DunityModules=$UNITY_MODULES \
               -DCMAKE_CXX_FLAGS="-O3 -DPHARE_DIAG_DOUBLES=1" -Dphare_configurator=ON
 
     - name: Build

@@ -7,12 +7,13 @@
 #include "phare_solver.hpp"
 
 #include "amr/level_initializer/level_initializer_maker_impl.hpp"
+#include "amr/level_initializer/mhd_level_initializer.hpp"
 #include "amr/tagging/tagger_factory_impl.hpp"
 
 
 namespace
 {
-using Types_t = PHARE::solver::PHARE_Types<PHARE::pydata::resolve_simulator_options()>;
+using Types_t    = PHARE::solver::PHARE_Types<PHARE::pydata::resolve_simulator_options()>;
 using MHDModel_t = Types_t::MHD::Model_t;
 } // namespace
 

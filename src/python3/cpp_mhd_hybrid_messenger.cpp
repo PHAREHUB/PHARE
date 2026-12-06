@@ -6,12 +6,12 @@
 
 #include "phare_solver.hpp"
 
-#include "amr/messengers/messenger_maker_impl.hpp"
+#include "amr/messengers/mhd_hybrid_messenger_maker_impl.hpp"
 
 
 namespace
 {
-using Types_t    = PHARE::solver::PHARE_Types<PHARE::pydata::resolve_simulator_options()>;
+using Types_t       = PHARE::solver::PHARE_Types<PHARE::pydata::resolve_simulator_options()>;
 using HybridModel_t = Types_t::Hybrid::Model_t;
 using MHDHybridStrategy_t
     = PHARE::amr::MHDHybridMessengerStrategy<Types_t::MHD::Model_t, HybridModel_t>;

@@ -6,12 +6,12 @@
 
 #include "phare_solver.hpp"
 
-#include "amr/messengers/messenger_maker_impl.hpp"
+#include "amr/messengers/mhd_messenger_maker_impl.hpp"
 
 
 namespace
 {
-using Types_t    = PHARE::solver::PHARE_Types<PHARE::pydata::resolve_simulator_options()>;
+using Types_t       = PHARE::solver::PHARE_Types<PHARE::pydata::resolve_simulator_options()>;
 using MHDModel_t    = Types_t::MHD::Model_t;
 using MHDStrategy_t = PHARE::amr::MHDMessenger<MHDModel_t>;
 } // namespace

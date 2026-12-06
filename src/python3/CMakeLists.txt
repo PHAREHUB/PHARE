@@ -17,18 +17,22 @@ set(PHARE_HYBRID_UNITS
     cpp_hybrid_solver.cpp
     cpp_hybrid_messenger.cpp
     cpp_hybrid_level_setup.cpp
-    cpp_hybrid_diagnostics.cpp
     cpp_hybrid_bindings.cpp
 )
 set(PHARE_MHD_UNITS
     cpp_mhd_solver.cpp
     cpp_mhd_messenger.cpp
     cpp_mhd_level_setup.cpp
-    cpp_mhd_diagnostics.cpp
 )
+if(PHARE_HAS_HIGHFIVE)
+    list(APPEND PHARE_HYBRID_UNITS cpp_hybrid_diagnostics.cpp)
+    list(APPEND PHARE_MHD_UNITS cpp_mhd_diagnostics.cpp)
+endif()
 set(PHARE_COUPLED_UNITS
     cpp_mhd_hybrid_messenger.cpp
 )
+
+set(PHARE_PYBIND_MODULES cpp_etc)
 
 while(THIS_FILE)
     list(POP_FRONT THIS_FILE LINE)
@@ -81,6 +85,7 @@ while(THIS_FILE)
 
     string(REPLACE "," "_" OUT ${LINE})
     SET(MOD_STR "cpp_${OUT}")
+    list(APPEND PHARE_PYBIND_MODULES ${MOD_STR})
     list(JOIN LINE_LIST "," LINE) # semicolon separated list to csv
 
     pybind11_add_module(${MOD_STR} cpp_simulator.cpp)
@@ -111,6 +116,9 @@ while(THIS_FILE)
     set_property(TARGET ${MOD_STR} PROPERTY INTERPROCEDURAL_OPTIMIZATION ${PHARE_INTERPROCEDURAL_OPTIMIZATION})
     set_property(TARGET ${MOD_STR} APPEND_STRING PROPERTY LINK_FLAGS " ${PHARE_LINK_FLAGS}")
 endwhile()
+
+list(JOIN PHARE_PYBIND_MODULES "\n" PHARE_PYBIND_MODULES_TXT)
+file(WRITE "${CMAKE_BINARY_DIR}/pybindlibs/configured_modules.txt" "${PHARE_PYBIND_MODULES_TXT}\n")
 
 # cpp_etc == everything not simulator related!
 pybind11_add_module(cpp_etc cpp_etc.cpp)

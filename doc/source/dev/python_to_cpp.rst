@@ -77,11 +77,11 @@ object, so the compiler can produce fast loops. They cannot be chosen at run
 time.
 
 **Fix.** Each line of :src:`res/sim/all.txt` is one :term:`build
-permutation`. At build time, :src:`src/python3/CMakeLists.txt#L9-L68` turns
+permutation`. At build time, :src:`src/python3/CMakeLists.txt#L9-L115` turns
 each line into its own module, compiled from the same source file with the
 line as a macro (``PHARE_SIM_STR``). In that module,
 ``resolve_simulator_options()`` turns the macro into the ``SimOpts`` of the
-module (:src:`src/python3/cpp_simulator.hpp#L34-L37`). A line is
+module (:src:`src/python3/cpp_simulator_options.hpp#L16-L19`). A line is
 ``dim,interp`` for a hybrid build, ``dim,mhd<g>`` for an MHD build and
 ``dim,interp,mhd<g>`` when it carries both, where ``g`` is the MHD field ghost
 width: 2 for the ``Constant``, ``Linear`` and ``WENO3`` reconstructions, 4 for ``WENOZ``
@@ -134,7 +134,8 @@ Each file instantiates the types shared with the others again, so a full build
 takes more CPU time than with one file per module. ``-DunityModules=ON`` compiles
 each module as a single translation unit, for builds made once on few cores
 (continuous integration, an installation); any edit then recompiles the whole
-module.
+module. In the continuous integration the GCC and coverage builds set it and the
+clang build does not, so both ways of compiling a module are built and tested.
 
 The definition of each factory is in the header of the same name ending in
 ``_impl.hpp``. Any other C++ code that builds a ``Simulator`` must include
