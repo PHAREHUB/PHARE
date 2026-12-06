@@ -74,7 +74,7 @@ One Euler stage
   on the edges (``NonIdealElectricField``) if Hall, η or ν; ``Godunov`` per direction, then
   the non-ideal E added to the face fluxes of B and energy; back to conservative;
   ``UpwindConstrainedTransport``, which adds the non-ideal E to the edge E;
-  fill E ghosts (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L78-L112`).
+  fill E ghosts (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L75-L109`).
 * ``EulerUsingComputedFlux`` does panel 5 and fills the new state's ghosts
   (:src:`src/amr/solvers/time_integrator/euler_using_computed_flux.hpp#L24-L35`).
 * Panel 2: the normal B is not reconstructed, only the transverse ones
@@ -161,7 +161,7 @@ What the solver does not do
    No density or pressure floor (clamp commented out,
    :src:`src/core/numerics/primite_conservative_converter/to_primitive_converter.hpp#L24-L32`);
    no whistler speed in the Riemann solvers (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L123-L130`);
-   ``nu > 0`` needs ``hall=True`` (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L72-L75`).
+   ``nu > 0`` needs ``hall=True`` (:src:`src/core/numerics/ohm/ohm.hpp#L60-L63`).
 
 Go deeper
 ---------

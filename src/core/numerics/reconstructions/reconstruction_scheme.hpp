@@ -143,17 +143,18 @@ private:
              or ...))
             return result;
 
-        auto const index = static_cast<std::size_t>(value);
-        auto const scheme
-            = index < nbrReconstructionSchemes
-                  ? std::string{reconstructionSchemeNames[index]} + " (needs ghost width "
-                        + std::to_string(reconstructionGhostWidths[index]) + ")"
-                  : "unknown (" + std::to_string(index) + ")";
+        auto const index  = static_cast<std::size_t>(value);
+        auto const scheme = index < nbrReconstructionSchemes
+                                ? std::string{reconstructionSchemeNames[index]}
+                                      + " (needs ghost width "
+                                      + std::to_string(reconstructionGhostWidths[index]) + ")"
+                                : "unknown (" + std::to_string(index) + ")";
 
         std::string allowed;
         for (std::size_t i = 0; i < schemes.size(); ++i)
-            allowed += (i ? ", " : "")
-                       + std::string{reconstructionSchemeNames[static_cast<std::size_t>(schemes[i])]};
+            allowed
+                += (i ? ", " : "")
+                   + std::string{reconstructionSchemeNames[static_cast<std::size_t>(schemes[i])]};
 
         throw std::runtime_error("MHD reconstruction " + scheme
                                  + " is not built in this module, whose MHD ghost width is "

@@ -100,7 +100,7 @@ Not tested
 
 * The result of ``HLL``, ``HLLD`` and of the ``MinMod`` limiter. Every MHD module of
   width 2 contains the ``MinMod`` limiter (:src:`res/sim/all.txt`) and
-  :src:`tests/simulator/test_mhd_only_api.py` runs every 1D reconstruction with each Riemann
+  :src:`tests/simulator/test_mhd_every_scheme_runs.py` runs every 1D reconstruction with each Riemann
   solver for a few steps, checking only that the fields stay finite and the ghost width;
   all the other test decks use ``Rusanov``.
 * There is no unit test of a reconstruction, a limiter, a Riemann solver or a time

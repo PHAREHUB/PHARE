@@ -51,6 +51,7 @@ if(HighFive)
   phare_python3_exec(9       vtk_diagnostics test_vtk_diagnostics.py  ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2
   phare_python3_exec(9       seed_tiling test_seed_tiling.py  ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2
   phare_python3_exec(9       mhd_shared_faces test_mhd_shared_faces.py ${CMAKE_CURRENT_BINARY_DIR})
+  add_no_mpi_python3_test(mhd_every_scheme_runs test_mhd_every_scheme_runs.py ${CMAKE_CURRENT_BINARY_DIR})
   phare_python3_exec(9       isothermal_no_spurious_b test_isothermal_no_spurious_b.py  ${CMAKE_CURRENT_BINARY_DIR})
   phare_python3_exec(9       patch_layout_independence test_patch_layout_independence.py  ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2
   phare_python3_exec(9       hybrid_shared_fields test_hybrid_shared_fields.py  ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2

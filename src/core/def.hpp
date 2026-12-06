@@ -7,8 +7,6 @@
 
 // inline regardless of the compiler's heuristics, for small hot kernels whose inlining
 //  otherwise flips with unrelated changes elsewhere in the translation unit
-//  PHARE_LAMBDA_FLATTEN inlines everything a per-cell loop body calls, with GCC only:
-//  clang-based compilers (clang, icpx, CCE) inline these calls already and gain nothing from it
 //  PHARE_LAMBDA_ALWAYS_INLINE and PHARE_LAMBDA_FLATTEN go after a lambda's parameter list
 #if defined(__GNUC__) || defined(__clang__)
 #define PHARE_LAMBDA_ALWAYS_INLINE __attribute__((always_inline))

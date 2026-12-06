@@ -91,19 +91,6 @@ constexpr bool operator==(SimOpts const& lhs, SimOpts const& rhs)
 }
 
 
-constexpr auto inline possibleSimulators()
-{
-    auto constexpr opts = [](std::size_t dim, std::size_t interp) {
-        return SimOpts{.dimension = dim, .interp_order = interp};
-    };
-
-    return std::array{
-        opts(1, 1), opts(1, 2), opts(1, 3), opts(2, 1), opts(2, 2),
-        opts(2, 3), opts(3, 1), opts(3, 2), opts(3, 3),
-    };
-}
-
-
 constexpr auto inline phare_exe_default_simulators()
 {
     // feel free to change as you wish

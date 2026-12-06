@@ -51,17 +51,30 @@ static_assert(!mhdOpts(2).hybrid_enabled);
 static_assert(mhdOpts(2).mhd_enabled);
 static_assert(!SimOpts{1, 1}.mhd_enabled);
 
-TEST(GridLayoutIntegration, MHDGhostWidth2)
+constexpr SimOpts mhdOptsFor(MHDOpts::ReconstructionScheme scheme)
 {
-    static constexpr auto opts = mhdOpts(2);
+    return mhdOpts(reconstructionGhostWidths[static_cast<std::size_t>(scheme)]);
+}
+
+TEST(GridLayoutIntegration, MHDConstantReconstruction)
+{
+    static constexpr auto opts = mhdOptsFor(MHDOpts::ReconstructionScheme::Constant);
     using Layout               = PHARE_Types<opts>::MHD::GridLayout_t;
 
     EXPECT_EQ(Layout::options.field_ghost_width, 2u);
 }
 
-TEST(GridLayoutIntegration, MHDGhostWidth4)
+TEST(GridLayoutIntegration, MHDLinearReconstruction)
 {
-    static constexpr auto opts = mhdOpts(4);
+    static constexpr auto opts = mhdOptsFor(MHDOpts::ReconstructionScheme::LinearVanLeer);
+    using Layout               = PHARE_Types<opts>::MHD::GridLayout_t;
+
+    EXPECT_EQ(Layout::options.field_ghost_width, 2u);
+}
+
+TEST(GridLayoutIntegration, MHDWENOZReconstruction)
+{
+    static constexpr auto opts = mhdOptsFor(MHDOpts::ReconstructionScheme::WENOZ);
     using Layout               = PHARE_Types<opts>::MHD::GridLayout_t;
 
     EXPECT_EQ(Layout::options.field_ghost_width, 4u);

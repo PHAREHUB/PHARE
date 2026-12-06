@@ -97,7 +97,7 @@ of its ghost width, and refuses any other one with the list of those it has.
 **What you see when it is missing.** If the run needs a combination that was
 not built, ``cpp_lib`` raises ``ModuleNotFoundError`` with the exact line to
 add to ``res/sim/all.txt`` and the list of modules that exist
-(:src:`pyphare/pyphare/cpp/__init__.py#L64-L78`). Add the line, rebuild.
+(:src:`pyphare/pyphare/cpp/__init__.py#L56-L82`). Add the line, rebuild.
 
 The dictionary is a singleton
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -124,7 +124,7 @@ hierarchy and finds the simulator with ``makeSimulatorAtRuntime``
 (:src:`src/simulator/simulator_runtime.hpp#L19-L32`). That function loops
 over a fixed, short list of combinations compiled into the executable,
 ``phare_exe_default_simulators()``
-(:src:`src/simulator/simulator_def.hpp#L106-L117`): 1D, 2D and 3D, orders 1
+(:src:`src/simulator/simulator_def.hpp#L94-L105`): 1D, 2D and 3D, orders 1
 to 3, the default refined particle number, hybrid only. Use the Python
 ``Simulator`` for any other combination: for a run outside this list,
 ``makeSimulatorAtRuntime`` finds no simulator and returns an empty pointer.

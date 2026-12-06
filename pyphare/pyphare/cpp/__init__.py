@@ -22,7 +22,7 @@ def mhd_ghosts(sim):
     if not sim.mhd_timestepper:
         return 0
 
-    from pyphare.core.gridlayout import mhdGhostNbrFromReconstruction
+    from pyphare.core.mhd_ghosts import mhdGhostNbrFromReconstruction
 
     return mhdGhostNbrFromReconstruction(sim.reconstruction)
 
