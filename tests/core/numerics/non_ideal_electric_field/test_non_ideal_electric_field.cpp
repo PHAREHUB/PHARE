@@ -116,6 +116,16 @@ Box_t<Layout> physicalBox(Layout const& layout, Centering_t<Layout> const& cente
 }
 
 template<typename Layout>
+Box_t<Layout> periodicBox(Layout const& layout, Centering_t<Layout> const& centering)
+{
+    auto box = physicalBox(layout, centering);
+    for (std::size_t d = 0; d < Layout::dimension; ++d)
+        if (centering[d] == QtyCentering::primal)
+            --box.upper[d];
+    return box;
+}
+
+template<typename Layout>
 std::array<double, 3> coordinates(Layout const& layout, Centering_t<Layout> const& centering,
                                   MeshIndex<Layout::dimension> const& idx)
 {
@@ -315,12 +325,53 @@ TYPED_TEST(NonIdealElectricFieldTest, hallDoesNoWork)
 }
 
 
+TYPED_TEST(NonIdealElectricFieldTest, hallDoesNoWorkOnAPeriodicDomain)
+{
+    auto const& layout = this->layout;
+    auto const& dl     = layout.meshSize();
+
+    std::array<double, 3> k{};
+    for (std::size_t d = 0; d < TestFixture::dim; ++d)
+        k[d] = 2. * M_PI / (cellCounts[d] * dl[d]);
+    auto wave = [&](auto const& x, int m0, int m1, int m2, double phase) {
+        return std::sin(m0 * k[0] * x[0] + m1 * k[1] * x[1] + m2 * k[2] * x[2] + phase);
+    };
+
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        int const ic = static_cast<int>(c);
+        fill(layout, this->J.view[c],
+             [&](auto const& x) { return wave(x, 1 + ic, 2, 1 + ic % 2, 0.7 * ic); });
+        fill(layout, this->B.view[c],
+             [&](auto const& x) { return 0.5 + 0.3 * ic + 0.2 * wave(x, 2, 1 + ic, 1, 1. * ic); });
+    }
+    fill(layout, this->rho.field, [&](auto const& x) { return 1.5 + 0.5 * wave(x, 1, 1, 2, 0.); });
+
+    this->compute(NonIdealInfo{{0.0, 0.0, HyperMode::constant}, true});
+
+    double work = 0., absWork = 0.;
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        auto const& Ec = this->E.view[c];
+        auto const& Jc = this->J.view[c];
+        for_each_point(periodicBox(layout, layout.centering(Ec)), [&](auto const& idx) {
+            work += Jc(idx) * Ec(idx);
+            absWork += std::abs(Jc(idx) * Ec(idx));
+        });
+    }
+    EXPECT_GT(absWork, 1e-3);
+    EXPECT_LT(std::abs(work) / absWork, 1e-13);
+}
+
+
 template<typename Layout, typename Field>
 double maxAbsOn(Layout const& layout, Field const& f)
 {
     double m = 0.;
-    for_each_point(physicalBox(layout, layout.centering(f)),
-                   [&](auto const& idx) { m = std::max(m, std::abs(f(idx))); });
+    for_each_point(physicalBox(layout, layout.centering(f)), [&](auto const& idx) {
+        EXPECT_TRUE(std::isfinite(f(idx)));
+        m = std::max(m, std::abs(f(idx)));
+    });
     return m;
 }
 
@@ -369,6 +420,7 @@ TYPED_TEST(NonIdealElectricFieldTest, hallCurlVanishesForB0PerpK)
         double maxCurl   = 0.;
         auto check       = [&](auto const& component, auto const& Bc) {
             for_each_point(physicalBox(layout, layout.centering(Bc)), [&](auto const& idx) {
+                EXPECT_TRUE(std::isfinite(component(idx)));
                 maxCurl = std::max(maxCurl, std::abs(component(idx)));
             });
         };
