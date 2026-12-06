@@ -66,39 +66,52 @@ public:
             auto& Ec                 = E(component);
             auto const& Jc           = J(component);
 
-            zeroOnBox_(Ec);
+            bool first       = true;
+            auto const write = [&](auto const& term) {
+                if (first)
+                    onBox_<Pass::assign>(Ec, term);
+                else
+                    onBox_<Pass::add>(Ec, term);
+                first = false;
+            };
+
             if (isResistive)
-                addOnBox_(Ec, [&](auto const& idx) { return eta * Jc(idx); });
+                write([&](auto const& idx) { return eta * Jc(idx); });
             if (isHyperResistive)
-                addHyperResistive_<component>(Ec, Jc, B, rho);
+                writeHyperResistive_<component>(write, Jc, B, rho);
             if (isHall)
-                addOnBox_(Ec, [&](auto const& idx) { return hall_<component>(J, B, rho, idx); });
+                write([&](auto const& idx) { return hall_<component>(J, B, rho, idx); });
+            if (first)
+                layout_.evalOnBox(Ec, [&](auto&... args) { Ec(args...) = 0.; });
         });
     }
 
 private:
-    void zeroOnBox_(auto& Ec) const
-    {
-        layout_.evalOnBox(Ec, [&](auto&... args) { Ec(args...) = 0.; });
-    }
+    enum class Pass { assign, add };
 
-    // one pass over the E_c edges per active term, so each loop is compiled for that term only
-    void addOnBox_(auto& Ec, auto const& term) const
+    // one pass over the E_c edges per active term, so each loop is compiled for that term only;
+    // the first active term writes E_c, the next ones add to it
+    template<Pass pass>
+    void onBox_(auto& Ec, auto const& term) const
     {
         layout_.evalOnBox(Ec, [&](auto&... args) {
             MeshIndex<dimension> idx{args...};
-            Ec(idx) += term(idx);
+            if constexpr (pass == Pass::assign)
+                Ec(idx) = term(idx);
+            else
+                Ec(idx) += term(idx);
         });
     }
 
     // constant or spatial nu is chosen here, once, so the edge loop is compiled for one mode
     template<auto component>
-    void addHyperResistive_(auto& Ec, auto const& Jc, auto const& B, auto const& rho) const
+    void writeHyperResistive_(auto const& write, auto const& Jc, auto const& B,
+                              auto const& rho) const
     {
         if (hyper_mode == HyperMode::constant)
-            addOnBox_(Ec, hyperResistiveTerm_<component, HyperMode::constant>(Jc, B, rho));
+            write(hyperResistiveTerm_<component, HyperMode::constant>(Jc, B, rho));
         else
-            addOnBox_(Ec, hyperResistiveTerm_<component, HyperMode::spatial>(Jc, B, rho));
+            write(hyperResistiveTerm_<component, HyperMode::spatial>(Jc, B, rho));
     }
 
     // -nu_eff laplacian(J_c), nu_eff = nu (constant) or nu dx^2 (|B| / rho + 1) (spatial)

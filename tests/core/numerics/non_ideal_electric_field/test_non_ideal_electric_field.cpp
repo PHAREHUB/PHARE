@@ -397,6 +397,48 @@ TYPED_TEST(NonIdealElectricFieldTest, hallFlagOffGivesNoHallTerm)
 }
 
 
+TYPED_TEST(NonIdealElectricFieldTest, activeTermsOverwriteEAndAddUp)
+{
+    auto const& layout = this->layout;
+    this->fillNonUniform();
+
+    double const eta = 0.3, nu = 0.02;
+    auto edgeValues = [&](NonIdealInfo const& info) {
+        this->fillE(7.);
+        this->compute(info);
+        std::array<std::vector<double>, 3> values;
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            auto& Ec = this->E.view[c];
+            layout.evalOnBox(Ec, [&](auto&... args) { values[c].push_back(Ec(args...)); });
+        }
+        return values;
+    };
+
+    auto const resistive = edgeValues(NonIdealInfo{{eta, 0.0, HyperMode::constant}, false});
+    auto const hall      = edgeValues(NonIdealInfo{{0.0, 0.0, HyperMode::constant}, true});
+    auto const hyperHall = edgeValues(NonIdealInfo{{0.0, nu, HyperMode::constant}, true});
+
+    for (std::size_t flags = 0; flags < 8; ++flags)
+    {
+        bool const withEta = flags & 1, withNu = flags & 2, withHall = flags & 4;
+        if (withNu and !withHall)
+            continue;
+        auto const combined = edgeValues(
+            NonIdealInfo{{withEta ? eta : 0.0, withNu ? nu : 0.0, HyperMode::constant}, withHall});
+        for (std::size_t c = 0; c < 3; ++c)
+            for (std::size_t i = 0; i < combined[c].size(); ++i)
+            {
+                double const expected = (withEta ? resistive[c][i] : 0.)
+                                        + (withNu ? hyperHall[c][i] - hall[c][i] : 0.)
+                                        + (withHall ? hall[c][i] : 0.);
+                EXPECT_NEAR(combined[c][i], expected, 1e-12 * (1. + std::abs(expected)))
+                    << "flags " << flags << " component " << c << " point " << i;
+            }
+    }
+}
+
+
 TYPED_TEST(NonIdealElectricFieldTest, nonIdealLeavesPointsOutsideTheBoxUntouched)
 {
     auto const& layout = this->layout;
