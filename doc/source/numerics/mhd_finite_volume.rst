@@ -218,8 +218,9 @@ Only what the tests and measurements of this documentation support:
   ``MP5``. Flux computations per step: 1, 2, 3, 5 for ``Euler``, ``TVDRK2``, ``TVDRK3``,
   ``SSPRK4_5``.
 * **Hall.** With ``hall=True`` the step must follow the whistler limit, :math:`\Delta t\propto\Delta x^2`
-  (:doc:`mhd_time_integration`). Without hyper-resistivity (``nu=0``) use ``TVDRK3`` or
-  ``SSPRK4_5``: ``Euler`` and ``TVDRK2`` are unstable at the grid scale whatever the step.
+  (:doc:`mhd_time_integration`). Use ``TVDRK3`` or ``SSPRK4_5``: with ``eta=0`` and ``nu=0``,
+  ``Euler`` and ``TVDRK2`` are stable at the grid scale only below a step that shrinks faster than
+  the whistler limit; a positive ``eta`` or ``nu`` adds damping, and the bound then depends on it.
 
 Extra terms
 -----------
@@ -239,10 +240,12 @@ Extra terms
   face, and then averaged to the edge of :math:`E_c`. The two currents of one product pair then
   carry the same weight :math:`B_b/\rho`, so the discrete Hall field does no work
   (:math:`\sum_\text{edges}\mathbf J\cdot\mathbf E_\text{Hall}=0`, as in the continuum).
+  The cancellation is a summation by parts: the sum vanishes over a periodic domain, or when J
+  vanishes near the boundary of the sum; it does not vanish edge by edge.
   Linearised about a uniform B along a grid axis, its discrete curl vanishes for
   :math:`\mathbf k\perp\mathbf B`, as the continuous one does. For an oblique B it does not
-  vanish exactly: with :math:`\mathbf k\perp\mathbf B` the discrete Hall field is then a
-  truncation error, of order :math:`(k\Delta x)^2` relative to its size for
+  vanish exactly: with :math:`\mathbf k\perp\mathbf B` the discrete curl of the Hall field is
+  then a truncation error, of order :math:`(k\Delta x)^2` relative to its size for
   :math:`\mathbf k\parallel\mathbf B`.
 * There is no density or pressure floor: the line that would apply one is commented out
   (:src:`src/core/numerics/primite_conservative_converter/to_primitive_converter.hpp#L26-L28`).

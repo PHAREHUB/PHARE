@@ -227,11 +227,19 @@ How to choose
   docstring advises values in (0, 1]. The first-order and second-order integrators failed at
   0.2 and 0.8 in the documentation run, so staying at or below 1 does not guarantee stability.
 * **With** ``hall=True``: the discrete Hall operator linearised about a uniform B is skew (its
-  spectrum is imaginary) and the upwind dissipation cannot damp the whistler at the grid scale once
-  :math:`\Delta x \lesssim d_i`. ``Euler`` and ``TVDRK2``, which have no stability range on
-  the imaginary axis, are then unstable whatever the step when ``eta`` and ``nu`` are both zero;
-  a positive ``eta`` or ``nu`` damps the whistler, and they are stable only below a step bound
-  set by that damping. Use ``TVDRK3`` or ``SSPRK4_5``. PHARE does not check it. With the
+  spectrum is imaginary). ``Euler`` and ``TVDRK2`` have no stability range on the imaginary
+  axis, so the Hall operator alone would make them unstable whatever the step. The full scheme
+  also damps: the jump terms of the Riemann solver and of the constrained transport
+  (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L83-L84`,
+  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L127-L128`)
+  damp a grid-scale mode at a rate :math:`a\sim c_f/\Delta x`, small next to the whistler
+  frequency :math:`\omega\sim v_A d_i/\Delta x^2` once :math:`\Delta x \lesssim d_i`. With
+  ``eta`` and ``nu`` both zero, a mode :math:`-a+i\omega` is then stable for
+  :math:`\Delta t\le 2a/(a^2+\omega^2)\approx 2a/\omega^2\propto\Delta x^3` with ``Euler``
+  and :math:`\Delta t\lesssim(8a/\omega^4)^{1/3}\propto\Delta x^{7/3}` with ``TVDRK2``
+  (estimates, not measured): both shrink faster than the whistler limit
+  :math:`\Delta t\propto\Delta x^2`. A positive ``eta`` or ``nu`` adds damping, and the bound
+  then depends on it. Use ``TVDRK3`` or ``SSPRK4_5``. PHARE does not check it. With the
   estimate above at :math:`k=\pi/\Delta x`, the linear stability limit of ``cfl_wave`` for the
   Hall term is :math:`\pi\rho_I/4`, with :math:`\rho_I` the reach of the integrator on the
   imaginary axis: 1.36 for ``TVDRK3`` (:math:`\rho_I=\sqrt3`) and 2.57 for ``SSPRK4_5``
