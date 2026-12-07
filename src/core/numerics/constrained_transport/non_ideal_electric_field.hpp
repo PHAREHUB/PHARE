@@ -12,6 +12,7 @@
 #include <cmath>
 #include <vector>
 #include <algorithm>
+#include <stdexcept>
 
 namespace PHARE::core
 {
@@ -110,8 +111,10 @@ private:
     {
         if (hyper_mode == HyperMode::constant)
             write(hyperResistiveTerm_<component, HyperMode::constant>(Jc, B, rho));
-        else
+        else if (hyper_mode == HyperMode::spatial)
             write(hyperResistiveTerm_<component, HyperMode::spatial>(Jc, B, rho));
+        else
+            throw std::runtime_error("Error - NonIdealElectricField - unknown hyper_mode");
     }
 
     // -nu_eff laplacian(J_c), nu_eff = nu (constant) or nu dx^2 (|B| / rho + 1) (spatial)
