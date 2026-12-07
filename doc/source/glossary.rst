@@ -83,7 +83,7 @@ Particles
    refined particle number
       How many fine particles one coarse particle is split into
       (``refined_particle_nbr``). The values available depend on dimension and
-      interpolation order, and is checked when the simulation is created.
+      interpolation order, and the value is checked when the simulation is created.
 
    patch ghost particle
       A particle of a patch that has just moved out of the patch into cells
