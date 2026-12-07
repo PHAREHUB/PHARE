@@ -16,7 +16,7 @@ using namespace PHARE::core;
 
 namespace
 {
-constexpr SimOpts mhd_opts{.dimension = 2, .interp_order = 1, .mhd_ghosts = 2};
+constexpr SimOpts mhd_opts{.dimension = 2, .interp_order = 1, .mhd_ghosts = MHDGhosts::two};
 
 using MHDTypes  = PHARE_Types<mhd_opts>::MHD;
 using Manager_t = solver::ExternalFieldManager<MHDTypes::VecField_t, MHDTypes::GridLayout_t>;

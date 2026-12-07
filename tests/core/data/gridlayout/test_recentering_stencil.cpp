@@ -257,7 +257,8 @@ TEST(RecenteringStencil, ProjectAcceptsAnExpression)
 }
 
 
-constexpr PHARE::SimOpts mhdOpts2D{.dimension = 2, .interp_order = 1, .mhd_ghosts = 2};
+constexpr PHARE::SimOpts mhdOpts2D{
+    .dimension = 2, .interp_order = 1, .mhd_ghosts = PHARE::MHDGhosts::two};
 using MHDLayout2D = PHARE_Types<mhdOpts2D>::MHD::GridLayout_t;
 using MHDGrid2D   = Grid<NdArrayVector<2>, MHDQuantity::Scalar>;
 

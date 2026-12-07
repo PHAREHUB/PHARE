@@ -9,7 +9,8 @@
 
 #include "gtest/gtest.h"
 
-using SimOpts = PHARE::SimOpts;
+using SimOpts   = PHARE::SimOpts;
+using MHDGhosts = PHARE::MHDGhosts;
 
 namespace
 {
@@ -18,13 +19,15 @@ using PHARE::has_mhd_v;
 
 static_assert(has_hybrid_v<SimOpts{}> && !has_mhd_v<SimOpts{}>); // 2-field
 
-static_assert(has_hybrid_v<SimOpts{2, 1, 4}>); // 3-field
-static_assert(has_mhd_v<SimOpts{2, 1, 4}>);
+static_assert(has_hybrid_v<SimOpts{2, 1, MHDGhosts::four}>); // 3-field
+static_assert(has_mhd_v<SimOpts{2, 1, MHDGhosts::four}>);
 
-static_assert(!has_hybrid_v<SimOpts{2, 0, 4}>); // 3-field
-static_assert(has_mhd_v<SimOpts{2, 0, 4}>);
+static_assert(!has_hybrid_v<SimOpts{2, 0, MHDGhosts::four}>); // 3-field
+static_assert(has_mhd_v<SimOpts{2, 0, MHDGhosts::four}>);
 
-static_assert(SimOpts{}.mhd_ghosts_valid());
+template<typename Opts>
+constexpr bool takes_a_number_as_mhd_ghosts = requires { Opts{1, 1, 2}; };
+static_assert(!takes_a_number_as_mhd_ghosts<SimOpts>);
 } // namespace
 
 struct __attribute__((visibility("hidden"))) StaticIntepreter

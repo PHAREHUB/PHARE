@@ -17,7 +17,7 @@
  * they differ between the regrid times, and the regrid at the midpoint gives their average.
  */
 
-using MHDSimulator = SimulatorTestParam<SimOpts{2, 0, 4}>;
+using MHDSimulator = SimulatorTestParam<SimOpts{2, 0, MHDGhosts::four}>;
 
 // every value of B, rho, rhoV and Etot on a patch, ghosts included, keyed by the patch box
 using LevelValues = std::map<std::string, std::vector<double>>;

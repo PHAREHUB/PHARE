@@ -15,7 +15,8 @@ using namespace PHARE::core;
 constexpr std::size_t dimension    = 3;
 constexpr std::size_t NUM_3D_EDGES = 12;
 constexpr std::size_t NUM_3D_NODES = 8;
-constexpr PHARE::SimOpts opts{.dimension = dimension, .interp_order = 1, .mhd_ghosts = 2};
+constexpr PHARE::SimOpts opts{
+    .dimension = dimension, .interp_order = 1, .mhd_ghosts = PHARE::MHDGhosts::two};
 constexpr std::size_t rank   = 1;
 using types                  = PHARE::core::PHARE_Types<opts>::MHD;
 using grid_type              = types::Grid_t;

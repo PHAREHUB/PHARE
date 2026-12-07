@@ -8,6 +8,9 @@ endif()
 
 file(STRINGS ${PHARE_PERMUTATIONS} THIS_FILE)
 
+set(PHARE_MHD_GHOSTS_2 PHARE::MHDGhosts::two)
+set(PHARE_MHD_GHOSTS_4 PHARE::MHDGhosts::four)
+
 while(THIS_FILE)
     list(POP_FRONT THIS_FILE LINE)
 
@@ -33,15 +36,15 @@ while(THIS_FILE)
         message(FATAL_ERROR "PHARE permutation line '${LINE}': the MHD ghost width must be 2 or 4 (mhd2 or mhd4)")
     elseif(LINE_LENGTH EQUAL 2 AND LAST_FIELD MATCHES "^mhd(2|4)$")
         # MHD-only shape: dim,mhd<g>
-        # normalize to the SimOpts aggregate order: dim,0,g
+        # normalize to the SimOpts aggregate order: dim,0,PHARE::MHDGhosts::<g>
         list(GET LINE_LIST 0 _DIM)
         string(SUBSTRING "${LAST_FIELD}" 3 -1 _GHOSTS)
-        set(LINE_LIST "${_DIM};0;${_GHOSTS}")
+        set(LINE_LIST "${_DIM};0;${PHARE_MHD_GHOSTS_${_GHOSTS}}")
     elseif(LINE_LENGTH EQUAL 3 AND LINE MATCHES "^[1-3],[1-3],mhd(2|4)$")
-        # coupled shape: dim,interp,mhd<g> -> dim,interp,g
+        # coupled shape: dim,interp,mhd<g> -> dim,interp,PHARE::MHDGhosts::<g>
         list(POP_BACK LINE_LIST)
         string(SUBSTRING "${LAST_FIELD}" 3 -1 _GHOSTS)
-        list(APPEND LINE_LIST "${_GHOSTS}")
+        list(APPEND LINE_LIST "${PHARE_MHD_GHOSTS_${_GHOSTS}}")
     elseif(NOT LINE_LENGTH EQUAL 2 OR NOT LAST_FIELD MATCHES "^[0-9]+$")
         message(FATAL_ERROR "PHARE permutation line '${LINE}' is not dim,interp (hybrid), dim,mhd<g> (MHD) or dim,interp,mhd<g> (coupled)")
     endif()

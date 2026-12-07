@@ -41,12 +41,11 @@ TEST(GridLayoutIntegration, UsesGhostWidthOrder3)
 // MHD-only options: interp_order 0 leaves hybrid off, mhd_ghosts > 0 turns MHD on with that width
 constexpr SimOpts mhdOpts(std::size_t ghosts)
 {
-    return SimOpts{1, 0, ghosts};
+    return SimOpts{1, 0, mhd_ghosts_from(ghosts)};
 }
 
-static_assert(mhdOpts(2).mhd_ghosts_valid());
-static_assert(mhdOpts(4).mhd_ghosts_valid());
-static_assert(!mhdOpts(3).mhd_ghosts_valid());
+static_assert(mhdOpts(2).mhd_ghosts == MHDGhosts::two);
+static_assert(mhdOpts(4).mhd_ghosts == MHDGhosts::four);
 static_assert(!mhdOpts(2).hybrid_enabled);
 static_assert(mhdOpts(2).mhd_enabled);
 static_assert(!SimOpts{1, 1}.mhd_enabled);
@@ -54,6 +53,13 @@ static_assert(!SimOpts{1, 1}.mhd_enabled);
 constexpr SimOpts mhdOptsFor(MHDOpts::ReconstructionScheme scheme)
 {
     return mhdOpts(reconstructionGhostWidths[static_cast<std::size_t>(scheme)]);
+}
+
+TEST(GridLayoutIntegration, MHDGhostWidthOtherThan024Throws)
+{
+    EXPECT_EQ(mhd_ghosts_from(0), MHDGhosts::off);
+    EXPECT_THROW(mhd_ghosts_from(1), std::invalid_argument);
+    EXPECT_THROW(mhd_ghosts_from(3), std::invalid_argument);
 }
 
 TEST(GridLayoutIntegration, MHDConstantReconstruction)
@@ -176,11 +182,11 @@ TEST(GridLayoutIntegration, BackwardCompatibilityOrder3)
 
 TEST(GridLayoutIntegration, GhostAlwaysEven)
 {
-    static constexpr auto h1opts    = SimOpts{1, 1};
-    static constexpr auto h2opts    = SimOpts{1, 2};
-    static constexpr auto h3opts    = SimOpts{1, 3};
-    static constexpr auto mhd2opts  = mhdOpts(2);
-    static constexpr auto mhd4opts  = mhdOpts(4);
+    static constexpr auto h1opts   = SimOpts{1, 1};
+    static constexpr auto h2opts   = SimOpts{1, 2};
+    static constexpr auto h3opts   = SimOpts{1, 3};
+    static constexpr auto mhd2opts = mhdOpts(2);
+    static constexpr auto mhd4opts = mhdOpts(4);
 
     using Layout1 = PHARE_Types<h1opts>::Hybrid::GridLayout_t;
     using Layout2 = PHARE_Types<h2opts>::Hybrid::GridLayout_t;

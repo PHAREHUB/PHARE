@@ -13,7 +13,8 @@
  */
 
 #if PHARE_TEST_MHD
-using Simulator = SimulatorTestParam<SimOpts{.dimension = 2, .interp_order = 0, .mhd_ghosts = 4}>;
+using Simulator
+    = SimulatorTestParam<SimOpts{.dimension = 2, .interp_order = 0, .mhd_ghosts = MHDGhosts::four}>;
 auto constexpr job = "job_mhd";
 #else
 using Simulator    = SimulatorTestParam<SimOpts{1, 1}>;

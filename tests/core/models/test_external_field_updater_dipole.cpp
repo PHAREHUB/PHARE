@@ -23,7 +23,7 @@ namespace
 {
 //! an MHD-enabled option set, the axes other than the dimension are irrelevant here
 template<std::size_t dim>
-constexpr SimOpts mhd_opts{.dimension = dim, .interp_order = 1, .mhd_ghosts = 2};
+constexpr SimOpts mhd_opts{.dimension = dim, .interp_order = 1, .mhd_ghosts = MHDGhosts::two};
 
 template<std::size_t dim>
 using MHDTypes = PHARE_Types<mhd_opts<dim>>::MHD;

@@ -303,7 +303,7 @@ using HybridLayout = PHARE::core::PHARE_Types<PHARE::SimOpts{dim, interp}>::Hybr
 
 constexpr PHARE::SimOpts mhdOpts(std::size_t dim)
 {
-    return PHARE::SimOpts{dim, 0, 4};
+    return PHARE::SimOpts{dim, 0, PHARE::MHDGhosts::four};
 }
 
 template<std::size_t dim>

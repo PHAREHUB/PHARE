@@ -21,7 +21,7 @@ namespace PHARE::core
 template<std::size_t dim>
 struct MHDParam
 {
-    static constexpr SimOpts opts{dim, 0, 2};
+    static constexpr SimOpts opts{dim, 0, MHDGhosts::two};
     using Model = PHARE_Types<opts>::MHD;
 };
 

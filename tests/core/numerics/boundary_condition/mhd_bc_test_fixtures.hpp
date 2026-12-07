@@ -13,7 +13,8 @@ namespace PHARE::core
 {
 
 template<std::size_t dim>
-inline constexpr PHARE::SimOpts mhdSimOptions{.dimension = dim, .interp_order = 1, .mhd_ghosts = 2};
+inline constexpr PHARE::SimOpts mhdSimOptions{
+    .dimension = dim, .interp_order = 1, .mhd_ghosts = PHARE::MHDGhosts::two};
 
 template<std::size_t dim>
 inline constexpr PHARE::MHDFieldOptions<mhdSimOptions<dim>> mhdFieldOptions{};

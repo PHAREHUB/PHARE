@@ -19,11 +19,8 @@ namespace PHARE::core
 
 constexpr SimOpts mhdOpts(std::size_t dim, std::size_t ghosts)
 {
-    return SimOpts{dim, 0, ghosts};
+    return SimOpts{dim, 0, mhd_ghosts_from(ghosts)};
 }
-
-static_assert(mhdOpts(1, 2).mhd_ghosts_valid());
-static_assert(mhdOpts(1, 4).mhd_ghosts_valid());
 
 
 template<std::size_t dim, std::size_t interp>

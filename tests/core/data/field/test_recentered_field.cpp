@@ -26,7 +26,7 @@ using Grid_t = Grid<NdArrayVector<dim>, HybridQuantity::Scalar>;
 
 template<std::size_t dim>
 using MHDLayout = PHARE_Types<PHARE::SimOpts{
-    .dimension = dim, .interp_order = 1, .mhd_ghosts = 2}>::MHD::GridLayout_t;
+    .dimension = dim, .interp_order = 1, .mhd_ghosts = PHARE::MHDGhosts::two}>::MHD::GridLayout_t;
 
 template<std::size_t dim>
 using MHDGrid_t = Grid<NdArrayVector<dim>, MHDQuantity::Scalar>;

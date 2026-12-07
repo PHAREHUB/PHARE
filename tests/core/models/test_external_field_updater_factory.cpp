@@ -23,7 +23,7 @@ using namespace PHARE::core;
 namespace
 {
 //! an MHD-enabled option set, the axes other than the dimension are irrelevant here
-constexpr SimOpts mhd_opts{.dimension = 2, .interp_order = 1, .mhd_ghosts = 2};
+constexpr SimOpts mhd_opts{.dimension = 2, .interp_order = 1, .mhd_ghosts = MHDGhosts::two};
 
 using MHDTypes      = PHARE_Types<mhd_opts>::MHD;
 using GridLayout_t  = MHDTypes::GridLayout_t;

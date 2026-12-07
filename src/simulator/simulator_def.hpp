@@ -49,18 +49,11 @@ struct SimOpts
 {
     std::size_t dimension    = 1;
     std::size_t interp_order = 1;
-    std::size_t mhd_ghosts   = 0;
+    MHDGhosts mhd_ghosts     = MHDGhosts::off;
 
     // derived — two independent axes, never one as the other's negation
     bool hybrid_enabled = interp_order > 0;
-    bool mhd_enabled    = mhd_ghosts > 0;
-
-    // MHD is off (0) or on with a field ghost width of 2 or 4; a member fn keeps SimOpts an
-    // aggregate
-    constexpr bool mhd_ghosts_valid() const
-    {
-        return mhd_ghosts == 0 or mhd_ghosts == 2 or mhd_ghosts == 4;
-    }
+    bool mhd_enabled    = mhd_ghosts != MHDGhosts::off;
 
     static SimOpts FROM(initializer::PHAREDict const& dict);
 };
@@ -78,7 +71,7 @@ SimOpts inline SimOpts::FROM(initializer::PHAREDict const& dict)
     return {
         size_from("dimension", defaults.dimension),
         size_from("interp_order", defaults.interp_order),
-        size_from("mhd_ghosts", defaults.mhd_ghosts),
+        mhd_ghosts_from(size_from("mhd_ghosts", 0)),
     };
 }
 

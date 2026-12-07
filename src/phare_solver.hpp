@@ -135,7 +135,6 @@ struct FactorySelector<opts, Hybrid, MHD, true, true>
 template<auto opts>
 struct PHARE_Types
 {
-    static_assert(opts.mhd_ghosts_valid());
     static_assert(has_hybrid_v<opts> || has_mhd_v<opts>, "a build must enable at least one model");
 
     auto static constexpr dimension = opts.dimension;
