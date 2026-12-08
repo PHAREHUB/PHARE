@@ -516,6 +516,150 @@ TYPED_TEST(IonFrictionTest, FrictionOnAllIonsIsTheReactionOfOhmNodeByNode)
 
 
 
+// noisy moments, mixed charges: the trial terms W and P give the same field as operator(), and
+// the real push with unchanged moments gives it again (average of two equal terms)
+TYPED_TEST(IonFrictionTest, KeptTermsGiveTheSameField)
+{
+    auto const ionsPtr = this->ions({1., 2., 1.});
+    auto const& ions   = *ionsPtr;
+    IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout,
+                                                                   TestFixture::eta};
+    IonDrift::chargeSquaredDensity(ions, this->S);
+    auto W  = this->vector("W", HybridQuantity::Vector::E);
+    auto P  = this->vector("P", HybridQuantity::Vector::E);
+    auto Es = this->vector("EsFromTerms", HybridQuantity::Vector::E);
+
+    for (auto const push : {FrictionPush::trial, FrictionPush::real})
+    {
+        friction.weight(ions, this->S, W, push);
+        for (auto const& pop : ions.pops)
+        {
+            if (push == FrictionPush::trial)
+                friction.populationTerm(pop, ions, this->S, P, push);
+            else // P must hold the trial terms of this population
+            {
+                friction.populationTerm(pop, ions, this->S, P, FrictionPush::trial);
+                friction.populationTerm(pop, ions, this->S, P, push);
+            }
+            friction(pop, ions, this->S, this->J, this->E, this->Es);
+            friction.field(pop.charge(), W, P, this->J, this->E, Es);
+            for (auto const c : {Component::X, Component::Y, Component::Z})
+            {
+                auto maxError = 0.;
+                this->layout.evalOnGhostBox(Es(c), [&](auto const&... ijk) {
+                    maxError
+                        = std::max(maxError, std::abs(Es(c)(ijk...) - this->Es(c)(ijk...)));
+                });
+                EXPECT_LT(maxError, 1e-14);
+            }
+        }
+    }
+}
+
+
+
+/* Two uniform counterstreams, q = m = 1, n = 1/2 each, V = +v and -v: the ion flux is zero and
+ * each population feels -eta V_s, so v(t) = v0 exp(-eta t). E holds eta J (Ohm's law, no other
+ * term here), which the ions must not feel: Es = -eta V_s whatever J.
+ * One step, as the solver does it: a trial push from the time-n moments (its terms are kept),
+ * then the real push from the time-n velocity with the average of the kept terms and of those of
+ * the predicted moments. With x = eta dt: trial v (1 - x), real v (1 - x + x^2 / 2) (midpoint).
+ * Pushing the real particles with the predicted terms alone gives v (1 - x + x^2): first order.
+ */
+TYPED_TEST(IonFrictionTest, CounterstreamsDecayAtSecondOrderInTime)
+{
+    auto constexpr eta = TestFixture::eta;
+    auto const v0      = 0.4;
+    auto const Jv      = std::array{0.3, -0.25, 0.6};
+
+    auto const ionsPtr = this->ions({1., 1.});
+    auto& ions         = *ionsPtr;
+    for (auto& pop : ions.pops)
+        this->fill(pop.n, 0.5);
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        this->fill(this->J(static_cast<Component>(c)), Jv[c]);
+        this->fill(this->E(static_cast<Component>(c)), eta * Jv[c]);
+    }
+
+    IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout, eta};
+    auto W = this->vector("W", HybridQuantity::Vector::E);
+    auto P = std::array{this->vector("P0", HybridQuantity::Vector::E),
+                        this->vector("P1", HybridQuantity::Vector::E)};
+
+    // the moments of velocities v (+v, -v along every axis)
+    auto const setMoments = [&](std::array<double, 2> const& v) {
+        for (std::size_t s = 0; s < 2; ++s)
+            for (auto const c : {Component::X, Component::Y, Component::Z})
+                this->fill(ions.pops[s].F(c), 0.5 * v[s]);
+        this->sumMoments(ions);
+        IonDrift::chargeSquaredDensity(ions, this->S);
+    };
+
+    // dv_s/dt = Es (q = m = 1, no B), the same along every axis and on every node
+    auto const kick = [&](std::size_t const s, FrictionPush const push) {
+        friction.populationTerm(ions.pops[s], ions, this->S, P[s], push);
+        friction.field(1., W, P[s], this->J, this->E, this->Es);
+        auto value = std::numeric_limits<double>::quiet_NaN(); // on the first node
+        for (auto const c : {Component::X, Component::Y, Component::Z})
+            this->layout.evalOnGhostBox(this->Es(c), [&](auto const&... ijk) {
+                if (std::isnan(value))
+                    value = this->Es(c)(ijk...);
+                EXPECT_NEAR(this->Es(c)(ijk...), value, 1e-14);
+            });
+        return value;
+    };
+
+    // one step from v; centered = false: the real push with the predicted terms alone
+    auto const step = [&](std::array<double, 2> const& v, double const dt, bool const centered) {
+        setMoments(v);
+        friction.weight(ions, this->S, W, FrictionPush::trial);
+        std::array<double, 2> predicted;
+        for (std::size_t s = 0; s < 2; ++s)
+            predicted[s] = v[s] + dt * kick(s, FrictionPush::trial);
+
+        setMoments(predicted);
+        auto const real = centered ? FrictionPush::real : FrictionPush::trial;
+        friction.weight(ions, this->S, W, real);
+        std::array<double, 2> next;
+        for (std::size_t s = 0; s < 2; ++s)
+            next[s] = v[s] + dt * kick(s, real);
+        return next;
+    };
+
+    // one step: the midpoint formula
+    {
+        auto const dt = 0.1, x = eta * dt;
+        auto const v  = step({v0, -v0}, dt, true);
+        EXPECT_NEAR(v[0], v0 * (1 - x + x * x / 2), 1e-14);
+        EXPECT_NEAR(v[1], -v0 * (1 - x + x * x / 2), 1e-14);
+        auto const vOld = step({v0, -v0}, dt, false);
+        EXPECT_NEAR(vOld[0], v0 * (1 - x + x * x), 1e-14);
+    }
+
+    // timestep refinement up to t = 1: the error is divided by 4 when dt is halved (by 2 for the
+    // predicted terms alone)
+    auto const error = [&](int const nSteps, bool const centered) {
+        std::array<double, 2> v{v0, -v0};
+        for (int i = 0; i < nSteps; ++i)
+            v = step(v, 1. / nSteps, centered);
+        auto const exact = v0 * std::exp(-eta);
+        EXPECT_NEAR(v[0], -v[1], 1e-14);
+        return std::abs(v[0] - exact);
+    };
+    for (int const nSteps : {10, 20, 40})
+    {
+        auto const ratio = error(nSteps, true) / error(2 * nSteps, true);
+        EXPECT_GT(ratio, 3.8);
+        EXPECT_LT(ratio, 4.2);
+        auto const ratioOld = error(nSteps, false) / error(2 * nSteps, false);
+        EXPECT_GT(ratioOld, 1.8);
+        EXPECT_LT(ratioOld, 2.2);
+    }
+}
+
+
+
 int main(int argc, char** argv)
 {
     ::testing::InitGoogleTest(&argc, argv);
