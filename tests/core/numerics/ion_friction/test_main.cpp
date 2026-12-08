@@ -169,6 +169,14 @@ struct IonFrictionTest : public ::testing::Test
         }
     }
 
+    // max(a, b), NaN if one is not finite: an error reduced with it fails every comparison when
+    // a value is NaN (std::max(a, NaN) gives a)
+    static double maxOrNaN(double const a, double const b)
+    {
+        return std::isfinite(a) and std::isfinite(b) ? std::max(a, b)
+                                                     : std::numeric_limits<double>::quiet_NaN();
+    }
+
     // largest |value(ijk)| over the ghost box of `where` shrunk by one, NaN if one is not finite
     template<typename Where, typename Value>
     double maxAbsInner(Where const& where, Value&& value) const
@@ -176,10 +184,7 @@ struct IonFrictionTest : public ::testing::Test
         auto max = 0.;
         layout.evalOnShrinkedGhostBox(where, ConstArray<std::uint32_t, dim>(1),
                                       [&](auto const&... ijk) {
-                                          auto const v = std::abs(value(ijk...));
-                                          max          = std::isfinite(v) and std::isfinite(max)
-                                                             ? std::max(max, v)
-                                                             : std::numeric_limits<double>::quiet_NaN();
+                                          max = maxOrNaN(max, std::abs(value(ijk...)));
                                       });
         return max;
     }
@@ -343,8 +348,8 @@ TYPED_TEST(IonFrictionTest, UniformPopulationsFeelTheirOwnDrag)
                 // E = 0 here: the force on one ion is q_s Es, on the whole ghost box
                 auto maxError = 0.;
                 this->layout.evalOnGhostBox(this->Es(comp), [&](auto const&... ijk) {
-                    maxError
-                        = std::max(maxError, std::abs(cs.q[s] * this->Es(comp)(ijk...) - expected));
+                    maxError = TestFixture::maxOrNaN(
+                        maxError, std::abs(cs.q[s] * this->Es(comp)(ijk...) - expected));
                 });
                 EXPECT_LT(maxError, 1e-13);
                 total[c] += cs.n[s] * expected;
@@ -364,7 +369,8 @@ TYPED_TEST(IonFrictionTest, UniformPopulationsFeelTheirOwnDrag)
             auto const comp = static_cast<Component>(c);
             auto maxError   = 0.;
             this->layout.evalOnBox(Q(comp), [&](auto const&... ijk) {
-                maxError = std::max(maxError, std::abs(TestFixture::eta * Q(comp)(ijk...) - D[c]));
+                maxError = TestFixture::maxOrNaN(
+                    maxError, std::abs(TestFixture::eta * Q(comp)(ijk...) - D[c]));
             });
             EXPECT_LT(maxError, 1e-14);
             if (cs.sameCharge)
@@ -503,8 +509,8 @@ TYPED_TEST(IonFrictionTest, FrictionOnAllIonsIsTheReactionOfOhmNodeByNode)
                 ions.ne, MeshIndex<dim>{ijk...});
             auto const expected
                 = -neOnE * TestFixture::eta * (this->J(component)(ijk...) + Q(component)(ijk...));
-            maxError = std::max(maxError, std::abs(Tc(ijk...) - expected));
-            maxValue = std::max(maxValue, std::abs(expected));
+            maxError = TestFixture::maxOrNaN(maxError, std::abs(Tc(ijk...) - expected));
+            maxValue = TestFixture::maxOrNaN(maxValue, std::abs(expected));
         });
         EXPECT_GT(maxValue, 0.1);
         EXPECT_LT(maxError, 1e-13 * maxValue);
@@ -547,8 +553,8 @@ TYPED_TEST(IonFrictionTest, KeptTermsGiveTheSameField)
             {
                 auto maxError = 0.;
                 this->layout.evalOnGhostBox(Es(c), [&](auto const&... ijk) {
-                    maxError
-                        = std::max(maxError, std::abs(Es(c)(ijk...) - this->Es(c)(ijk...)));
+                    maxError = TestFixture::maxOrNaN(
+                        maxError, std::abs(Es(c)(ijk...) - this->Es(c)(ijk...)));
                 });
                 EXPECT_LT(maxError, 1e-14);
             }
@@ -659,6 +665,19 @@ TYPED_TEST(IonFrictionTest, CounterstreamsDecayAtSecondOrderInTime)
 }
 
 
+
+// the reductions above must fail on NaN: maxOrNaN keeps it, std::max would drop it
+TEST(IonFrictionTestHelpers, MaxOrNaNKeepsNaN)
+{
+    using Fixture    = IonFrictionTest<std::pair<DimConst<1>, InterpConst<1>>>;
+    auto const nan   = std::numeric_limits<double>::quiet_NaN();
+    auto const inf   = std::numeric_limits<double>::infinity();
+    EXPECT_TRUE(std::isnan(Fixture::maxOrNaN(0., nan)));
+    EXPECT_TRUE(std::isnan(Fixture::maxOrNaN(nan, 0.)));
+    EXPECT_TRUE(std::isnan(Fixture::maxOrNaN(0., inf)));
+    EXPECT_EQ(Fixture::maxOrNaN(1., 2.), 2.);
+    EXPECT_FALSE(Fixture::maxOrNaN(0., nan) < 1.); // EXPECT_LT on it fails
+}
 
 int main(int argc, char** argv)
 {
