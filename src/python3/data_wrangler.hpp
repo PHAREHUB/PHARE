@@ -2,7 +2,7 @@
 #define PHARE_PYTHON_DATA_WRANGLER_HPP
 
 #include "mpi/mpi_utils.hpp"
-#include "core/utilities/types.hpp"
+#include "core/utilities/array.hpp"
 #include "core/utilities/point/point.hpp"
 
 #include "amr/wrappers/hierarchy.hpp"

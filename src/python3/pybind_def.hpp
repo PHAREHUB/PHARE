@@ -1,14 +1,18 @@
 #ifndef PHARE_PYTHON_PYBIND_DEF_HPP
 #define PHARE_PYTHON_PYBIND_DEF_HPP
 
+#include <array>
 #include <tuple>
+#include <memory>
 #include <cassert>
 #include <cstdint>
+#include <numeric>
+#include <stdexcept>
+#include <functional>
 
 #include "core/utilities/span.hpp"
-#include "core/utilities/types.hpp"
+#include "core/utilities/meta/for_N.hpp"
 
-#include "pybind11/stl.h"
 #include "pybind11/numpy.h"
 
 namespace PHARE::pydata

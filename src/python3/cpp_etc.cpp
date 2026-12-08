@@ -15,6 +15,7 @@
 
 #include "python3/pybind_def.hpp"
 #include "python3/patch_data.hpp"
+#include "pybind11/stl.h" // IWYU pragma: keep # std::vector/unordered_map casters
 
 #include "core/utilities/timestamps.hpp"
 
