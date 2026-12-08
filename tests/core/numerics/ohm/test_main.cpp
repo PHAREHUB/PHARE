@@ -775,6 +775,62 @@ TYPED_TEST(OhmWorkTest, ThatTheFormerIdealTermDoesWork)
 }
 
 
+// differential drift D = eta Q: Ohm with Q (on the E nodes) gives the E of Ohm without Q plus
+// eta Q at each E point. Without resistivity there is no D.
+TYPED_TEST(OhmTest, ThatDriftTermAddsEtaQ)
+{
+    using Ohm_t           = TestFixture::Ohm_t;
+    constexpr auto dim    = TestFixture::dim;
+    auto& layout          = this->layout;
+    auto const components = {Component::X, Component::Y, Component::Z};
+    auto const at         = [&](auto const& field, auto const&... ijk) {
+        return layout.fieldNodeCoordinates(field, layout.localToAMR(Point{ijk...}.as_signed()));
+    };
+    auto const Qof = [](Component const c, auto const& x) {
+        auto v = 0.3 + 0.1 * static_cast<double>(c);
+        for (std::size_t d = 0; d < dim; ++d)
+            v += 0.05 * static_cast<double>(d + 1 + static_cast<std::size_t>(c)) * x[d];
+        return v;
+    };
+
+    UsableVecField<dim> Q{"Q", layout, HybridQuantity::Vector::J};
+    UsableVecField<dim> Eref{"Eref", layout, HybridQuantity::Vector::E};
+    for (auto const c : components)
+        layout.evalOnGhostBox(Q(c),
+                              [&](auto const&... ijk) { Q(c)(ijk...) = Qof(c, at(Q(c), ijk...)); });
+
+    Ohm_t{this->ohm_info, layout}(this->n, this->electronFlux(), this->pressureTerm, this->B,
+                                  this->J, Eref);
+    Ohm_t{this->ohm_info, layout}(this->n, this->electronFlux(), this->pressureTerm, this->B,
+                                  this->J, &Q, this->Enew);
+
+    auto const eta = this->ohm_info.eta;
+    ASSERT_GT(eta, 0.);
+    for (auto const c : components)
+    {
+        auto& Ec = this->Enew(c);
+        layout.evalOnBox(Ec, [&](auto const&... ijk) {
+            auto const expected = Eref(c)(ijk...) + eta * Qof(c, at(Ec, ijk...));
+            EXPECT_NEAR(Ec(ijk...), expected, 1e-10 * (1. + std::abs(expected)));
+        });
+    }
+
+    auto const ideal = [] {
+        PHARE::initializer::PHAREDict dict;
+        dict["resistivity"]       = 0.0;
+        dict["hyper_resistivity"] = 0.01;
+        return OhmInfo::FROM(dict);
+    }();
+    Ohm_t{ideal, layout}(this->n, this->electronFlux(), this->pressureTerm, this->B, this->J, Eref);
+    Ohm_t{ideal, layout}(this->n, this->electronFlux(), this->pressureTerm, this->B, this->J, &Q,
+                         this->Enew);
+    for (auto const c : components)
+        layout.evalOnBox(this->Enew(c), [&](auto const&... ijk) {
+            EXPECT_EQ(this->Enew(c)(ijk...), Eref(c)(ijk...));
+        });
+}
+
+
 int main(int argc, char** argv)
 {
     ::testing::InitGoogleTest(&argc, argv);

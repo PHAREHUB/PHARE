@@ -547,7 +547,7 @@ struct IonUpdaterTest : public ::testing::Test
                 EXPECT_EQ(patchGhostPart.size(), 0);
 
             } // end 1D
-        }     // end pop loop
+        } // end pop loop
         depositParticles(ions, layout, Interpolator<dim, interp_order>{}, DomainDeposit{});
 
 
@@ -914,7 +914,7 @@ TYPED_TEST(IonUpdaterTest, eachPopulationIsPushedWithItsOwnFields)
         {
             auto const& n = pop.particleDensity();
             all.emplace_back(n.data(), n.data() + n.size());
-            for (auto const& f : pop.flux())
+            for (auto const& f : pop.fluxE()) // the flux the time loop deposits
                 all.emplace_back(f.data(), f.data() + f.size());
         }
         return all;

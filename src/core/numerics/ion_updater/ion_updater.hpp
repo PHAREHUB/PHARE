@@ -89,13 +89,14 @@ private:
     template<typename EmFor, typename Boxing_t>
     void updateAndDepositAll_(Ions& ions, EmFor& emFor, Boxing_t const& boxing);
 
-    // the fields pushing pop, then the moments of pop are reset
+    // the fields pushing pop, then the moments of pop the time loop deposits are reset (as
+    // resetMoments does for all populations)
     template<typename Pop, typename EmFor>
     static Electromag const& fieldsAndReset_(Pop& pop, EmFor& emFor)
     {
         Electromag const& em = emFor(std::as_const(pop));
         pop.particleDensity().zero();
-        pop.flux().zero();
+        pop.fluxE().zero();
         return em;
     }
 
@@ -117,6 +118,7 @@ void IonUpdater<Ions, Electromag, GridLayout>::updatePopulations(Ions& ions, EmF
     PHARE_LOG_SCOPE(3, "IonUpdater::updatePopulations");
 
     // the moments of each population are reset just before it is pushed (fieldsAndReset_)
+    PHARE_DEBUG_DO(invalidateOutputMoments(ions);)
     pusher_->setMeshAndTimeStep(boxing.layout.meshSize(), dt);
 
     if (mode == UpdaterMode::domain_only)

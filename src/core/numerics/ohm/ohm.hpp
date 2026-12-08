@@ -63,47 +63,70 @@ public:
     void operator()(Field const& n, VecField const& Ge, VecField const& pressureTerm,
                     VecField const& B, VecField const& J, VecField& Enew)
     {
+        run_(n, Ge, pressureTerm, B, J, static_cast<VecField const*>(nullptr), Enew);
+    }
+
+    // same, with the differential drift term D = eta Q of the ion populations (IonDrift in
+    // ion_friction.hpp): Q on the E nodes (Electrons::driftTerm), nullptr when the charges are
+    // all equal (D = 0)
+    template<typename VecField, typename Field>
+    void operator()(Field const& n, VecField const& Ge, VecField const& pressureTerm,
+                    VecField const& B, VecField const& J, VecField const* Q, VecField& Enew)
+    {
+        run_(n, Ge, pressureTerm, B, J, Q, Enew);
+    }
+
+private:
+    GridLayout layout_;
+
+    template<typename VecField, typename Field>
+    void run_(Field const& n, VecField const& Ge, VecField const& pressureTerm, VecField const& B,
+              VecField const& J, VecField const* Q, VecField& Enew)
+    {
         for (auto const c : {Component::X, Component::Y, Component::Z})
         {
             if (layout_.centering(pressureTerm(c)) != layout_.centering(Enew(c)))
                 throw std::runtime_error("Error - Ohm - the pressure term must be E-centred");
             if (layout_.centering(Ge(c)) != layout_.centering(Enew(c)))
                 throw std::runtime_error("Error - Ohm - the electron flux must be E-centred");
+            if (Q and layout_.centering((*Q)(c)) != layout_.centering(Enew(c)))
+                throw std::runtime_error("Error - Ohm - the drift term must be E-centred");
         }
 
         // lift the resistive / hyper-resistive runtime flags into compile-time tags: the per-cell
         // E_Eq_ branches only via if constexpr, skipping the projection / laplacian when eta or
         // nu is zero without ever testing the flags inside the evalOnBox loop.
-        Constexprifier{isResistive(),
-                       isHyperResistive()}([&]<bool isResistiveV, bool isHyperResistiveV>() {
-            solve_<isResistiveV, isHyperResistiveV>(n, Ge, pressureTerm, B, J, Enew);
-        });
+        // D = eta Q is a friction: there is none without resistivity
+        Constexprifier{isResistive(), isHyperResistive(), isResistive() and Q != nullptr}(
+            [&]<bool isResistiveV, bool isHyperResistiveV, bool hasDriftV>() {
+                solve_<isResistiveV, isHyperResistiveV, hasDriftV>(n, Ge, pressureTerm, B, J, Q,
+                                                                   Enew);
+            });
     }
 
-private:
-    GridLayout layout_;
-
-    template<bool isResistive, bool isHyperResistive, typename VecField, typename Field>
+    template<bool isResistive, bool isHyperResistive, bool hasDrift, typename VecField,
+             typename Field>
     void solve_(Field const& n, VecField const& Ge, VecField const& pressureTerm, VecField const& B,
-                VecField const& J, VecField& Enew) const
+                VecField const& J, VecField const* Q, VecField& Enew) const
     {
         using Pack = OhmPack<VecField, Field>;
 
         auto const& [Exnew, Eynew, Eznew] = Enew();
 
         layout_.evalOnBox(Exnew, [&](auto&... args) {
-            this->template E_Eq_<Component::X, isResistive, isHyperResistive>(
-                Pack{Enew, n, Ge, B, J}, pressureTerm(Component::X), args...);
+            this->template E_Eq_<Component::X, isResistive, isHyperResistive, hasDrift>(
+                Pack{Enew, n, Ge, B, J, Q}, pressureTerm(Component::X), args...);
         });
         layout_.evalOnBox(Eynew, [&](auto&... args) {
-            this->template E_Eq_<Component::Y, isResistive, isHyperResistive>(
-                Pack{Enew, n, Ge, B, J}, pressureTerm(Component::Y), args...);
+            this->template E_Eq_<Component::Y, isResistive, isHyperResistive, hasDrift>(
+                Pack{Enew, n, Ge, B, J, Q}, pressureTerm(Component::Y), args...);
         });
         layout_.evalOnBox(Eznew, [&](auto&... args) {
-            this->template E_Eq_<Component::Z, isResistive, isHyperResistive>(
-                Pack{Enew, n, Ge, B, J}, pressureTerm(Component::Z), args...);
+            this->template E_Eq_<Component::Z, isResistive, isHyperResistive, hasDrift>(
+                Pack{Enew, n, Ge, B, J, Q}, pressureTerm(Component::Z), args...);
         });
     }
+
 
     template<typename VecField, typename Field>
     struct OhmPack
@@ -111,15 +134,16 @@ private:
         VecField& Exyz;
         Field const& n;
         VecField const &Ge, &B, &J;
+        VecField const* Q; // differential drift, read only when hasDrift
     };
 
 
-    template<auto Tag, bool isResistive, bool isHyperResistive, typename OhmPack,
+    template<auto Tag, bool isResistive, bool isHyperResistive, bool hasDrift, typename OhmPack,
              typename PressureTerm, typename... IDXs>
     void E_Eq_(OhmPack&& pack, PressureTerm const& pressureTerm, IDXs const&... ijk) const
     {
-        auto const& [E, n, Ge, B, J] = pack;
-        auto& Exyz                   = E(Tag);
+        auto const& [E, n, Ge, B, J, Q] = pack;
+        auto& Exyz                      = E(Tag);
 
         static_assert(Components::check<Tag>());
 
@@ -127,6 +151,8 @@ private:
 
         if constexpr (isResistive)
             E_ += resistive_<Tag>(J, {ijk...});
+        if constexpr (hasDrift)
+            E_ += drift_<Tag>(*Q, {ijk...});
         if constexpr (isHyperResistive)
             E_ += hyperresistive_<Tag>(J, B, n, {ijk...});
 
@@ -208,6 +234,13 @@ private:
             auto const jzOnEz = GridLayout::template project<Scalar::Jz, Scalar::Ez>(Jxyx, index);
             return eta * jzOnEz;
         }
+    }
+
+    // D = eta Q, Q already on the E nodes
+    template<auto component, typename VecField>
+    auto drift_(VecField const& Q, MeshIndex<VecField::dimension> index) const
+    {
+        return eta * Q(component)(index);
     }
 
     template<auto component, typename VecField, typename Field>
