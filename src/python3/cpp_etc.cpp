@@ -26,11 +26,6 @@
 
 #include <SAMRAI/SAMRAI_config.h>
 #include <SAMRAI/tbox/Database.h>
-#include <highfive/H5Attribute.hpp>
-#include <highfive/H5File.hpp>
-#include <highfive/H5Group.hpp>
-#include <highfive/H5Version.hpp>
-#include <highfive/highfive.hpp>
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 
@@ -38,6 +33,11 @@
 #include "hdf5/detail/h5/h5_file.hpp"
 
 #include <SAMRAI/tbox/HDFDatabase.h>
+#include <highfive/H5Attribute.hpp>
+#include <highfive/H5File.hpp>
+#include <highfive/H5Group.hpp>
+#include <highfive/H5Version.hpp>
+#include <highfive/highfive.hpp>
 #endif
 
 #include <algorithm>
