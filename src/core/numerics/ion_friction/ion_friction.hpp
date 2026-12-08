@@ -5,6 +5,7 @@
 #include "core/data/vecfield/vecfield_component.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/utilities/box/box.hpp"
+#include "core/utilities/logic.hpp"
 
 #include <algorithm>
 #include <array>
@@ -57,10 +58,70 @@ namespace PHARE::core
  * eta may depend on the position (damping layers): EtaAt gives it at each E point, as Ohm's law
  * reads it. The default is a uniform eta.
  *
- * Ohm's law of PHARE has no "differential drift" term D = (eta n_e / S) sum_s q_s^2 n_s (V_s - U),
- * U = sum_k q_k F_k / n_e: D = 0 when all populations have the same charge. With mixed charges and
- * populations drifting relative to each other, the total momentum is then not exactly conserved.
+ * The sum of these frictions over all ions is - n_e (eta J + D), with D = eta G the differential
+ * drift term of Ohm's law (IonDrift below, D = 0 when all charges are equal): ions and electrons
+ * conserve momentum.
  */
+/* Ion moments of the friction, on every moment node: no layout, no eta, no state.
+ *
+ *     S = sum_k q_k^2 n_k,     w = n_e / S  (0 where S = 0, no ion),
+ *     G = w sum_s q_s^2 F_s - sum_k q_k F_k,
+ *
+ * w is the friction weight of the ion push (IonFriction). eta G = D is the differential drift
+ * term of Ohm's law, D = (m_e / e) sum_s nu_es (V_s - U): the friction of the electrons on the
+ * drift of each population relative to the mean ion velocity U = sum_k q_k F_k / n_e (eta J is the
+ * friction on U itself). D = 0 with one population or when all charges are equal
+ * (hasMixedCharges): the electrons compute G only otherwise (electrons.hpp), Ohm adds eta G
+ * projected on the E points (ohm.hpp).
+ */
+struct IonDrift
+{
+    template<typename Ions>
+    NO_DISCARD static bool hasMixedCharges(Ions const& ions)
+    {
+        return core::any(ions, [&](auto const& pop) {
+            return pop.charge() != std::begin(ions)->charge();
+        });
+    }
+
+    // w on the node i
+    template<typename Ions>
+    NO_DISCARD static double weightAt(Ions const& ions, std::size_t const i)
+    {
+        auto S = 0.;
+        for (auto const& pop : ions)
+            S += pop.charge() * pop.charge() * pop.particleDensity().data()[i];
+        return S > 0 ? ions.chargeDensity().data()[i] / S : 0.;
+    }
+
+    // w on every node
+    template<typename Ions, typename Field>
+    static void weight(Ions const& ions, Field& w)
+    {
+        for (std::size_t i = 0; i < w.size(); ++i)
+            w.data()[i] = weightAt(ions, i);
+    }
+
+    // G on every node
+    template<typename Ions, typename VecField>
+    static void drift(Ions const& ions, VecField& G)
+    {
+        auto const& Fq = ions.chargeFlux();
+
+        for (std::size_t i = 0; i < ions.chargeDensity().size(); ++i)
+        {
+            auto const w = weightAt(ions, i);
+            auto Q2      = std::array{0., 0., 0.}; // sum_k q_k^2 F_k
+            for (auto const& pop : ions)
+                for (std::size_t c = 0; c < 3; ++c)
+                    Q2[c] += pop.charge() * pop.charge() * pop.flux()[c].data()[i];
+            for (std::size_t c = 0; c < 3; ++c)
+                G[c].data()[i] = w * Q2[c] - Fq[c].data()[i];
+        }
+    }
+};
+
+
 //! uniform resistivity: eta at any E point
 struct UniformEta
 {
@@ -90,29 +151,8 @@ public:
     }
 
 
-    // friction weight w = n_e / sum_k q_k^2 n_k on every node, 0 where there is no ion. Not
-    // needed (left untouched) with a single population, see operator()
-    template<typename Ions, typename Field>
-    void frictionWeight(Ions const& ions, Field& weight) const
-    {
-        if (ions.size() == 1)
-            return;
-        weight.zero();
-        for (auto const& pop : ions)
-        {
-            auto const q2 = pop.charge() * pop.charge();
-            auto const& n = pop.particleDensity();
-            std::transform(std::begin(weight), std::end(weight), std::begin(n), std::begin(weight),
-                           [q2](auto const s, auto const ns) { return s + q2 * ns; });
-        }
-        auto const& ne = ions.chargeDensity();
-        std::transform(std::begin(ne), std::end(ne), std::begin(weight), std::begin(weight),
-                       [](auto const n_e, auto const s) { return s > 0 ? n_e / s : 0.; });
-    }
-
-
     /* Es = E + F_s / q_s for the population pop, on the whole ghost box of E.
-     * weight from frictionWeight(), J = curl B on the ghost box of J shrunk by one, popTerm a
+     * weight from IonDrift::weight(), J = curl B on the ghost box of J shrunk by one, popTerm a
      * primal scratch vector field (overwritten). Reads the moments of pop: call before they are
      * reset. A single population feels E - eta J exactly: weight, popTerm and the moments are not
      * read.
@@ -161,6 +201,19 @@ private:
     }
 
 
+    // the index ijk of an E point, moved inside the box inner (the ghost box shrunk by one): J is
+    // not known on the outermost ghost layer, the next layer inward is read there
+    template<typename InnerBox, typename... Indexes>
+    static MeshIndex<dimension> clamped_(InnerBox const& inner, Indexes const&... ijk)
+    {
+        std::array<std::uint32_t, dimension> const at{static_cast<std::uint32_t>(ijk)...};
+        MeshIndex<dimension> clamped;
+        for (std::size_t d = 0; d < dimension; ++d)
+            clamped[d] = std::clamp(at[d], inner.lower[d], inner.upper[d]);
+        return clamped;
+    }
+
+
     // the field of a single population, E - eta J
     template<auto component, typename VecField>
     void minusEtaJ_(VecField const& J, VecField const& E, VecField& Es) const
@@ -171,11 +224,8 @@ private:
         auto const inner = shrink(layout_.ghostBoxFor(Esc), 1);
 
         layout_.evalOnGhostBox(Esc, [&](auto const&... ijk) {
-            std::array<std::uint32_t, dimension> const at{static_cast<std::uint32_t>(ijk)...};
-            std::array<std::uint32_t, dimension> clamped;
-            for (std::size_t d = 0; d < dimension; ++d)
-                clamped[d] = std::clamp(at[d], inner.lower[d], inner.upper[d]);
-            Esc(ijk...) = Ec(ijk...) - etaAt_(Esc, ijk...) * Jc(clamped);
+            auto const clamped = clamped_(inner, ijk...);
+            Esc(ijk...)        = Ec(ijk...) - etaAt_(Esc, ijk...) * Jc(clamped.toArray());
         });
     }
 
@@ -189,15 +239,10 @@ private:
         auto const& Pc = popTerm(component);
         auto& Esc      = Es(component);
 
-        auto const ghostBox = layout_.ghostBoxFor(Esc);
-        auto const inner    = shrink(ghostBox, 1);
+        auto const inner = shrink(layout_.ghostBoxFor(Esc), 1);
 
         layout_.evalOnGhostBox(Esc, [&](auto const&... ijk) {
-            std::array<std::uint32_t, dimension> const at{static_cast<std::uint32_t>(ijk)...};
-            MeshIndex<dimension> clamped;
-            for (std::size_t d = 0; d < dimension; ++d)
-                clamped[d] = std::clamp(at[d], inner.lower[d], inner.upper[d]);
-
+            auto const clamped   = clamped_(inner, ijk...);
             auto const weightOnE = GridLayout::template project<Scalar::rho, eQty>(weight, clamped);
             auto const popOnE    = GridLayout::template project<vQty, eQty>(Pc, clamped);
 

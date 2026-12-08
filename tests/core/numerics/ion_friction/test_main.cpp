@@ -2,6 +2,7 @@
 #include "simulator/simulator_def.hpp"
 
 #include "core/numerics/ion_friction/ion_friction.hpp"
+#include "core/numerics/ohm/ohm.hpp"
 
 #include "tests/core/data/vecfield/test_vecfield_fixtures.hpp"
 
@@ -183,7 +184,7 @@ TYPED_TEST(IonFrictionTest, OnePopulationFeelsEMinusEtaJ)
         auto const& ions   = *ionsPtr;
         IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout,
                                                                        TestFixture::eta};
-        friction.frictionWeight(ions, this->weight);
+        IonDrift::weight(ions, this->weight);
         friction(ions.pops[0], ions, this->weight, this->J, this->popTerm, this->E, this->Es);
 
         for (auto const c : {Component::X, Component::Y, Component::Z})
@@ -212,7 +213,7 @@ TYPED_TEST(IonFrictionTest, OnePopulationDoesNotReadWeightNorMoments)
         this->fill(this->popTerm(c), nan);
 
     IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout, TestFixture::eta};
-    friction.frictionWeight(ions, this->weight);
+    IonDrift::weight(ions, this->weight);
     friction(ions.pops[0], ions, this->weight, this->J, this->popTerm, this->E, this->Es);
 
     for (auto const c : {Component::X, Component::Y, Component::Z})
@@ -237,7 +238,7 @@ TYPED_TEST(IonFrictionTest, OnePopulationFeelsLocalEta)
     };
     IonFriction<typename TestFixture::GridLayout_t, decltype(etaAt)> const friction{this->layout,
                                                                                     etaAt};
-    friction.frictionWeight(ions, this->weight);
+    IonDrift::weight(ions, this->weight);
     friction(ions.pops[0], ions, this->weight, this->J, this->popTerm, this->E, this->Es);
 
     for (auto const c : {Component::X, Component::Y, Component::Z})
@@ -253,8 +254,10 @@ TYPED_TEST(IonFrictionTest, OnePopulationFeelsLocalEta)
 
 
 
-// uniform moments, two or three populations: the force on one ion is the friction F_s above,
-// and with equal charges the total friction is - n_e eta J (no D term in Ohm's law)
+// uniform moments, two or three populations: the force on one ion is the friction F_s above, and
+// the total friction on the ions is - n_e (eta J + D), the reaction of the friction in Ohm's law,
+// D = eta G from IonDrift::drift, D = (eta n_e / S) sum_s q_s^2 n_s (V_s - U). D = 0
+// when the charges are equal
 TYPED_TEST(IonFrictionTest, UniformPopulationsFeelTheirOwnDrag)
 {
     struct Case
@@ -267,6 +270,10 @@ TYPED_TEST(IonFrictionTest, UniformPopulationsFeelTheirOwnDrag)
         {{1., 1.}, {1., 0.3}, {{0.1, -0.2, 0.05}, {1.5, 0.4, -0.3}}, true},
         {{1., 1., 1.}, {0.8, 0.1, 0.4}, {{0., 0., 0.}, {2., 0., 0.}, {-0.5, 0.7, 0.2}}, true},
         {{1., 2.}, {1., 0.2}, {{0.1, 0., 0.}, {-0.3, 0.5, 0.}}, false},
+        {{1., 2., 1.},
+         {0.8, 0.1, 0.05},
+         {{0.1, 0., 0.2}, {-0.25, 0.3, 0.}, {0.3, -0.1, 0.4}},
+         false},
     };
     auto const Jv = std::array{0.3, -0.25, 0.6};
 
@@ -300,7 +307,7 @@ TYPED_TEST(IonFrictionTest, UniformPopulationsFeelTheirOwnDrag)
 
         IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout,
                                                                        TestFixture::eta};
-        friction.frictionWeight(ions, this->weight);
+        IonDrift::weight(ions, this->weight);
 
         auto total = std::array{0., 0., 0.};
         for (std::size_t s = 0; s < cs.q.size(); ++s)
@@ -322,11 +329,30 @@ TYPED_TEST(IonFrictionTest, UniformPopulationsFeelTheirOwnDrag)
                 total[c] += cs.n[s] * expected;
             }
         }
-        if (cs.sameCharge)
-        {
+
+        // D by hand, and by IonDrift::drift (G on every moment node)
+        auto D = std::array{0., 0., 0.};
+        for (std::size_t s = 0; s < cs.q.size(); ++s)
             for (std::size_t c = 0; c < 3; ++c)
-                EXPECT_NEAR(total[c], -ne * TestFixture::eta * Jv[c], 1e-13);
+                D[c] += TestFixture::eta * ne / S * cs.q[s] * cs.q[s] * cs.n[s]
+                        * (cs.V[s][c] - Fq[c] / ne);
+        auto G = this->vector("G", HybridQuantity::Vector::V);
+        IonDrift::drift(ions, G);
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            auto const comp = static_cast<Component>(c);
+            auto maxError   = 0.;
+            this->layout.evalOnGhostBox(G(comp), [&](auto const&... ijk) {
+                maxError = std::max(maxError, std::abs(TestFixture::eta * G(comp)(ijk...) - D[c]));
+            });
+            EXPECT_LT(maxError, 1e-14);
+            if (cs.sameCharge)
+                EXPECT_LT(std::abs(D[c]), 1e-14);
+
+            EXPECT_NEAR(total[c], -ne * (TestFixture::eta * Jv[c] + D[c]), 1e-13);
         }
+        if (!cs.sameCharge) // the mixed cases do test D
+            EXPECT_GT(std::hypot(D[0], D[1], D[2]), 1e-3);
     }
 }
 
@@ -354,7 +380,7 @@ TYPED_TEST(IonFrictionTest, EmptyNodesGiveFiniteFields)
     this->sumMoments(ions);
 
     IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout, TestFixture::eta};
-    friction.frictionWeight(ions, this->weight);
+    IonDrift::weight(ions, this->weight);
     for (auto const& pop : ions.pops)
     {
         friction(pop, ions, this->weight, this->J, this->popTerm, this->E, this->Es);
@@ -374,11 +400,52 @@ TYPED_TEST(IonFrictionTest, EmptyNodesGiveFiniteFields)
             this->fill(pop.F(c), 0.);
     }
     this->sumMoments(vacuum);
-    friction.frictionWeight(vacuum, this->weight);
+    IonDrift::weight(vacuum, this->weight);
     friction(vacuum.pops[0], vacuum, this->weight, this->J, this->popTerm, this->E, this->Es);
     for (auto const c : {Component::X, Component::Y, Component::Z})
         this->layout.evalOnGhostBox(this->Es(c), [&](auto const&... ijk) {
             EXPECT_EQ(this->Es(c)(ijk...), this->E(c)(ijk...));
+        });
+}
+
+
+
+// the differential drift term of Ohm's law is computed only when the charges differ
+TYPED_TEST(IonFrictionTest, IonDriftOnlyWithMixedCharges)
+{
+    EXPECT_FALSE(IonDrift::hasMixedCharges(*this->ions({1.})));
+    EXPECT_FALSE(IonDrift::hasMixedCharges(*this->ions({2.})));
+    EXPECT_FALSE(IonDrift::hasMixedCharges(*this->ions({1., 1., 1.})));
+    EXPECT_TRUE(IonDrift::hasMixedCharges(*this->ions({1., 2.})));
+    EXPECT_TRUE(IonDrift::hasMixedCharges(*this->ions({1., 1., 2.})));
+}
+
+
+
+// G stays finite on nodes without ions, and is zero there
+TYPED_TEST(IonFrictionTest, IonDriftIsZeroInVacuum)
+{
+    auto const ionsPtr = this->ions({1., 2.});
+    auto& ions         = *ionsPtr;
+    auto k             = 0;
+    this->layout.evalOnGhostBox(ions.pops[0].n, [&](auto const&... ijk) {
+        if (++k % 4 == 0)
+            for (auto& pop : ions.pops)
+            {
+                pop.n(ijk...) = 0.;
+                for (auto const c : {Component::X, Component::Y, Component::Z})
+                    pop.F(c)(ijk...) = 0.;
+            }
+    });
+    this->sumMoments(ions);
+
+    auto G = this->vector("G", HybridQuantity::Vector::V);
+    IonDrift::drift(ions, G);
+    for (auto const c : {Component::X, Component::Y, Component::Z})
+        this->layout.evalOnGhostBox(G(c), [&](auto const&... ijk) {
+            EXPECT_TRUE(std::isfinite(G(c)(ijk...)));
+            if (ions.ne(ijk...) == 0.)
+                EXPECT_EQ(G(c)(ijk...), 0.);
         });
 }
 

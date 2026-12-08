@@ -725,7 +725,7 @@ void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, Hy
             electromagAvg_.B, Javg_);
 
         core::IonFriction<GridLayout> const friction{layout, ohm_info.eta};
-        friction.frictionWeight(ions, frictionWeight_);
+        core::IonDrift::weight(ions, frictionWeight_);
         electromagIons_.B.copyData(electromagAvg_.B);
 
         ionUpdater_.updatePopulations(
