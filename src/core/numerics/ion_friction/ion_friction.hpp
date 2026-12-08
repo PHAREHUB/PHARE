@@ -71,6 +71,17 @@ namespace PHARE::core
  * With w = n_e / S taken from the averaged densities, the sum of these frictions over all ions
  * is - n_e (eta J + D) at each E node, with D = eta Q the differential drift term of Ohm's law
  * (IonDrift below, D = 0 when all charges are equal): ions and electrons conserve momentum.
+ *
+ * This balance holds node by node for the densities averaged to the E nodes, not exactly on the
+ * particles. The force on the particles of s at an E node is q_s n_s Es with n_s deposited with
+ * the weights of the E gather (those of fluxE), not the average of the moment nodes. The two
+ * differ where the density changes at the cell scale, so with two populations or more the
+ * kicks of all ions do not sum exactly to - n_e (eta J + D). Measured with two equal-charge
+ * counterstreams, E = J = 0: about 0.1 % of the friction on one population at a step-wise
+ * density wave, up to 0.5 % at a beam front in 2D (2 to 6 % node by node there); in a uniform
+ * plasma only particle noise (0.005 % at 1000 particles per cell). Depositing n_s on the E nodes
+ * with the gather weights would make it exact. One population feels E - eta J and is not
+ * concerned.
  */
 /* Ion moments of the friction: no eta, no state.
  *
