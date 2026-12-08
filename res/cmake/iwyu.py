@@ -61,7 +61,7 @@ def main():
 
     project = Path(args.project).resolve()
     source = Path(rest[rest.index("-c") + 1]).resolve()
-    output = rest[rest.index("-o") + 1]
+    output = _build_output(rest[rest.index("-o") + 1], args.build)
     if not _is_checked(source, project, args.only):
         return 0
     if not _is_first(source, output, args):
@@ -476,6 +476,12 @@ def _entry_output(entry, build, default=None):
     if output is not None and os.path.isabs(output):
         output = os.path.relpath(output, os.path.abspath(build))
     return output
+
+
+def _build_output(output, build):
+    """-o relative to the build directory, as _entry_output gives compile_commands.json outputs:
+    ninja compiles from the build directory, make from each target's own directory"""
+    return os.path.relpath(Path.cwd() / output, os.path.realpath(build))
 
 
 def _is_first(source, output, args):

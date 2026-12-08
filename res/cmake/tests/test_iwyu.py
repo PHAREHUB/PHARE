@@ -116,6 +116,50 @@ class AbsoluteOutputs(Case):
         self.assertEqual(by_source[self.t.project / "src/a.cpp"][2], "t1/a.o")
 
 
+class MakefileOutputs(Case):
+    """make compiles from the target's directory, -o relative to it, while compile_commands.json
+    outputs are relative to the build directory: neither is the first command skipped nor its
+    report pruned"""
+
+    def setUp(self):
+        self.t = self.tree()
+        self.t.write("src/a.cpp")
+        self.target = self.t.build / "sub"
+        self.target.mkdir()
+        self.t.compile_commands(
+            [
+                self.t.entry("src/a.cpp", "sub/CMakeFiles/l1.dir/a.cpp.o"),
+                self.t.entry("src/a.cpp", "sub/CMakeFiles/l2.dir/a.cpp.o"),
+            ]
+        )
+
+    def output(self, o, cwd):
+        with contextlib.chdir(cwd):
+            return iwyu._build_output(o, self.t.args().build)
+
+    def test_build_output(self):
+        made = "sub/CMakeFiles/l1.dir/a.cpp.o"
+        self.assertEqual(self.output("CMakeFiles/l1.dir/a.cpp.o", self.target), made)
+        self.assertEqual(self.output(made, self.t.build), made)  # ninja
+
+    def test_is_first(self):
+        source = self.t.project / "src/a.cpp"
+        first = self.output("CMakeFiles/l1.dir/a.cpp.o", self.target)
+        other = self.output("CMakeFiles/l2.dir/a.cpp.o", self.target)
+        self.assertTrue(iwyu._is_first(source, first, self.t.args()))
+        self.assertFalse(iwyu._is_first(source, other, self.t.args()))
+
+    def test_prune_keeps_own_report(self):
+        output = self.output("CMakeFiles/l1.dir/a.cpp.o", self.target)
+        kept = self.t.reports / iwyu._tu_report_name(output)
+        gone = self.t.reports / iwyu._tu_report_name("old/b.o")
+        kept.write_text("")
+        gone.write_text("")
+        iwyu._prune(self.t.args(), self.t.project, self.t.reports, output)
+        self.assertTrue(kept.exists())
+        self.assertFalse(gone.exists())
+
+
 class BuildJobs(unittest.TestCase):
     """the header pass runs as many at a time as the build that runs it"""
 
