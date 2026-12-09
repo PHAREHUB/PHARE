@@ -182,10 +182,9 @@ struct IonFrictionTest : public ::testing::Test
     double maxAbsInner(Where const& where, Value&& value) const
     {
         auto max = 0.;
-        layout.evalOnShrinkedGhostBox(where, ConstArray<std::uint32_t, dim>(1),
-                                      [&](auto const&... ijk) {
-                                          max = maxOrNaN(max, std::abs(value(ijk...)));
-                                      });
+        layout.evalOnShrinkedGhostBox(
+            where, ConstArray<std::uint32_t, dim>(1),
+            [&](auto const&... ijk) { max = maxOrNaN(max, std::abs(value(ijk...))); });
         return max;
     }
 };
@@ -528,8 +527,7 @@ TYPED_TEST(IonFrictionTest, KeptTermsGiveTheSameField)
 {
     auto const ionsPtr = this->ions({1., 2., 1.});
     auto const& ions   = *ionsPtr;
-    IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout,
-                                                                   TestFixture::eta};
+    IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout, TestFixture::eta};
     IonDrift::chargeSquaredDensity(ions, this->S);
     auto W  = this->vector("W", HybridQuantity::Vector::E);
     auto P  = this->vector("P", HybridQuantity::Vector::E);
@@ -553,8 +551,8 @@ TYPED_TEST(IonFrictionTest, KeptTermsGiveTheSameField)
             {
                 auto maxError = 0.;
                 this->layout.evalOnGhostBox(Es(c), [&](auto const&... ijk) {
-                    maxError = TestFixture::maxOrNaN(
-                        maxError, std::abs(Es(c)(ijk...) - this->Es(c)(ijk...)));
+                    maxError = TestFixture::maxOrNaN(maxError,
+                                                     std::abs(Es(c)(ijk...) - this->Es(c)(ijk...)));
                 });
                 EXPECT_LT(maxError, 1e-14);
             }
@@ -636,7 +634,7 @@ TYPED_TEST(IonFrictionTest, CounterstreamsDecayAtSecondOrderInTime)
     // one step: the midpoint formula
     {
         auto const dt = 0.1, x = eta * dt;
-        auto const v  = step({v0, -v0}, dt, true);
+        auto const v = step({v0, -v0}, dt, true);
         EXPECT_NEAR(v[0], v0 * (1 - x + x * x / 2), 1e-14);
         EXPECT_NEAR(v[1], -v0 * (1 - x + x * x / 2), 1e-14);
         auto const vOld = step({v0, -v0}, dt, false);
@@ -669,9 +667,9 @@ TYPED_TEST(IonFrictionTest, CounterstreamsDecayAtSecondOrderInTime)
 // the reductions above must fail on NaN: maxOrNaN keeps it, std::max would drop it
 TEST(IonFrictionTestHelpers, MaxOrNaNKeepsNaN)
 {
-    using Fixture    = IonFrictionTest<std::pair<DimConst<1>, InterpConst<1>>>;
-    auto const nan   = std::numeric_limits<double>::quiet_NaN();
-    auto const inf   = std::numeric_limits<double>::infinity();
+    using Fixture  = IonFrictionTest<std::pair<DimConst<1>, InterpConst<1>>>;
+    auto const nan = std::numeric_limits<double>::quiet_NaN();
+    auto const inf = std::numeric_limits<double>::infinity();
     EXPECT_TRUE(std::isnan(Fixture::maxOrNaN(0., nan)));
     EXPECT_TRUE(std::isnan(Fixture::maxOrNaN(nan, 0.)));
     EXPECT_TRUE(std::isnan(Fixture::maxOrNaN(0., inf)));
