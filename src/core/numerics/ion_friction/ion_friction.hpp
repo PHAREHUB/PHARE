@@ -99,6 +99,10 @@ namespace PHARE::core
  */
 struct IonDrift
 {
+    // Exact comparison on purpose: this only skips computing Q, which is exactly 0 when all
+    // charges are equal (they are read from the input, so equal charges are the same double).
+    // Charges that differ, even slightly, give a non-zero Q that must be computed: a tolerance
+    // would drop it.
     template<typename Ions>
     NO_DISCARD static bool hasMixedCharges(Ions const& ions)
     {
