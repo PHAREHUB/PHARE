@@ -9,9 +9,7 @@
 
 #include <algorithm>
 #include <array>
-#include <concepts>
 #include <cstddef>
-#include <utility>
 
 
 namespace PHARE::core
@@ -55,9 +53,6 @@ namespace PHARE::core
  *
  * J = curl B is not known on the outermost ghost layer of E (it needs B one node further). There
  * the correction of the next layer inward is used (zero gradient).
- *
- * eta may depend on the position (damping layers): EtaAt gives it at each E point, as Ohm's law
- * reads it. The default is a uniform eta.
  *
  * Time centering. The ions are pushed twice per step (doc/source/numerics/
  * hybrid_time_integration.rst): a trial push from the time-n moments, then the real push from
@@ -120,17 +115,11 @@ struct IonDrift
         return S;
     }
 
-    // S on every moment node
-    template<typename Ions, typename Field>
-    static void chargeSquaredDensity(Ions const& ions, Field& S)
+    // S on the moment nodes as a callable: summed from the current moments where it is read
+    template<typename Ions>
+    NO_DISCARD static auto chargeSquaredDensity(Ions const& ions)
     {
-        for (std::size_t i = 0; i < S.size(); ++i)
-        {
-            auto sum = 0.;
-            for (auto const& pop : ions)
-                sum += pop.charge() * pop.charge() * pop.particleDensity().data()[i];
-            S.data()[i] = sum;
-        }
+        return [&](auto const& node) { return chargeSquaredDensityAt(ions, node); };
     }
 
     // w at the E node `index` of the E component eQty: n_e and S (fields or callables on the
@@ -159,9 +148,9 @@ private:
     static void driftComponent_(GridLayout const& layout, Ions const& ions, VecField& Q)
     {
         auto constexpr dimension = GridLayout::dimension;
-        auto const S   = [&](auto const& node) { return chargeSquaredDensityAt(ions, node); };
-        auto const& Ji = ions.chargeFluxE()(component);
-        auto& Qc       = Q(component);
+        auto const S             = chargeSquaredDensity(ions);
+        auto const& Ji           = ions.chargeFluxE()(component);
+        auto& Qc                 = Q(component);
 
         layout.evalOnBox(Qc, [&](auto const&... ijk) {
             auto const w = weightOnE<eQty, GridLayout>(ions.chargeDensity(), S,
@@ -175,14 +164,6 @@ private:
 };
 
 
-//! uniform resistivity: eta at any E point
-struct UniformEta
-{
-    double eta;
-    double operator()(auto const& /*Ecomponent*/, auto const&... /*ijk*/) const { return eta; }
-};
-
-
 //! which ion push of the time step the friction terms are for (see IonFriction)
 enum class FrictionPush {
     trial, //!< from the time-n moments, which are kept
@@ -190,50 +171,22 @@ enum class FrictionPush {
 };
 
 
-template<typename GridLayout, typename EtaAt = UniformEta>
+template<typename GridLayout>
 class IonFriction
 {
     static constexpr auto dimension = GridLayout::dimension;
     using Scalar                    = GridLayout::Scalar;
 
 public:
-    // etaAt(Ecomponent, ijk...): eta at the local index ijk of the E component
-    IonFriction(GridLayout const& layout, EtaAt etaAt)
-        : layout_{layout}
-        , etaAt_{std::move(etaAt)}
-    {
-    }
-
     IonFriction(GridLayout const& layout, double const eta)
-        requires std::same_as<EtaAt, UniformEta>
-        : IonFriction{layout, UniformEta{eta}}
+        : layout_{layout}
+        , eta_{eta}
     {
-    }
-
-
-    /* Es = E + F_s / q_s for the population pop, on the whole ghost box of E.
-     * S from IonDrift::chargeSquaredDensity() before any population is moved, J = curl B on the
-     * ghost box of J shrunk by one. Reads the moments of pop: call before they are reset. A single
-     * population feels E - eta J exactly: S and the moments are not read.
-     */
-    template<typename Pop, typename Ions, typename Field, typename VecField>
-    void operator()(Pop const& pop, Ions const& ions, Field const& S, VecField const& J,
-                    VecField const& E, VecField& Es) const
-    {
-        if (ions.size() == 1)
-        {
-            minusEtaJ(J, E, Es);
-            return;
-        }
-
-        correct_<Component::X, Scalar::Ex>(pop, ions, S, J, E, Es);
-        correct_<Component::Y, Scalar::Ey>(pop, ions, S, J, E, Es);
-        correct_<Component::Z, Scalar::Ez>(pop, ions, S, J, E, Es);
     }
 
 
     // the field of a single population, Es = E - eta J on the whole ghost box of E: no moment
-    // is read (J as for operator())
+    // is read. J = curl B on the ghost box of J shrunk by one
     template<typename VecField>
     void minusEtaJ(VecField const& J, VecField const& E, VecField& Es) const
     {
@@ -246,27 +199,28 @@ public:
     /* The friction terms of a push, on the whole ghost box of E, from the current moments:
      * W = w (common to all populations) and P the population term of pop. With push = trial
      * they are set from the moments; with push = real they become the average of the values they
-     * hold (those of the trial push) and of those of the moments. S as for operator().
+     * hold (those of the trial push) and of those of the moments. Both read the moments: call
+     * them before any population is moved.
      */
-    template<typename Ions, typename Field, typename VecField>
-    void weight(Ions const& ions, Field const& S, VecField& W, FrictionPush const push) const
+    template<typename Ions, typename VecField>
+    void weight(Ions const& ions, VecField& W, FrictionPush const push) const
     {
-        weight_<Component::X, Scalar::Ex>(ions, S, W, push);
-        weight_<Component::Y, Scalar::Ey>(ions, S, W, push);
-        weight_<Component::Z, Scalar::Ez>(ions, S, W, push);
+        weight_<Component::X, Scalar::Ex>(ions, W, push);
+        weight_<Component::Y, Scalar::Ey>(ions, W, push);
+        weight_<Component::Z, Scalar::Ez>(ions, W, push);
     }
 
-    template<typename Pop, typename Ions, typename Field, typename VecField>
-    void populationTerm(Pop const& pop, Ions const& ions, Field const& S, VecField& P,
+    template<typename Pop, typename Ions, typename VecField>
+    void populationTerm(Pop const& pop, Ions const& ions, VecField& P,
                         FrictionPush const push) const
     {
-        populationTerm_<Component::X, Scalar::Ex>(pop, ions, S, P, push);
-        populationTerm_<Component::Y, Scalar::Ey>(pop, ions, S, P, push);
-        populationTerm_<Component::Z, Scalar::Ez>(pop, ions, S, P, push);
+        populationTerm_<Component::X, Scalar::Ex>(pop, ions, P, push);
+        populationTerm_<Component::Y, Scalar::Ey>(pop, ions, P, push);
+        populationTerm_<Component::Z, Scalar::Ez>(pop, ions, P, push);
     }
 
 
-    // Es = E - eta q (W J + P) on the whole ghost box of E, J read as in operator()
+    // Es = E - eta q (W J + P) on the whole ghost box of E, J read as in minusEtaJ
     template<typename VecField>
     void field(double const q, VecField const& W, VecField const& P, VecField const& J,
                VecField const& E, VecField& Es) const
@@ -282,7 +236,7 @@ public:
 
             layout_.evalOnGhostBox(Esc, [&](auto const&... ijk) {
                 auto const at   = clamped_(inner, ijk...).toArray();
-                auto const coef = etaAt_(Esc, ijk...) * q;
+                auto const coef = eta_ * q;
                 Esc(ijk...)     = Ec(ijk...) - coef * (Wc(ijk...) * Jc(at) + Pc(ijk...));
             });
         }
@@ -314,37 +268,7 @@ private:
 
         layout_.evalOnGhostBox(Esc, [&](auto const&... ijk) {
             auto const clamped = clamped_(inner, ijk...);
-            Esc(ijk...)        = Ec(ijk...) - etaAt_(Esc, ijk...) * Jc(clamped.toArray());
-        });
-    }
-
-
-    // Es = E - eta q_s [w J + w (n_e F_s / n_s - sum_k q_k F_k)] on the E nodes of one component,
-    // the population term 0 where n_s = 0
-    template<auto component, auto eQty, typename Pop, typename Ions, typename Field,
-             typename VecField>
-    void correct_(Pop const& pop, Ions const& ions, Field const& S, VecField const& J,
-                  VecField const& E, VecField& Es) const
-    {
-        auto const& Ec = E(component);
-        auto const& Jc = J(component);
-        auto const& Fs = pop.fluxE()(component);
-        auto const& Ji = ions.chargeFluxE()(component);
-        auto const& ns = pop.particleDensity();
-        auto const& ne = ions.chargeDensity();
-        auto& Esc      = Es(component);
-        auto const q   = pop.charge();
-
-        auto const inner = shrink(layout_.ghostBoxFor(Esc), 1);
-
-        layout_.evalOnGhostBox(Esc, [&](auto const&... ijk) {
-            auto const clamped = clamped_(inner, ijk...);
-            auto const at      = clamped.toArray();
-            auto const w       = IonDrift::weightOnE<eQty, GridLayout>(ne, S, clamped);
-            auto const popTerm = populationTermAt_<eQty>(w, ns, ne, Fs, Ji, clamped);
-
-            auto const coef = etaAt_(Esc, ijk...) * q;
-            Esc(ijk...)     = Ec(ijk...) - coef * (w * Jc(at) + popTerm);
+            Esc(ijk...)        = Ec(ijk...) - eta_ * Jc(clamped.toArray());
         });
     }
 
@@ -369,9 +293,10 @@ private:
     }
 
 
-    template<auto component, auto eQty, typename Ions, typename Field, typename VecField>
-    void weight_(Ions const& ions, Field const& S, VecField& W, FrictionPush const push) const
+    template<auto component, auto eQty, typename Ions, typename VecField>
+    void weight_(Ions const& ions, VecField& W, FrictionPush const push) const
     {
+        auto const S     = IonDrift::chargeSquaredDensity(ions);
         auto const& ne   = ions.chargeDensity();
         auto& Wc         = W(component);
         auto const inner = shrink(layout_.ghostBoxFor(Wc), 1);
@@ -383,11 +308,11 @@ private:
     }
 
 
-    template<auto component, auto eQty, typename Pop, typename Ions, typename Field,
-             typename VecField>
-    void populationTerm_(Pop const& pop, Ions const& ions, Field const& S, VecField& P,
+    template<auto component, auto eQty, typename Pop, typename Ions, typename VecField>
+    void populationTerm_(Pop const& pop, Ions const& ions, VecField& P,
                          FrictionPush const push) const
     {
+        auto const S     = IonDrift::chargeSquaredDensity(ions);
         auto const& Fs   = pop.fluxE()(component);
         auto const& Ji   = ions.chargeFluxE()(component);
         auto const& ns   = pop.particleDensity();
@@ -404,7 +329,7 @@ private:
 
 
     GridLayout layout_;
-    EtaAt etaAt_;
+    double eta_;
 };
 
 } // namespace PHARE::core

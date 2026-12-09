@@ -65,7 +65,7 @@ public:
             ions, [&](auto const&) -> Electromag const& { return em; }, boxing, dt, mode);
     }
 
-    // emFor(pop) gives the fields pushing pop; it is called before the moments of pop are reset
+    // emFor(pop) gives the fields pushing pop, called once per population just before its push
     template<typename EmFor, typename Boxing_t>
         requires std::invocable<EmFor&, typename Ions::value_type const&>
     void updatePopulations(Ions& ions, EmFor&& emFor, Boxing_t const& boxing, double dt,
@@ -89,17 +89,6 @@ private:
     template<typename EmFor, typename Boxing_t>
     void updateAndDepositAll_(Ions& ions, EmFor& emFor, Boxing_t const& boxing);
 
-    // the fields pushing pop, then the moments of pop the time loop deposits are reset (as
-    // resetMoments does for all populations)
-    template<typename Pop, typename EmFor>
-    static Electromag const& fieldsAndReset_(Pop& pop, EmFor& emFor)
-    {
-        Electromag const& em = emFor(std::as_const(pop));
-        pop.particleDensity().zero();
-        pop.fluxE().zero();
-        return em;
-    }
-
 
     // dealloced on regridding/load balancing coarsest
     ParticleArray tmp_particles_{Box{}}; //{std::make_unique<ParticleArray>(Box{})};
@@ -117,8 +106,7 @@ void IonUpdater<Ions, Electromag, GridLayout>::updatePopulations(Ions& ions, EmF
 {
     PHARE_LOG_SCOPE(3, "IonUpdater::updatePopulations");
 
-    // the moments of each population are reset just before it is pushed (fieldsAndReset_)
-    PHARE_DEBUG_DO(invalidateOutputMoments(ions);)
+    resetMoments(ions);
     pusher_->setMeshAndTimeStep(boxing.layout.meshSize(), dt);
 
     if (mode == UpdaterMode::domain_only)
@@ -217,7 +205,7 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositDomain_(Ions& ion
 
     for (auto& pop : ions)
     {
-        auto const& em = fieldsAndReset_(pop, emFor);
+        auto const& em = emFor(std::as_const(pop));
 
         auto& domain = (tmp_particles_ = pop.domainParticles()); // make local copy
 
@@ -282,7 +270,7 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositAll_(Ions& ions, 
     // finally all particles in non level ghost box are to be interpolated on mesh.
     for (auto& pop : ions)
     {
-        auto const& em = fieldsAndReset_(pop, emFor);
+        auto const& em = emFor(std::as_const(pop));
 
         auto& domainParticles = pop.domainParticles();
         auto domainPartRange  = makeIndexRange(domainParticles);

@@ -893,8 +893,8 @@ TYPED_TEST(IonUpdaterTest, momentsAreChangedInMomentsOnlyMode)
 
 
 // updatePopulations with a function giving the fields of each population (ion friction): the
-// function is called once per population, before that population's moments are reset, and only
-// the population given other fields is pushed differently
+// function is called once per population, and only the population given other fields is pushed
+// differently
 TYPED_TEST(IonUpdaterTest, eachPopulationIsPushedWithItsOwnFields)
 {
     using Electromag = TestFixture::Electromag;
@@ -924,26 +924,14 @@ TYPED_TEST(IonUpdaterTest, eachPopulationIsPushedWithItsOwnFields)
                                  UpdaterMode::domain_only);
     auto const shared = moments();
 
-    std::vector<double> densitySumAtCall;
+    auto calls = 0u;
     ionUpdater.updatePopulations(
         this->ions,
-        [&](auto const& pop) -> Electromag const& {
-            auto const& n = pop.particleDensity();
-            densitySumAtCall.push_back(std::accumulate(n.data(), n.data() + n.size(), 0.));
-            return densitySumAtCall.size() == 1 ? this->EM : shifted;
-        },
+        [&](auto const&) -> Electromag const& { return ++calls == 1 ? this->EM : shifted; },
         this->boxing, this->dt, UpdaterMode::domain_only);
     auto const perPopulation = moments();
 
-    ASSERT_EQ(densitySumAtCall.size(), 2u);
-    auto popIndex = 0u;
-    for (auto const& pop : this->ions)
-    {
-        auto const& n = shared[4 * popIndex];
-        EXPECT_GT(densitySumAtCall[popIndex], 0.) << pop.name();
-        EXPECT_DOUBLE_EQ(densitySumAtCall[popIndex], std::accumulate(n.begin(), n.end(), 0.));
-        ++popIndex;
-    }
+    ASSERT_EQ(calls, 2u);
     for (std::size_t i = 0; i < 4; ++i) // first population: same fields, same bits
         EXPECT_EQ(perPopulation[i], shared[i]);
     EXPECT_NE(perPopulation[5], shared[5]); // second population, flux x: pushed by shifted E_x
