@@ -364,6 +364,14 @@ TYPED_TEST(ElectronsTest, ThatElectronsAreUsable)
 
 
 
+// one population: no differential drift term in Ohm's law, no field for it
+TYPED_TEST(ElectronsTest, ThatOnePopulationHasNoDriftTerm)
+{
+    EXPECT_EQ(this->electrons.driftTerm(), nullptr);
+}
+
+
+
 
 TYPED_TEST(ElectronsTest, ThatElectronsDensityEqualIonDensity)
 {
@@ -687,6 +695,8 @@ struct TwoPopulationElectronsTest : public ::testing::Test
         , chargeFlux{"chargeFlux", layout, HybridQuantity::Vector::V}
         , chargeFluxE{"chargeFluxE", layout, HybridQuantity::Vector::J}
         , pressureTerm{"pressureTerm", layout, HybridQuantity::Vector::E}
+        , driftTerm{"StandardHybridElectronFluxComputer_driftTerm", layout,
+                    HybridQuantity::Vector::J}
         , ionTensor{"momentumTensor", layout, HybridQuantity::Tensor::M}
         , ionChargeDensity{"chargeDensity", HybridQuantity::Scalar::rho,
                            layout.allocSize(HybridQuantity::Scalar::rho)}
@@ -700,6 +710,10 @@ struct TwoPopulationElectronsTest : public ::testing::Test
         auto&& emm = std::get<0>(electrons.getCompileTimeResourcesViewList());
         auto&& fc  = std::get<0>(emm.getCompileTimeResourcesViewList());
         Ge.set_on(std::get<0>(fc.getCompileTimeResourcesViewList()));
+        // charges 1 and 2: the flux computer holds the field of Ohm's drift term
+        auto& drift = fc.getRunTimeResourcesViewList();
+        assert(drift.size() == 1);
+        driftTerm.set_on(drift[0]);
 
         auto&& pc                 = std::get<1>(emm.getCompileTimeResourcesViewList());
         auto const& [_, P, Pterm] = pc.getCompileTimeResourcesViewList();
@@ -730,7 +744,7 @@ struct TwoPopulationElectronsTest : public ::testing::Test
     GridYee layout                     = NDlayout<dim, Base::interp>::create();
     PHARE::initializer::PHAREDict dict = createTwoPopulationDict(pops);
 
-    UsableVecField<dim> J, Ge, Ve, Vi, chargeFlux, chargeFluxE, pressureTerm;
+    UsableVecField<dim> J, Ge, Ve, Vi, chargeFlux, chargeFluxE, pressureTerm, driftTerm;
     UsableTensorField<dim> ionTensor;
     GridND ionChargeDensity, ionMassDensity, Pe;
     std::array<PopulationBuffers, nbrPops> popBuffers;
@@ -774,6 +788,44 @@ TYPED_TEST(TwoPopulationElectronsTest, ThatElectronVelocityIsChargeWeighted)
         auto& Vecomp        = this->Ve[c];
         layout.evalOnBox(Vecomp, [&](auto const&... args) {
             EXPECT_DOUBLE_EQ(Vecomp(args...), expected) << "component " << c;
+        });
+    }
+}
+
+
+
+
+// charges 1 and 2: update() fills Q of Ohm's differential drift term D = eta Q on the E nodes,
+// Q = (n_e / S) sum_s q_s^2 F_s - sum_s q_s F_s, S = sum_s q_s^2 n_s, n_e = sum_s q_s n_s
+TYPED_TEST(TwoPopulationElectronsTest, ThatDriftTermIsComputedWithMixedCharges)
+{
+    auto& ions      = this->ions;
+    auto& electrons = this->electrons;
+
+    ions.computeDensitiesAndFluxE();
+    electrons.update(this->layout);
+    ASSERT_NE(electrons.driftTerm(), nullptr);
+
+    double Ne = 0, S = 0;
+    std::array<double, 3> chargeFlux{0., 0., 0.}, q2Flux{0., 0., 0.};
+    for (auto const& pop : this->pops)
+    {
+        Ne += pop.charge * pop.density;
+        S += pop.charge * pop.charge * pop.density;
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            chargeFlux[c] += pop.charge * pop.density * pop.velocity[c];
+            q2Flux[c] += pop.charge * pop.charge * pop.density * pop.velocity[c];
+        }
+    }
+
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        auto const expected = Ne / S * q2Flux[c] - chargeFlux[c];
+        EXPECT_GT(std::abs(expected), 1e-3);
+        auto& Qcomp = this->driftTerm[c];
+        this->layout.evalOnBox(Qcomp, [&](auto const&... args) {
+            EXPECT_NEAR(Qcomp(args...), expected, 1e-14) << "component " << c;
         });
     }
 }

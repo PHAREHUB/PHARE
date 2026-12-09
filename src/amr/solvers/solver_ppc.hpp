@@ -4,7 +4,10 @@
 #include "phare_mpi.hpp" // IWYU pragma: keep
 #include "core/models/quantities/hybrid_quantities.hpp"
 #include "core/numerics/ohm/ohm.hpp"
+#include "core/numerics/ampere/ampere.hpp"
+#include "core/numerics/ion_friction/ion_friction.hpp"
 #include "core/utilities/algorithm.hpp"
+#include "core/utilities/logic.hpp"
 #include "mpi/mpi_utils.hpp"
 #include "core/data/vecfield/vecfield.hpp"
 #include "core/numerics/ion_updater/ion_updater.hpp"
@@ -25,6 +28,7 @@
 #include <stdexcept>
 #include <tuple>
 #include <unordered_map>
+#include <vector>
 #include <cmath>
 
 
@@ -60,6 +64,35 @@ private:
 
     VecFieldT Bold_{this->name() + "_Bold", core::HybridQuantity::Vector::B};
     VecFieldT fluxSumE_{this->name() + "_fluxSumE", core::HybridQuantity::Vector::E};
+
+    // ion push with the reaction of the electron friction (core/numerics/ion_friction),
+    // registered and allocated only when Ohm's law is resistive (pushesWithFriction_)
+    Electromag electromagIons_{"EMIons"};
+    VecFieldT Javg_{this->name() + "_Javg", core::HybridQuantity::Vector::J};
+
+    // the friction terms W and P of each population (keepsFrictionTerms_), kept from the trial
+    // push and averaged with the predicted ones for the real push (core::FrictionPush)
+    struct FrictionTerms
+    {
+        VecFieldT W;
+        std::vector<VecFieldT> P; // one per population, never resized once registered
+
+        NO_DISCARD bool isUsable() const
+        {
+            return W.isUsable() and core::all(P, [](auto const& p) { return p.isUsable(); });
+        }
+        NO_DISCARD bool isSettable() const
+        {
+            return W.isSettable() and core::all(P, [](auto const& p) { return p.isSettable(); });
+        }
+        // const too: allocate() is const (as Electromag)
+        NO_DISCARD auto getCompileTimeResourcesViewList() { return std::forward_as_tuple(W); }
+        NO_DISCARD auto getCompileTimeResourcesViewList() const { return std::forward_as_tuple(W); }
+        NO_DISCARD auto& getRunTimeResourcesViewList() { return P; }
+        NO_DISCARD auto const& getRunTimeResourcesViewList() const { return P; }
+    };
+    FrictionTerms frictionTerms_{{this->name() + "_frictionW", core::HybridQuantity::Vector::E},
+                                 {}};
     std::unordered_map<std::size_t, double> oldTime_;
 
     core::OhmInfo ohm_info;
@@ -151,6 +184,17 @@ private:
                   double const currentTime, double const newTime);
 
 
+    // the ions are pushed with the reaction of the electron friction (resistive Ohm's law)
+    bool pushesWithFriction_() const { return ohm_info.isResistive(); }
+    // the friction terms kept between the pushes: read with two populations or more
+    bool keepsFrictionTerms_(HybridModel const& model) const
+    {
+        return pushesWithFriction_() and model.state.ions.size() > 1;
+    }
+
+    void moveIonsWithFriction_(level_t& level, HybridModel& model, auto const& levelBoxing,
+                               double const dt, core::UpdaterMode mode);
+
     void moveIons_(level_t& level, HybridModel& model, Messenger& fromCoarser,
                    double const currentTime, double const newTime, core::UpdaterMode mode);
 
@@ -216,6 +260,23 @@ void SolverPPC<HybridModel, AMR_Types>::registerResources(IPhysicalModel_t& mode
 
     hmodel.resourcesManager->registerResources(Bold_);
     hmodel.resourcesManager->registerResources(fluxSumE_);
+
+    // the friction resources are registered only where they are allocated: a restart requires
+    // every registered resource to be restored
+    // (MultiPhysicsIntegrator::checkRestartRestoredAllData_)
+    if (pushesWithFriction_())
+    {
+        hmodel.resourcesManager->registerResources(electromagIons_);
+        hmodel.resourcesManager->registerResources(Javg_);
+    }
+    if (keepsFrictionTerms_(hmodel) and frictionTerms_.P.empty())
+    {
+        frictionTerms_.P.reserve(hmodel.state.ions.size());
+        for (auto const& pop : hmodel.state.ions)
+            frictionTerms_.P.emplace_back(this->name() + "_frictionP_" + pop.name(),
+                                          core::HybridQuantity::Vector::E);
+        hmodel.resourcesManager->registerResources(frictionTerms_);
+    }
 }
 
 
@@ -231,6 +292,15 @@ void SolverPPC<HybridModel, AMR_Types>::allocate(IPhysicalModel_t& model, patch_
 
     hmodel.resourcesManager->allocate(Bold_, patch, allocateTime);
     hmodel.resourcesManager->allocate(fluxSumE_, patch, allocateTime);
+
+    // as registerResources
+    if (pushesWithFriction_())
+    {
+        hmodel.resourcesManager->allocate(electromagIons_, patch, allocateTime);
+        hmodel.resourcesManager->allocate(Javg_, patch, allocateTime);
+    }
+    if (keepsFrictionTerms_(hmodel))
+        hmodel.resourcesManager->allocate(frictionTerms_, patch, allocateTime);
 }
 
 
@@ -603,10 +673,17 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
     {
         PHARE_LOG_SCOPE(1, "SolverPPC::moveIons");
         auto dt = newTime - currentTime;
-        for (auto& patch : rm.enumerate(level, ions, electromagAvg_))
-            ionUpdater_.updatePopulations(ions, electromagAvg_,
-                                          levelBoxing.at(amr::to_string(patch->getGlobalId())), dt,
-                                          mode);
+        if (pushesWithFriction_())
+        {
+            moveIonsWithFriction_(level, model, levelBoxing, dt, mode);
+        }
+        else
+        {
+            for (auto& patch : rm.enumerate(level, ions, electromagAvg_))
+                ionUpdater_.updatePopulations(ions, electromagAvg_,
+                                              levelBoxing.at(amr::to_string(patch->getGlobalId())),
+                                              dt, mode);
+        }
     }
     catch (core::DictionaryException const& ex)
     {
@@ -665,6 +742,75 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
         fromCoarser.fillIonMomentGhosts(ions, level, newTime);
     }
     // no need to update time, since it has been done before
+}
+
+
+
+/* With a resistive Ohm's law, E holds eta J, the friction of the ions on the electrons. Each
+ * population is pushed with E plus the reaction of that friction on it (IonFriction): E - eta J
+ * for a single population. J is curl of B average, as the eta J held by E average.
+ * With two populations or more the correction also depends on the moments. The trial push
+ * (domain_only) reads the time-n moments and keeps its terms; the real push restarts from the
+ * time-n particles, so it uses the average of these and of the terms of the predicted moments,
+ * centered as E average is (core::FrictionPush).
+ */
+template<typename HybridModel, typename AMR_Types>
+void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, HybridModel& model,
+                                                              auto const& levelBoxing,
+                                                              double const dt,
+                                                              core::UpdaterMode mode)
+{
+    PHARE_LOG_SCOPE(1, "SolverPPC::moveIonsWithFriction_");
+
+    auto& rm   = *model.resourcesManager;
+    auto& ions = model.state.ions;
+
+    // per patch: J = curl of B average on the ghost box shrunk by one (B average ghosts are
+    // filled), the push fields take B average
+    auto const prepare = [&](auto const& layout) {
+        core::Ampere<GridLayout, core::AmpereBox{core::AmpereMode::ShrinkedGhost, 1}>{layout}(
+            electromagAvg_.B, Javg_);
+        electromagIons_.B.copyData(electromagAvg_.B);
+        return core::IonFriction<GridLayout>{layout, ohm_info.eta};
+    };
+
+    if (ions.size() == 1) // E - eta J: no moment read, the kept terms are not allocated
+    {
+        for (auto& patch : rm.enumerate(level, ions, electromagAvg_, electromagIons_, Javg_))
+        {
+            auto const& boxing = levelBoxing.at(amr::to_string(patch->getGlobalId()));
+            prepare(boxing.layout).minusEtaJ(Javg_, electromagAvg_.E, electromagIons_.E);
+            ionUpdater_.updatePopulations(ions, electromagIons_, boxing, dt, mode);
+        }
+        return;
+    }
+
+    auto const push = mode == core::UpdaterMode::domain_only ? core::FrictionPush::trial
+                                                             : core::FrictionPush::real;
+    auto& W         = frictionTerms_.W;
+    auto& P         = frictionTerms_.P;
+    for (auto& patch :
+         rm.enumerate(level, ions, electromagAvg_, electromagIons_, Javg_, frictionTerms_))
+    {
+        auto const& boxing  = levelBoxing.at(amr::to_string(patch->getGlobalId()));
+        auto const friction = prepare(boxing.layout);
+
+        // the terms read the moments: all are set before the updater resets them
+        friction.weight(ions, W, push);
+        auto Ps = std::begin(P);
+        for (auto const& pop : ions)
+            friction.populationTerm(pop, ions, *Ps++, push);
+
+        ionUpdater_.updatePopulations(
+            ions,
+            [&](auto const& pop) -> Electromag const& {
+                // P is ordered as the populations, held in a vector
+                auto const& Pk = P[static_cast<std::size_t>(&pop - &*std::begin(ions))];
+                friction.field(pop.charge(), W, Pk, Javg_, electromagAvg_.E, electromagIons_.E);
+                return electromagIons_;
+            },
+            boxing, dt, mode);
+    }
 }
 
 

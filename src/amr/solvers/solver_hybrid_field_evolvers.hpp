@@ -36,7 +36,7 @@ public:
             // Ohm takes the electron flux n Ve = Ji - J on the E nodes, formed where J and E
             // live (#1577), not Ve on the moment nodes
             (*this)(layout, ions.chargeDensity(), electrons.flux(), electrons.pressureTerm(), B, J,
-                    E);
+                    electrons.driftTerm(), E);
         }
     }
 
