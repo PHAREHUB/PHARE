@@ -21,11 +21,8 @@ void updater_routine(benchmark::State& state)
     using ParticleArray = PHARE_Types::Hybrid::ParticleArray_t;
     using Particle_t    = ParticleArray::value_type;
     using Ions          = PHARE::core::UsableIons_t<ParticleArray, interp>;
-    // the updater takes the Ions the simulator uses, not the test fixture: the fixture's members
-    // (chargeFlux, chargeDensity...) hide the Ions functions of the same name
-    using IonsView   = std::remove_cvref_t<decltype(std::declval<Ions&>().view())>;
-    using IonUpdater = core::IonUpdater<IonsView, Electromag_t, GridLayout_t>;
-    using Boxing_t   = PHARE::core::UpdaterSelectionBoxing<IonUpdater, GridLayout_t>;
+    using IonUpdater    = core::IonUpdater<Ions, Electromag_t, GridLayout_t>;
+    using Boxing_t      = PHARE::core::UpdaterSelectionBoxing<IonUpdater, GridLayout_t>;
 
     GridLayout_t layout{cells};
     Electromag_t em{layout};
@@ -49,8 +46,8 @@ void updater_routine(benchmark::State& state)
     auto dt             = new_time - current_time;
     while (state.KeepRunningBatch(1)) // while (state.KeepRunning())
     {
-        ionUpdater_.updatePopulations(*ions, em, boxing, dt, core::UpdaterMode::domain_only);
-        ionUpdater_.updateIons(*ions);
+        ionUpdater_.updatePopulations(ions, em, boxing, dt, core::UpdaterMode::domain_only);
+        ionUpdater_.updateIons(ions);
 
         patch_particles.domain_particles = particles_copy;
         auto& pack

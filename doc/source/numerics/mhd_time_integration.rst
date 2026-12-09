@@ -33,7 +33,7 @@ The four integrators
 
 ``mhd_timestepper`` takes ``"Euler"``, ``"TVDRK2"``, ``"TVDRK3"`` or ``"SSPRK4_5"``. The name
 is not case sensitive; an unknown name stops the run with an error
-(:src:`pyphare/pyphare/pharein/initialize/dict_populator.py#L54-L65`). "RK" stands for
+(:src:`pyphare/pyphare/pharein/initialize/dict_populator.py#L50-L61`). "RK" stands for
 Runge–Kutta; "TVD" and "SSP" (strong-stability-preserving) mean that, when a single Euler
 stage adds no new oscillation, the whole step adds none either, provided the time step is
 small enough.

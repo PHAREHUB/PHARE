@@ -53,7 +53,7 @@ The children rebuild the parent's cloud
 
 * Weight of a child = parent weight × its pattern weight × 2^d; the children's
   weights sum to the parent's × 2^d (pattern weights sum to 1, to float
-  precision) (:src:`src/amr/data/particles/refine/splitter.hpp#L100-L118`).
+  precision) (:src:`src/amr/data/particles/refine/splitter.hpp#L99-L117`).
 * 2D default: 4 children on the diagonals at ±0.572; 3D default: 6 on the axes
   at ±0.966 fine cells (order 1; ``split_2d.hpp``, ``split_3d.hpp``).
 
@@ -117,10 +117,10 @@ Weights are multiplied by 2^d
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Problem.** A weight is a density per particle (``n / nppc`` at init,
-:src:`src/core/data/ions/particle_initializers/maxwellian_particle_initializer.hpp#L222`);
+:src:`src/core/data/ions/particle_initializers/maxwellian_particle_initializer.hpp#L219`);
 a fine cell has 2^d times less volume.
 **Fix.** ``fineParticle.weight = weight × pattern weight × 2^d``
-(:src:`src/amr/data/particles/refine/splitter.hpp#L105`).
+(:src:`src/amr/data/particles/refine/splitter.hpp#L104`).
 
 The split box is grown by the largest child offset
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -128,7 +128,7 @@ The split box is grown by the largest child offset
 **Problem.** Parents just outside the box put children inside it (2D order 1
 N = 8 reaches 1.058 fine cells).
 **Fix.** ``splitBoxGrowth`` = max(half the particle size, ceil(max δ))
-(:src:`src/amr/data/particles/refine/splitter.hpp#L183-L191`). :pr:`1369`.
+(:src:`src/amr/data/particles/refine/splitter.hpp#L182-L190`). :pr:`1369`.
 
 Patterns come from published tables
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -143,7 +143,7 @@ N is fixed at compile time
 ``refined_particle_nbr`` picks a compiled simulator; the default build compiles
 :src:`res/sim/all.txt#L1-L33` (``PHARE_PERMUTATIONS`` can point elsewhere,
 :src:`src/python3/CMakeLists.txt#L5-L9`). Default = first value of each row
-(:src:`pyphare/pyphare/pharein/simulation.py#L217-L226`, taken at L237).
+(:src:`pyphare/pyphare/pharein/simulation.py#L206-L215`, taken at L237).
 
 .. list-table:: N built by default (bold: default)
    :header-rows: 1

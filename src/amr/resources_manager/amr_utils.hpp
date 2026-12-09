@@ -27,7 +27,6 @@
 #include <SAMRAI/hier/HierarchyNeighbors.h>
 #include <SAMRAI/geom/CartesianPatchGeometry.h>
 
-#include <map>
 #include <vector>
 #include <sstream>
 #include <utility>
@@ -318,22 +317,6 @@ namespace amr
             neighbors.getSameLevelNeighbors(patch.getBox(), patch.getPatchLevelNumber()));
         return core::makeLevelGhostOwnership(phare_box_from<dimension>(patch.getBox()),
                                              patch.getGlobalId(), neighbours, ghosts);
-    }
-
-
-    // makeLevelGhostOwnershipFor every local patch of level `ilvl`, by GlobalId: the one recipe
-    // for the time loop's deposit (messenger) and the outputs' (HybridLazyMoments)
-    template<typename GridLayoutT>
-    NO_DISCARD auto makeLevelGhostOwnershipOfLevel(SAMRAI::hier::PatchHierarchy const& hierarchy,
-                                                   int const ilvl)
-    {
-        std::map<SAMRAI::hier::GlobalId, core::LevelGhostOwnership<GridLayoutT::dimension>>
-            ownership;
-        auto const neighbors = makeLevelGhostNeighbors<GridLayoutT>(hierarchy, ilvl);
-        for (auto const& patch : *hierarchy.getPatchLevel(ilvl))
-            ownership.emplace(patch->getGlobalId(),
-                              makeLevelGhostOwnershipFor<GridLayoutT>(*patch, neighbors));
-        return ownership;
     }
 
 

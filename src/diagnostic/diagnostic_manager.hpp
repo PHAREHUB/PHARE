@@ -174,30 +174,13 @@ private:
     }
 
 
-    // the first dump_level that skips some quantities says so, once for the run
-    void logSkippedOnce_(std::vector<std::string> const& skipped, double const timeStamp)
-    {
-        if (skipped.empty() or lazySkipLogged_)
-            return;
-        std::string names;
-        for (auto const& quantity : skipped)
-            names += " " + quantity;
-        PHARE_LOG_LINE_STR("dump_level at t=" + std::to_string(timeStamp)
-                           + " (and later ones): not written, they are computed only when all "
-                             "levels are at the same time:"
-                           + names);
-        lazySkipLogged_ = true;
-    }
-
-
     std::vector<DiagnosticProperties> diagnostics_;
     std::unique_ptr<Writer> writer_;
     std::map<std::string, std::size_t> nextCompute_;
     std::map<std::string, std::size_t> nextWrite_;
     std::map<std::string, std::size_t> nextWriteElapsed_;
     std::optional<double> requestedTime_; // by a diagnostic written at this dump
-    bool onStepGrid_     = false;
-    bool lazySkipLogged_ = false;
+    bool onStepGrid_ = false;
 
     std::time_t const start_time_{mpi::unix_timestamp_now()};
 };
@@ -238,22 +221,15 @@ DiagnosticsManager<Writer>::addDiagDict(initializer::PHAREDict const& diagParams
 }
 
 
-// writes one level, at any point of a step (levels may be at different times): the fluid
-// quantities computed only when written (isLazyFluidQuantity) cannot be computed there and are
-// not written, so their files have no data at that time rather than stale data
 template<typename Writer>
 void DiagnosticsManager<Writer>::dump_level(std::size_t level, double timeStamp)
 {
-    std::vector<DiagnosticProperties*> writable;
-    std::vector<std::string> skipped;
-    for (auto& diag : diagnostics_)
-        if (isLazyFluidQuantity(diag))
-            skipped.push_back(diag.quantity);
-        else
-            writable.emplace_back(&diag);
+    std::vector<DiagnosticProperties*> activeDiagnostics;
 
-    logSkippedOnce_(skipped, timeStamp);
-    writer_->dump_level(level, writable, timeStamp);
+    for (auto& diag : diagnostics_)
+        activeDiagnostics.emplace_back(&diag);
+
+    writer_->dump_level(level, activeDiagnostics, timeStamp);
 }
 
 
@@ -264,13 +240,9 @@ bool DiagnosticsManager<Writer>::dump(double timeStamp, double timeStep)
     requestedTime_.reset();
     for (auto& diag : diagnostics_)
     {
-        // every write computes first, whatever triggered it (timestamp or elapsed time): some
-        // quantities are computed only when written (isLazyFluidQuantity)
-        bool const compute = needsCompute_(diag, timeStamp, timeStep);
-        bool const write   = needsWrite_(diag, timeStamp, timeStep);
-        if (compute or write)
+        if (needsCompute_(diag, timeStamp, timeStep))
             writer_->getDiagnosticWriterForType(diag.type)->compute(diag);
-        if (write)
+        if (needsWrite_(diag, timeStamp, timeStep))
             activeDiagnostics.emplace_back(&diag);
     }
 

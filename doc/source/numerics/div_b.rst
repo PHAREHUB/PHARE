@@ -50,7 +50,7 @@ and the discrete divergence of a cell is the sum of the differences across its f
 where :math:`B_x^{\,i\pm\frac12}` are the values of :math:`B_x` on the two faces of the cell
 along x, and likewise for :math:`B_y`
 
-(the operator is :src:`src/core/numerics/differential_operators.hpp#L160-L183`).
+(the operator is :src:`src/core/numerics/differential_operators.hpp#L159-L182`).
 
 .. _divb-one-level:
 
@@ -62,9 +62,9 @@ with E on the cell edges (:src:`src/core/numerics/faraday/faraday.hpp#L44-L57`):
 
 * **Hybrid:** the three Faraday updates of the predictor–predictor–corrector step all
   start from :math:`\mathbf B^n` and subtract a curl
-  (:src:`src/amr/solvers/solver_ppc.hpp#L419-L425`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L458-L463`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L500-L505`).
+  (:src:`src/amr/solvers/solver_ppc.hpp#L418-L424`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L457-L462`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L499-L504`).
 * **MHD:** each Euler stage updates B from the edge field of that stage, and every
   integrator adds the edge fields of its stages with the same weights as the fluxes, so the
   update is the curl of a weighted E (:doc:`mhd_time_integration`;
@@ -72,7 +72,7 @@ with E on the cell edges (:src:`src/core/numerics/faraday/faraday.hpp#L44-L57`):
   :src:`src/amr/solvers/time_integrator/base_mhd_timestepper.hpp#L115-L124`).
 
 The discrete curl and the discrete divergence are made of the same one-cell differences
-(:src:`src/core/numerics/differential_operators.hpp#L46-L140`), so the divergence of a
+(:src:`src/core/numerics/differential_operators.hpp#L45-L139`), so the divergence of a
 curl is zero term by term. The figure shows it on one cell.
 
 .. plot::
@@ -113,7 +113,7 @@ This is why:
 * a step does not remove a divergence that is already there;
 * in 1D nothing ever changes :math:`B_x`: the derivative along a missing direction is zero,
   so the curl has no x component (hybrid and MHD,
-  :src:`src/core/numerics/differential_operators.hpp#L85-L102`), and the MHD flux of
+  :src:`src/core/numerics/differential_operators.hpp#L84-L101`), and the MHD flux of
   :math:`B_x` is zero (:src:`src/core/numerics/MHD_equations/MHD_equations.hpp#L38`).
   :math:`\nabla\cdot\mathbf B=\partial_x B_x` stays as initialised: zero only for a uniform ``bx``.
 
@@ -199,8 +199,8 @@ Creating the fine level
 A new fine level, or one rebuilt by a regrid, is *not* sampled again from the user
 functions: its B is refined from the coarse level, so each fine cell starts with the
 divergence of its coarse parent (hybrid:
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L834-L853`; MHD:
-:src:`src/amr/messengers/mhd_messenger.hpp#L503-L524`). Only the second-order operator exists
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L761-L780`; MHD:
+:src:`src/amr/messengers/mhd_messenger.hpp#L498-L519`). Only the second-order operator exists
 (``refinement_order`` must be 2).
 
 The B refinement has two stages (hybrid and MHD):
@@ -277,7 +277,7 @@ remove it. For a coarse cell with divergence zero, the four fine cells get zero.
 At a **regrid**, the new level is made by copying B from the old fine level where the
 two overlap and refining it from the coarse level elsewhere; the refinement only writes
 the faces that are still empty
-(:src:`src/amr/data/field/refine/composite_field_refiner.hpp#L173-L179`). The copied
+(:src:`src/amr/data/field/refine/composite_field_refiner.hpp#L171-L177`). The copied
 regions are made of whole coarse cells (fine boxes are, with ratio 2), and, in the
 temporary data that SAMRAI builds for the interpolation, the B copies are rounded out to
 whole coarse cells so that neighbouring pieces agree on shared faces
@@ -294,8 +294,8 @@ A fine level needs B in its level ghost cells during every sub-step. They are fi
 this order: the coarse B is first interpolated in time, between its values at the start
 and at the end of the coarse step, then the result is refined with the two-stage
 operator (SAMRAI does the time interpolation on the coarse data before the refinement:
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L907-L915`,
-:src:`src/amr/messengers/mhd_messenger.hpp#L559-L595`). A time mix of two fields with
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L822-L830`,
+:src:`src/amr/messengers/mhd_messenger.hpp#L553-L590`). A time mix of two fields with
 the same divergence has that divergence, so the refined ghost cells get the divergence of
 their coarse parent, with one exception: the ghost cells that touch the fine interior.
 There, the face on the border itself belongs to the fine level and is advanced, not
@@ -325,8 +325,8 @@ fine level (refluxing, :doc:`/dev/refluxing`):
 * **MHD:** the fine level has summed its stage-weighted edge electric field and fluxes; the
   coarse level repeats one Euler update from its saved start state with them, B through
   Faraday with that E
-  (:src:`src/amr/solvers/solver_mhd.hpp#L347-L359`,
-  :src:`src/amr/messengers/mhd_messenger.hpp#L367-L372`).
+  (:src:`src/amr/solvers/solver_mhd.hpp#L345-L357`,
+  :src:`src/amr/messengers/mhd_messenger.hpp#L362-L367`).
 
 Two consequences:
 
