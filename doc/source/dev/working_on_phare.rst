@@ -65,7 +65,7 @@ Close to the GitHub CI build (:src:`.github/workflows/cmake_ubuntu.yml#L64-L71`)
    * - ``-DPHARE_DIAG_DOUBLES=1`` (in ``CMAKE_CXX_FLAGS``)
      - float
      - Diagnostics in double precision, both formats
-       (:src:`src/diagnostic/detail/h5writer.hpp#L39`, :src:`src/diagnostic/detail/vtkh5_type_writer.hpp#L140`).
+       (:src:`src/diagnostic/detail/h5writer.hpp#L38`, :src:`src/diagnostic/detail/vtkh5_type_writer.hpp#L137`).
 
 Tests
 -----

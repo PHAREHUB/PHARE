@@ -83,22 +83,22 @@ schematic: the speeds are not to scale.
   states. The flux is the average of the two fluxes, minus a diffusion term proportional
   to the jump:
   :math:`F=\tfrac12(F_L+F_R)-\tfrac12\,S\,(U_R-U_L)`
-  (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L50-L75`, flux
-  :src:`src/core/numerics/riemann_solvers/rusanov.hpp#L77-L86`).
+  (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L85-L110`, flux
+  :src:`src/core/numerics/riemann_solvers/rusanov.hpp#L148-L157`).
 * **HLL.** Two speeds, the slowest and the fastest signal:
   :math:`S_L=\min(v_{n,L}-c_{f,L},\,v_{n,R}-c_{f,R})`,
   :math:`S_R=\max(v_{n,L}+c_{f,L},\,v_{n,R}+c_{f,R})`. The flux is :math:`F_L` if
   :math:`S_L>0`, :math:`F_R` if :math:`S_R<0`, else
   :math:`\dfrac{S_R F_L - S_L F_R + S_L S_R\,(U_R-U_L)}{S_R-S_L}`
-  (:src:`src/core/numerics/riemann_solvers/hll.hpp#L55-L72`, flux
-  :src:`src/core/numerics/riemann_solvers/hll.hpp#L83-L99`). Only one state is kept
+  (:src:`src/core/numerics/riemann_solvers/hll.hpp#L93-L110`, flux
+  :src:`src/core/numerics/riemann_solvers/hll.hpp#L154-L170`). Only one state is kept
   between the two waves.
 * **HLLD.** The same :math:`S_L` and :math:`S_R`, plus three inner waves: the contact
   (speed :math:`S_M`) and two Alfvén waves (:math:`S_L^*`, :math:`S_R^*`). It keeps four
   inner states, so it can represent a contact discontinuity and the rotation of the
   transverse field across Alfvén waves. The inner states have the form given by Miyoshi and
-  Kusano (2005) (:src:`src/core/numerics/riemann_solvers/hlld.hpp#L62-L107`, states
-  :src:`src/core/numerics/riemann_solvers/hlld.hpp#L156-L309`).
+  Kusano (2005) (:src:`src/core/numerics/riemann_solvers/hlld.hpp#L90-L135`, states
+  :src:`src/core/numerics/riemann_solvers/hlld.hpp#L184-L337`).
 
 .. admonition:: A degenerate case of HLLD
    :class: note
@@ -107,7 +107,7 @@ schematic: the speeds are not to scale.
    :math:`S_L^*-S_L < 10^{-4}(S_M-S_L)` or :math:`S_R^*-S_R > -10^{-4}(S_R-S_M)`, the
    code sets :math:`S_L^*=S_R^*=S_M` and takes the HLL average for the magnetic field in
    the inner states, so HLLD then behaves like a three-state solver
-   (:src:`src/core/numerics/riemann_solvers/hlld.hpp#L180-L192`).
+   (:src:`src/core/numerics/riemann_solvers/hlld.hpp#L208-L220`).
 
 The contribution of the diffusion term is what "diffusive" means: Rusanov always adds
 :math:`\tfrac12 S\,(U_R-U_L)`, with the largest speed, to every variable; HLL uses the
@@ -168,23 +168,23 @@ B.
   :math:`S_L'=\min(0,S_L)` and :math:`S_R'=\max(0,S_R)`.
   For ``HLLD`` they are the HLL ones in the degenerate case above, and weights built from
   the inner speeds otherwise
-  (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L88-L95`,
-  :src:`src/core/numerics/riemann_solvers/hll.hpp#L106-L121`,
-  :src:`src/core/numerics/riemann_solvers/hlld.hpp#L527-L567`).
+  (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L159-L166`,
+  :src:`src/core/numerics/riemann_solvers/hll.hpp#L177-L192`,
+  :src:`src/core/numerics/riemann_solvers/hlld.hpp#L614-L654`).
   The upwind formulation is that of the constrained-transport literature; the code comment
   cites Mignone and Del Zanna (2021) for the clipped speeds
-  (:src:`src/core/numerics/riemann_solvers/hll.hpp#L108-L109`).
+  (:src:`src/core/numerics/riemann_solvers/hll.hpp#L179-L180`).
 * **Velocity at the face.** ``Rusanov`` uses the plain average of the left and right
   velocity. ``HLL`` and ``HLLD`` use the HLL-weighted average. The code comment states that
   this differs from Mignone and Del Zanna and follows the Idefix code (Lesur et al. 2023)
-  (:src:`src/core/numerics/riemann_solvers/hll.hpp#L102-L105`).
+  (:src:`src/core/numerics/riemann_solvers/hll.hpp#L173-L176`).
 * **Dimensions.** In 1D the edge field has the form of the flux of B with the sign changed,
   but with one face velocity for both sides. In 2D, :math:`E_x` and :math:`E_y` come from the
   faces of one direction only; :math:`E_z` in 2D, and all three components in 3D, average the
   weights of the faces that meet at the edge
-  (:src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L56-L113`,
-  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L115-L169`,
-  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L171-L226`).
+  (:src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L58-L88`,
+  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L91-L114`,
+  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L270-L293`).
 
 What "more diffusive" looks like
 --------------------------------

@@ -42,8 +42,8 @@ When a dump happens
 
 * ``Simulator.initialize`` dumps once, ``Simulator.advance`` after every
   step; restarts first, then diagnostics
-  (:src:`pyphare/pyphare/simulator/simulator.py#L130-L166`,
-  :src:`pyphare/pyphare/simulator/simulator.py#L234-L242`).
+  (:src:`pyphare/pyphare/simulator/simulator.py#L130-L165`,
+  :src:`pyphare/pyphare/simulator/simulator.py#L230-L238`).
 * ``t`` is SAMRAI's: the sum of the steps, so it drifts from ``n × dt`` by
   their rounding (~1e-11 relative after 1e6 steps). Constant ``dt``: every
   step is ``dt`` and the run stops after ``time_step_nbr`` steps, not when
@@ -54,18 +54,13 @@ When a dump happens
   the nearest step end, ``t_req − t < dt / 2``, and the data are labelled
   ``t_req``, not ``t``, which shows the drift: ``0.009000000000000001`` for
   ``0.009`` (``is_due``, :src:`src/core/utilities/timestamps.hpp#L69-L79`;
-  :src:`src/diagnostic/diagnostic_manager.hpp#L280-L282`).
+  :src:`src/diagnostic/diagnostic_manager.hpp#L252-L254`).
 * Adaptive ``dt``: ``t_req`` is due when ``t_req − t < dt`` compared in
   float, at the last step end before it, and the data are labelled ``t``;
   a dump is never missed or doubled, panel 2 shows why the float.
 * All passed times are consumed at once (``advance_past_due``,
   :src:`src/core/utilities/timestamps.hpp#L82-L98`); restarts use the same rule
   (:src:`src/restarts/restarts_manager.hpp#L144-L161`).
-* A diagnostic is computed before it is written, whatever made the write due
-  (``DiagnosticsManager::dump``,
-  :src:`src/diagnostic/diagnostic_manager.hpp#L260-L287`): population fluxes, bulk
-  velocity, charge flux and momentum tensors are computed only there
-  (:doc:`/dev/output_moments`).
 
 Writing in parallel (``phareh5``)
 ---------------------------------
@@ -95,11 +90,11 @@ Writing in parallel (``phareh5``)
 * HDF5 (with MPI) requires every rank to create every dataset, with the
   same arguments.
 * Pass 1 gathers each dataset's path and size from all ranks
-  (``create_data_set_per_mpi``, :src:`src/hdf5/detail/h5/h5_file.hpp#L139-L159`;
+  (``create_data_set_per_mpi``, :src:`src/hdf5/detail/h5/h5_file.hpp#L138-L158`;
   attributes: :src:`src/hdf5/detail/h5/h5_file.hpp#L204-L258`); pass 2
-  walks the patches and writes (:src:`src/diagnostic/detail/h5writer.hpp#L303-L372`).
+  walks the patches and writes (:src:`src/diagnostic/detail/h5writer.hpp#L295-L364`).
 * The writer is picked by ``format``: ``"phareh5"`` (default) or
-  ``"pharevtkhdf"`` (:src:`src/diagnostic/diagnostics.hpp#L49-L68`).
+  ``"pharevtkhdf"`` (:src:`src/diagnostic/diagnostics.hpp#L47-L66`).
   VTKHDF writes no ``particle``, ``meta``, ``info`` diagnostics, silently in
   a release build (:src:`src/diagnostic/detail/vtkh5_writer.hpp#L70-L86`).
 
@@ -119,13 +114,13 @@ Restarts
   diagnostics, so ``restart_time=<requested time>`` finds it; the file keeps
   ``t``, the exact time the restarted run starts from.
 * Path built in ``getRestartFileFullPath``
-  (:src:`src/amr/wrappers/hierarchy.hpp#L76-L86`); on load, Python and
+  (:src:`src/amr/wrappers/hierarchy.hpp#L75-L85`); on load, Python and
   SAMRAI open ``nodes.<current number of ranks>``: restart with the same
   number of ranks.
 * Load: ``restart_time="auto"`` picks the latest saved time
   (:src:`pyphare/pyphare/pharein/restarts.py#L57-L74`); only ``cells``,
   ``dl``, ``max_nbr_levels`` are compared with the saved run
-  (:src:`pyphare/pyphare/pharein/restarts.py#L189-L209`).
+  (:src:`pyphare/pyphare/pharein/restarts.py#L167-L187`).
 * ``keep_last`` deletes older time folders after a new restart
   (:src:`pyphare/pyphare/pharein/restarts.py#L17-L52`).
 
@@ -136,29 +131,18 @@ A rank with no patch still takes part
    **Problem.** A rank skipping an empty level would leave the others waiting in the collective calls.
 
    **Fix.** Every rank gets an entry, possibly empty, for every level up to the finest of all ranks
-   (:src:`src/diagnostic/detail/h5writer.hpp#L328-L332`).
+   (:src:`src/diagnostic/detail/h5writer.hpp#L320-L324`).
 
 Wall-clock times come from rank 0
    **Problem.** ``elapsed_timestamps`` compared to each node's clock: ranks could disagree.
 
-   **Fix.** ``mpi::unix_timestamp_now`` broadcasts rank 0's clock (:src:`src/mpi/mpi_utils.cpp#L101-L104`).
+   **Fix.** ``mpi::unix_timestamp_now`` broadcasts rank 0's clock (:src:`src/mpi/mpi_utils.cpp#L93-L96`).
 
 Open the restart file before the hierarchy exists
    **Problem.** SAMRAI's ``PatchHierarchy`` constructor checks whether the run is a restart.
 
    **Fix.** ``amr::Hierarchy`` inherits first from ``HierarchyRestarter``, which opens the file
-   (:src:`src/amr/wrappers/hierarchy.hpp#L46-L62`, :src:`src/amr/wrappers/hierarchy.hpp#L113`).
-
-Restart files that lack data are refused
-   **Problem.** A restart file restores only the patch data it holds; data registered since it
-   was written stays unallocated, and the first read of it crashes.
-
-   **Fix.** After loading, every resource the level's model reads from a restart file must be
-   allocated on every patch, else the run stops with an error naming the missing data. The
-   decision is shared by all ranks
-   (``mpi::any``), so none is left waiting for one that stopped (``checkRestartRestoredAllData_``,
-   :src:`src/amr/multiphysics_integrator.hpp#L370-L411`). Files written before :issue:`1577`
-   (no ion current on the E edges) cannot be loaded.
+   (:src:`src/amr/wrappers/hierarchy.hpp#L36-L73`, :src:`src/amr/wrappers/hierarchy.hpp#L112`).
 
 A restarted run takes the times of the run it continues
    **Problem.** PHARE computed each step end itself (``dt × n``, or a compensated sum) and
@@ -183,14 +167,11 @@ A restarted run regrids like the run it continues
 Fine-level and emergency dumps
    **Problem.** Normal dumps happen only at level 0 step ends; a crash loses the state that caused it.
 
-   **Fix.** ``fine_dump_lvl_max``: a refined level dumps its diagnostics at its own sub-step ends,
-   ignoring write timestamps (:src:`src/amr/multiphysics_integrator.hpp#L595-L611`,
-   :src:`src/diagnostic/diagnostic_manager.hpp#L241-L257`). ``allow_emergency_dumps``: some errors
+   **Fix.** ``fine_dump_lvl_max``: a refined level dumps all its diagnostics at its own sub-step ends,
+   ignoring write timestamps (:src:`src/amr/multiphysics_integrator.hpp#L464-L480`,
+   :src:`src/diagnostic/diagnostic_manager.hpp#L224-L233`). ``allow_emergency_dumps``: some errors
    dump all levels first (:src:`src/simulator/simulator.hpp#L636-L647`), only in builds where errors
-   are exceptions (``devMode``, :doc:`/dev/hpc_internals`). Both write one level at a time
-   (``dump_level``), when levels may be at different times: they skip the quantities computed on
-   demand (``isLazyFluidQuantity``, :src:`src/diagnostic/diagnostic_props.hpp#L60-L84`) and say
-   so once in the log, so these files have no data at that time rather than stale data.
+   are exceptions (``devMode``, :doc:`/dev/hpc_internals`).
 
 .. note:: Known issues
 
@@ -202,7 +183,6 @@ Fine-level and emergency dumps
 Go deeper
 ---------
 
-* :doc:`/dev/output_moments` — the ion moments computed only when a diagnostic writes them.
 * :doc:`/dev/hpc_internals` — what is collective, errors across ranks.
 
 Related
