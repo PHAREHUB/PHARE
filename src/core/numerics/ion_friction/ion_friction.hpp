@@ -218,15 +218,24 @@ public:
     {
         if (ions.size() == 1)
         {
-            minusEtaJ_<Component::X>(J, E, Es);
-            minusEtaJ_<Component::Y>(J, E, Es);
-            minusEtaJ_<Component::Z>(J, E, Es);
+            minusEtaJ(J, E, Es);
             return;
         }
 
         correct_<Component::X, Scalar::Ex>(pop, ions, S, J, E, Es);
         correct_<Component::Y, Scalar::Ey>(pop, ions, S, J, E, Es);
         correct_<Component::Z, Scalar::Ez>(pop, ions, S, J, E, Es);
+    }
+
+
+    // the field of a single population, Es = E - eta J on the whole ghost box of E: no moment
+    // is read (J as for operator())
+    template<typename VecField>
+    void minusEtaJ(VecField const& J, VecField const& E, VecField& Es) const
+    {
+        minusEtaJ_<Component::X>(J, E, Es);
+        minusEtaJ_<Component::Y>(J, E, Es);
+        minusEtaJ_<Component::Z>(J, E, Es);
     }
 
 
