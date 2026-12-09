@@ -65,7 +65,7 @@ std::array<std::size_t, dim> strides_from(std::array<Size, dim> const& shape)
         return {data_size * shape[1], data_size};
 
     if constexpr (dim == 3)
-        return {data_size * shape[1] * shape[2], data_size * shape[1], data_size};
+        return {data_size * shape[1] * shape[2], data_size * shape[2], data_size};
 }
 
 template<typename T>
