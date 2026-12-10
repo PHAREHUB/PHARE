@@ -284,6 +284,15 @@ read from ``pyphare/pharein/simulation.py``.
    * - ``refinement_order``
      - Order of the operator that fills the fine fields from the coarse ones.
      - 2, the only value allowed.
+   * - ``refinement_limiter``
+     - Slope limiter of that operator: ``"none"`` or ``"mc_gate"`` (see
+       :doc:`/numerics/amr`). MHD: density, momentum, total energy and
+       magnetic field. Hybrid: magnetic field only.
+     - ``"none"``
+   * - ``refinement_limiter_param``
+     - Parameter of the limiter. Only ``"mc_gate"`` takes one: the relative
+       variation below which a slope is left unlimited.
+     - 0.06 for ``"mc_gate"``
 
 You cannot set the refinement ratio: giving ``refinement_ratio`` is an error.
 For how the patches are shared between processes, see :doc:`load_balancing`.
