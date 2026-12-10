@@ -34,15 +34,15 @@
 
 namespace PHARE
 {
-//! The field-refinement order follows the compiled MHD order, it is not an input.
+//! The field-refinement order follows the compiled MHD order, it is not an input; the limiter is.
 template<auto opts>
-PHARE::amr::RefinementConfig refinementConfigFor()
+PHARE::amr::RefinementConfig refinementConfigFor(amr::RefinementLimiter const& limiter = {})
 {
     // mixed Hybrid/MHD builds are second order only (PHARE_Types)
     if constexpr (has_mhd_v<opts> && opts.mhd_order == MHDOpts::MHDOrder::O4)
-        return {amr::FieldRefinementOrder::Cubic};
+        return {amr::FieldRefinementOrder::Cubic, limiter};
     else
-        return {amr::FieldRefinementOrder::Linear};
+        return {amr::FieldRefinementOrder::Linear, limiter};
 }
 
 
@@ -419,7 +419,8 @@ void Simulator<opts>::setup(PHARE::initializer::PHAREDict const& dict)
 
     modelNames_       = dict["simulation"]["models"].template to<std::vector<std::string>>();
     descriptors_      = PHARE::amr::makeDescriptors(modelNames_);
-    messengerFactory_ = MessengerFactory{descriptors_, refinementConfigFor<opts>()};
+    messengerFactory_ = MessengerFactory{
+        descriptors_, refinementConfigFor<opts>(amr::RefinementConfig::limiterFROM(dict))};
     maxLevelNumber_   = dict["simulation"]["AMR"]["max_nbr_levels"].template to<int>();
     maxMHDLevel_      = dict["simulation"]["AMR"]["max_mhd_level"].template to<int>();
     dt_               = cppdict::get_value(dict, "simulation/time_step/value", 0.);

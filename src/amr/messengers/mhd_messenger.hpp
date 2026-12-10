@@ -9,7 +9,8 @@
 #include "amr/data/field/coarsening/field_coarsen_operator.hpp"
 #include "amr/data/field/coarsening/mhd_flux_coarsener.hpp"
 #include "amr/data/field/refine/field_refine_operator.hpp"
-#include "amr/data/field/refine/composite_field_refiner.hpp"
+#include "amr/data/field/refine/sweep_field_refiner.hpp"
+#include "amr/data/field/refine/total_energy_refine_operator.hpp"
 #include "amr/data/field/refine/magnetic_composite_refiner.hpp"
 #include "amr/data/field/refine/parent_cell_field_refiner.hpp"
 #include "amr/messengers/refinement_config.hpp"
@@ -34,6 +35,7 @@
 #include "SAMRAI/hier/CoarsenOperator.h"
 
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -83,8 +85,9 @@ namespace amr
             , resourcesManager_{std::move(resourcesManager)}
             , boundaryManager_{std::move(boundaryManager)}
             , firstLevel_{firstLevel}
+            , refinementConfig_{refinementConfig}
         {
-            makeRefineOperators_(refinementConfig);
+            makeRefineOperators_(refinementConfig_);
 
             resourcesManager_->registerResources(temporalTransfer_);
         }
@@ -535,31 +538,79 @@ namespace amr
             fillConservativeGhosts_(model->state, level, initDataTime);
         }
 
-        // Select the field-refinement operators once at construction. The composite runtime
-        // kernels are built from the configured order.
+        // Select the field-refinement operators once at construction. The runtime kernels are
+        // built from the configured order; those of the state (rho, rhoV, B, and Etot through
+        // makeTotalEnergyRefineOp_) also from the configured limiter. The fluxes and E are
+        // refined without limiter.
         void makeRefineOperators_(RefinementConfig const& config)
         {
-            auto fieldKernel = [&] {
+            auto fieldOp = [&](RefinementLimiter const& limiter) {
                 return std::make_shared<KernelFieldRefineOperator<GridLayoutT, GridT>>(
-                    makeRefineKernel<GridLayoutT, GridT>(config.order));
+                    makeRefineKernel<GridLayoutT, GridT>(config.order, limiter));
             };
-            auto vecKernel = [&] {
+            auto vecFieldOp = [&](RefinementLimiter const& limiter) {
                 return std::make_shared<KernelVecFieldRefineOperator<VectorFieldDataT>>(
-                    makeRefineKernel<GridLayoutT, GridT>(config.order));
+                    makeRefineKernel<GridLayoutT, GridT>(config.order, limiter));
             };
-            auto magKernel = [&] {
-                return std::make_shared<KernelVecFieldRefineOperator<VectorFieldDataT>>(
-                    makeMagneticRefineKernel<GridLayoutT, GridT>(config.order));
-            };
+            auto const plain   = RefinementLimiter{};
+            auto const limited = config.limiter;
 
-            mhdFluxRefineOp_     = fieldKernel();
-            mhdVecFluxRefineOp_  = vecKernel();
-            mhdFieldRefineOp_    = fieldKernel();
+            mhdFluxRefineOp_      = fieldOp(plain);
+            mhdVecFluxRefineOp_   = vecFieldOp(plain);
+            mhdFieldRefineOp_     = fieldOp(limited);
+            mhdVecFieldRefineOp_  = vecFieldOp(limited);
             troubledCellRefineOp_ = std::make_shared<KernelFieldRefineOperator<GridLayoutT, GridT>>(
                 std::make_unique<ParentCellFieldRefiner<GridLayoutT, GridT>>());
-            mhdVecFieldRefineOp_ = vecKernel();
-            EfieldRefineOp_      = vecKernel();
-            BfieldRegridOp_      = magKernel();
+            EfieldRefineOp_ = vecFieldOp(plain);
+            BfieldRegridOp_ = std::make_shared<KernelVecFieldRefineOperator<VectorFieldDataT>>(
+                makeMagneticRefineKernel<GridLayoutT, GridT>(config.order, limited));
+        }
+
+        //! names of the density, momentum and total energy of one state
+        struct StateNames
+        {
+            std::string rho, rhoV, Etot;
+        };
+
+        //! The states of three lists whose i-th entries belong to the same state; throws unless
+        //! each list has `nStates` entries.
+        static std::vector<StateNames> statesOf_(std::vector<std::string> const& rho,
+                                                 std::vector<std::string> const& rhoV,
+                                                 std::vector<std::string> const& Etot,
+                                                 std::size_t const nStates)
+        {
+            if (rho.size() != nStates or rhoV.size() != nStates or Etot.size() != nStates)
+                throw std::runtime_error("MHDMessenger: state lists differ in size");
+
+            std::vector<StateNames> states;
+            states.reserve(nStates);
+            for (std::size_t i = 0; i < nStates; ++i)
+                states.push_back({rho[i], rhoV[i], Etot[i]});
+            return states;
+        }
+
+        // The Etot operator of one state: the plain field operator without a limiter; with one,
+        // an operator that also reads the density and momentum of the same state on the coarse
+        // patch (TotalEnergyRefineOperator). Those are items of the same schedule registered with
+        // scratch == destination, so their destination ids are where SAMRAI holds them on the
+        // coarse-interpolation patch.
+        std::shared_ptr<SAMRAI::hier::RefineOperator>
+        makeTotalEnergyRefineOp_(std::string const& rhoName, std::string const& rhoVName)
+        {
+            if (refinementConfig_.limiter.rule() == FieldRefinementLimiter::None)
+                return mhdFieldRefineOp_;
+
+            auto const rhoId  = resourcesManager_->getID(rhoName);
+            auto const rhoVId = resourcesManager_->getID(rhoVName);
+            if (!rhoId or !rhoVId)
+                throw std::runtime_error("MHDMessenger: total-energy refinement needs the ids of "
+                                         + rhoName + " and " + rhoVName);
+
+            return std::make_shared<
+                TotalEnergyRefineOperator<GridLayoutT, GridT, VectorFieldDataT>>(
+                makeTotalEnergyRefineKernel<GridLayoutT, GridT>(refinementConfig_.order,
+                                                                refinementConfig_.limiter),
+                *rhoId, *rhoVId);
         }
 
         // Maybe we also need conservative ghost refiners for amr operations, actually quite
@@ -590,10 +641,8 @@ namespace amr
             registerGhostRefinePatchStrategies_(magPatchStrats, info->ghostMagnetic);
 
             // the i-th entry of each ghost list belongs to the same state
-            auto const nStates = info->ghostMagnetic.size();
-            if (info->ghostDensity.size() != nStates or info->ghostMomentum.size() != nStates
-                or info->ghostTotalEnergy.size() != nStates)
-                throw std::runtime_error("MHDMessenger: ghost state lists differ in size");
+            auto const states = statesOf_(info->ghostDensity, info->ghostMomentum,
+                                          info->ghostTotalEnergy, info->ghostMagnetic.size());
 
             // Where the ghosts of a quantity come from depends on the temporal transfer:
             //  - no coarse-fine path: the same level and its periodic images only
@@ -630,26 +679,26 @@ namespace amr
                                       .fillPattern = fillPattern};
             };
 
-            for (std::size_t i = 0; i < nStates; ++i)
+            for (std::size_t i = 0; auto const& state : states)
             {
+                auto const totalEnergyOp = makeTotalEnergyRefineOp_(state.rho, state.rhoV);
                 stateGhostsRefiners_.addRefiner(
                     info->ghostMagnetic[i],
                     {item(info->ghostMagnetic[i], info->modelMagnetic, info->oldState.B(),
                           assembled.B(), BfieldRegridOp_, vecFieldTimeOp_,
                           nonOverwriteInteriorTFfillPattern),
-                     item(info->ghostDensity[i], info->modelDensity, info->oldState.rho(),
-                          assembled.rho(), mhdFieldRefineOp_, fieldTimeOp_,
-                          nonOverwriteFieldFillPattern),
-                     item(info->ghostMomentum[i], info->modelMomentum, info->oldState.rhoV(),
-                          assembled.rhoV(), mhdVecFieldRefineOp_, vecFieldTimeOp_,
-                          nonOverwriteInteriorTFfillPattern),
-                     item(info->ghostTotalEnergy[i], info->modelTotalEnergy, info->oldState.Etot(),
-                          assembled.Etot(), mhdFieldRefineOp_, fieldTimeOp_,
+                     item(state.rho, info->modelDensity, info->oldState.rho(), assembled.rho(),
+                          mhdFieldRefineOp_, fieldTimeOp_, nonOverwriteFieldFillPattern),
+                     item(state.rhoV, info->modelMomentum, info->oldState.rhoV(), assembled.rhoV(),
+                          mhdVecFieldRefineOp_, vecFieldTimeOp_, nonOverwriteInteriorTFfillPattern),
+                     item(state.Etot, info->modelTotalEnergy, info->oldState.Etot(),
+                          assembled.Etot(), totalEnergyOp, fieldTimeOp_,
                           nonOverwriteFieldFillPattern)},
                     std::make_shared<CompositeRefinePatchStrategy>(
                         std::vector<CompositeRefinePatchStrategy::strategy_ptr>{
                             magPatchStrats[i], rhoPatchStrats[i], momentumPatchStrats[i],
                             totalEnergyPatchStrats[i]}));
+                ++i;
             }
 
             if (!info->troubledCells.empty())
@@ -737,12 +786,19 @@ namespace amr
                                            .src         = info->modelMagnetic,
                                            .refineOp    = BfieldRegridOp_,
                                            .fillPattern = overwriteInteriorTFfillPattern}};
-            for (auto const& rho : info->initDensity)
-                items.push_back({.dst = rho, .src = rho, .refineOp = mhdFieldRefineOp_});
-            for (auto const& rhoV : info->initMomentum)
-                items.push_back({.dst = rhoV, .src = rhoV, .refineOp = mhdVecFieldRefineOp_});
-            for (auto const& Etot : info->initTotalEnergy)
-                items.push_back({.dst = Etot, .src = Etot, .refineOp = mhdFieldRefineOp_});
+            // the j-th entry of each init list belongs to the same state
+            auto const states = statesOf_(info->initDensity, info->initMomentum,
+                                          info->initTotalEnergy, info->initDensity.size());
+            for (auto const& state : states)
+                items.push_back(
+                    {.dst = state.rho, .src = state.rho, .refineOp = mhdFieldRefineOp_});
+            for (auto const& state : states)
+                items.push_back(
+                    {.dst = state.rhoV, .src = state.rhoV, .refineOp = mhdVecFieldRefineOp_});
+            for (auto const& state : states)
+                items.push_back({.dst      = state.Etot,
+                                 .src      = state.Etot,
+                                 .refineOp = makeTotalEnergyRefineOp_(state.rho, state.rhoV)});
 
             stateInitRefiners_.addRefiner(
                 info->modelMagnetic, items,
@@ -787,6 +843,7 @@ namespace amr
         std::shared_ptr<BoundaryManagerT> boundaryManager_;
         hierarchy_ptr hierarchy_; // the temporal transfer brackets a level with its coarser one
         int const firstLevel_;
+        RefinementConfig const refinementConfig_;
 
         using InitRefinerPool             = RefinerPool<rm_t, RefinerType::InitField>;
         using GhostRefinerPool            = RefinerPool<rm_t, RefinerType::GhostField>;
@@ -854,7 +911,7 @@ namespace amr
 
         SynchronizerPool<rm_t> electroSynchronizers_{resourcesManager_};
 
-        // built in the ctor body (makeRefineOperators_) from the composite runtime kernels.
+        // built in the ctor body (makeRefineOperators_) from the runtime kernels.
         RefOp_ptr mhdFluxRefineOp_;
         RefOp_ptr mhdVecFluxRefineOp_;
         RefOp_ptr mhdFieldRefineOp_;

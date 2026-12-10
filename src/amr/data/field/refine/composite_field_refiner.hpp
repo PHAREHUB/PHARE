@@ -31,6 +31,15 @@ namespace PHARE::amr
 {
 namespace detail
 {
+    //! Writes `value` at `index` only if it is still NaN, so that a value already in place (a
+    //! same-level copy, or an earlier overlapping fill) is never overwritten.
+    template<typename FieldT, typename Index>
+    void assignIfUnset(FieldT& field, Index const& index, double const value)
+    {
+        if (auto& current = field(index); std::isnan(current))
+            current = value;
+    }
+
     /**
      * @brief Where a fine index sits along one direction relative to its coarse anchor
      * I = floor(f/2), for refinement ratio 2.
@@ -125,7 +134,7 @@ namespace detail
                 auto const anchor = AMRToLocal(toCoarseIndex<dimension>(fineIndex), sourceFieldBox);
                 auto const value  = gather_<>(sourceField, anchor, fineSites);
 
-                assignIfUnset_(destinationField, AMRToLocal(fineIndex, destFieldBox), value);
+                assignIfUnset(destinationField, AMRToLocal(fineIndex, destFieldBox), value);
             });
         }
 
@@ -171,14 +180,6 @@ namespace detail
                 });
             }
         }
-
-        // Writes only fine indices still NaN, so a value already in place (a same-level copy, or
-        // an earlier overlapping fill) is never overwritten.
-        static void assignIfUnset_(FieldT& dst, Point_t const& fineLocal, double const value)
-        {
-            if (auto& dst_val = dst(fineLocal); std::isnan(dst_val))
-                dst_val = value;
-        }
     };
 
 } // namespace detail
@@ -211,26 +212,6 @@ public:
 
     int coarseStencilWidth() const override { return Fill::coarseStencilWidth(); }
 };
-
-
-// ---- factory (declared in field_refiner_kernel.hpp) ---------------------------------------------
-
-template<typename GridLayoutT, typename FieldT>
-std::unique_ptr<IFieldRefineKernel<GridLayoutT, FieldT>>
-makeRefineKernel(FieldRefinementOrder const order)
-{
-    switch (order)
-    {
-        case FieldRefinementOrder::Linear:
-            return std::make_unique<CompositeFieldRefiner<
-                GridLayoutT, FieldT, static_cast<std::size_t>(FieldRefinementOrder::Linear)>>();
-        case FieldRefinementOrder::Cubic:
-            return std::make_unique<CompositeFieldRefiner<
-                GridLayoutT, FieldT, static_cast<std::size_t>(FieldRefinementOrder::Cubic)>>();
-    }
-
-    throw std::logic_error("invalid field-refinement order");
-}
 
 
 } // namespace PHARE::amr

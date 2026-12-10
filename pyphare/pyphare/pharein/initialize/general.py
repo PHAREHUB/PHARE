@@ -80,6 +80,14 @@ def populate_amr(dp, sim):
             "simulation/AMR/refinement/tagging/method", "none"
         )  # integrator.h might want some looking at
 
+    # slope limiter of the field refinement; its parameter only when given, so that C++
+    # takes the limiter's default otherwise
+    dp.add_string("simulation/AMR/refinement/limiter", sim.refinement_limiter)
+    if sim.refinement_limiter_param is not None:
+        dp.add_double(
+            "simulation/AMR/refinement/limiter_param", sim.refinement_limiter_param
+        )
+
 
 def populate_load_balancer(dp, sim):
     # load balancing is always on with tagging, a declared LoadBalancer only overrides the

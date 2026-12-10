@@ -29,6 +29,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -84,6 +85,94 @@ TYPED_TEST(aFieldRefineOperator, kernelRefineOperatorCanBeCreated)
     EXPECT_NE(magCubicKernel, nullptr);
     EXPECT_EQ(magCubicKernel->coarseStencilWidth(), 2);
 }
+
+
+namespace
+{
+// the limiter of a dict holding the given keys
+RefinementLimiter limiterOf(std::string const& limiter, std::optional<double> param = std::nullopt)
+{
+    PHARE::initializer::PHAREDict dict;
+    auto& node      = dict["simulation"]["AMR"]["refinement"];
+    node["limiter"] = limiter;
+    if (param)
+        node["limiter_param"] = *param;
+    return RefinementConfig::limiterFROM(dict);
+}
+
+// the message of the exception thrown for the given keys, empty when none is
+std::string rejectionOf(std::string const& limiter, std::optional<double> param = std::nullopt)
+{
+    try
+    {
+        limiterOf(limiter, param);
+    }
+    catch (std::exception const& e)
+    {
+        return e.what();
+    }
+    return "";
+}
+} // namespace
+
+
+TEST(aRefinementConfig, hasNoLimiterWhenTheDictSaysNothing)
+{
+    PHARE::initializer::PHAREDict empty;
+    EXPECT_EQ(RefinementConfig::limiterFROM(empty), RefinementLimiter{});
+    EXPECT_EQ(RefinementLimiter{}.rule(), FieldRefinementLimiter::None);
+}
+
+
+TEST(aRefinementConfig, parsesEveryLimiterName)
+{
+    for (auto const& [name, rule] : std::vector<std::pair<std::string, FieldRefinementLimiter>>{
+             {"none", FieldRefinementLimiter::None}, {"mc_gate", FieldRefinementLimiter::MCGate}})
+    {
+        EXPECT_EQ(limiterFromName(name), rule);
+        EXPECT_EQ(limiterName(rule), name);
+        EXPECT_EQ(limiterOf(name), RefinementLimiter{rule}) << name;
+    }
+}
+
+
+TEST(aRefinementConfig, readsTheLimiterParameterOfMCGate)
+{
+    EXPECT_EQ(limiterOf("mc_gate", 0.05).param(), 0.05);
+    // without it, the rule's default
+    EXPECT_EQ(limiterOf("mc_gate").param(), PHARE::core::refinement::MCGateRule::defaultParam);
+}
+
+
+TEST(aRefinementConfig, rejectsAnUnknownLimiterNameAndListsTheKnownOnes)
+{
+    PHARE::initializer::PHAREDict dict;
+    dict["simulation"]["AMR"]["refinement"]["limiter"] = std::string{"minmod"};
+    EXPECT_THROW(RefinementConfig::limiterFROM(dict), std::exception);
+
+    auto const what = rejectionOf("minmod");
+    EXPECT_NE(what.find("unknown refinement limiter"), std::string::npos) << what;
+    for (auto const name : {"none", "mc_gate"})
+    {
+        EXPECT_NE(what.find(name), std::string::npos) << what;
+    }
+}
+
+
+TEST(aRefinementConfig, rejectsAParameterWithoutALimiter)
+{
+    EXPECT_THROW(limiterOf("none", 0.05), std::exception);
+    auto const none = rejectionOf("none", 0.05);
+    EXPECT_NE(none.find("takes no parameter"), std::string::npos) << none;
+}
+
+
+TEST(aRefinementConfig, rejectsANegativeMCGateParameter)
+{
+    EXPECT_THROW(limiterOf("mc_gate", -0.05), std::exception);
+}
+
+
 
 
 // ----- value-level refineBox tests for the composite kernel --------------------------------------
@@ -296,7 +385,8 @@ TEST(magneticCompositeRefiner2D, sharedFaceTangentialChildrenAreDivBNeutral)
         for (std::size_t iy = 0; iy < src.shape()[1]; ++iy)
             src(ix, iy) = src_at(ix, iy);
 
-    MagneticCompositeRefiner<GridYee2D, Grid2D, 2> refiner{};
+    MagneticRefiner<GridYee2D, Grid2D> refiner{
+        std::make_unique<CompositeFieldRefiner<GridYee2D, Grid2D, 2>>()};
     refiner.refineBox(src, dst, boxOf<2>({4, 4}, {5, 7}), centering, boxOf<2>({0, 0}, {11, 11}),
                       boxOf<2>({0, 0}, {5, 5}), ratio2(2));
 
@@ -477,7 +567,8 @@ TEST(magneticProlongation2D, misalignedFillBoxReconstructsFiniteDivBFreeInterior
     auto fields = nanBFields(fineLayout);
 
     // ---- gather the shared faces, exactly as KernelTensorFieldRefineOperator::refine does
-    MagneticCompositeRefiner<GridYee2D, Grid2D, 2> refiner{};
+    MagneticRefiner<GridYee2D, Grid2D> refiner{
+        std::make_unique<CompositeFieldRefiner<GridYee2D, Grid2D, 2>>()};
     std::array bQties{HybridQuantity::Scalar::Bx, HybridQuantity::Scalar::By};
     for (std::size_t c = 0; c < bQties.size(); ++c)
     {
@@ -808,7 +899,7 @@ TEST(ADPTMagneticTouchUp2D, anisotropicCorrectionEqualizesPhysicalDivergence)
 
 // ----- 3D fourth-order magnetic prolongation ----------------------------------------------------
 //
-// The production path in 3D at order 4: MagneticCompositeRefiner fills every fine face from the
+// The production path in 3D at order 4: MagneticRefiner fills every fine face from the
 // coarse faces, then touchUpInteriorFaces equalizes the divergence of the fine cells of each
 // coarse cell. B is built as the curl of a vector potential A: every face average is the
 // circulation of A around the face over its area (Stokes), so the coarse data is discretely
@@ -890,7 +981,8 @@ struct Prolonged3D
         std::array const qties{HybridQuantity::Scalar::Bx, HybridQuantity::Scalar::By,
                                HybridQuantity::Scalar::Bz};
 
-        MagneticCompositeRefiner<GridYee3D, Grid3D, 4> refiner{};
+        auto const refiner
+            = makeMagneticRefineKernel<GridYee3D, Grid3D>(FieldRefinementOrder::Cubic);
         for (std::size_t c = 0; c < 3; ++c)
         {
             Grid3D coarse{"c", coarseLayout, qties[c], NaN};
@@ -909,8 +1001,8 @@ struct Prolonged3D
 
             auto const dstFieldBox = ghostFieldBoxOf3D(fineLayout, qties[c]);
             auto const overlapBox  = FieldGeom3D::toFieldBox(fill, qties[c], fineLayout);
-            refiner.refineBox(coarse, fields[c], dstFieldBox * overlapBox,
-                              fineLayout.centering(qties[c]), dstFieldBox, srcFieldBox, ratio2(3));
+            refiner->refineBox(coarse, fields[c], dstFieldBox * overlapBox,
+                               fineLayout.centering(qties[c]), dstFieldBox, srcFieldBox, ratio2(3));
         }
 
         region = MagStrategy3D::reconstructionRegion(

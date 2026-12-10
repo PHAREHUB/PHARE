@@ -41,6 +41,17 @@ y_boundaries = {"ylower": {"type": "reflective"}, "yupper": {"type": "open"}}
 y_walls = {"ylower": {"type": "reflective"}, "yupper": {"type": "reflective"}}
 
 
+# at each order, the periodic domain and the one closed along y without limiter, and the periodic
+# one with the refinement limiter
+CASES = [
+    {"mhd_order": 2},
+    {"mhd_order": 2, "domain_boundaries": y_boundaries},
+    {"mhd_order": 2, "refinement_limiter": "mc_gate"},
+    {"mhd_order": 4},
+    {"mhd_order": 4, "domain_boundaries": y_walls},
+]
+
+
 def config(simulation, mhd_order, **kwargs):
     sim = simulation(
         time_step=time_step,
@@ -108,13 +119,7 @@ class MHDSharedFacesTest(SimulatorTest):
         super().tearDown()
         ph.global_vars.sim = None
 
-    @data(
-        *(
-            {"mhd_order": mhd_order, **boundaries}
-            for mhd_order, walls in ((2, y_boundaries), (4, y_walls))
-            for boundaries in ({}, {"domain_boundaries": walls})
-        )
-    )
+    @data(*CASES)
     def test_shared_B_values_agree(self, kwargs):
         sim = config(self.simulation, **kwargs)
         diag_dir = sim.diag_options["options"]["dir"]
@@ -147,6 +152,10 @@ class MHDSharedFacesTest(SimulatorTest):
                         )
                         for pd, offset in zip((pd0, pd1), offsets)
                     ]
+                    # matching NaNs would compare equal
+                    self.assertTrue(
+                        np.isfinite(values[0]).all(), f"level {ilvl} at t={time} on {box}"
+                    )
                     np.testing.assert_array_equal(
                         *values, err_msg=f"level {ilvl} at t={time} on {box}"
                     )

@@ -270,7 +270,7 @@ The numbers are computed with the same formulas as the code.
 Pink: B on faces (vertical numbers: Bx, horizontal: By). Red: div B ≠ 0,
 green: div B = 0. Watch the four cells turn green in panel 3.
 
-* **Stage 1** (``MagneticCompositeRefiner``,
+* **Stage 1** (``MagneticRefiner``,
   :src:`src/amr/data/field/refine/magnetic_composite_refiner.hpp#L41-L93`):
   each fine face gets the 1D rule of its own component. On a coarse face, the
   two fine values average to the coarse value, but fine cells get div B ≠ 0.
