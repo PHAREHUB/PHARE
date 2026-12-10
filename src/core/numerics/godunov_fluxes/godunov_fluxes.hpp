@@ -6,7 +6,6 @@
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 #include "core/numerics/godunov_fluxes/godunov_utils.hpp"
-#include "core/numerics/ohm/ohm.hpp"
 #include "core/numerics/reconstructions/reconstructor.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/utilities/meta/for_N.hpp"

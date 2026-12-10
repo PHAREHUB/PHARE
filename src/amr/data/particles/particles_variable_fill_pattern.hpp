@@ -20,7 +20,6 @@
 #include <SAMRAI/xfer/VariableFillPattern.h>
 
 #include <cstddef>
-#include <memory>
 #include <ostream>
 #include <stdexcept>
 #include <string>

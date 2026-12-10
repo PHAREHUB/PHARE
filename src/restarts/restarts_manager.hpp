@@ -18,7 +18,6 @@
 
 #include <cassert>
 #include <ctime>
-#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>

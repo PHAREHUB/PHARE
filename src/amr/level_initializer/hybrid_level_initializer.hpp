@@ -18,7 +18,6 @@
 
 #include <dict.hpp>
 
-#include <memory>
 #include <stdexcept>
 
 namespace PHARE

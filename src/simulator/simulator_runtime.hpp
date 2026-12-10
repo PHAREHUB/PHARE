@@ -15,7 +15,6 @@
 
 #include <array>
 #include <cstddef>
-#include <memory>
 #include <sstream>
 #include <stdexcept>
 

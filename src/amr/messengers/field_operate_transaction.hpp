@@ -19,7 +19,6 @@
 
 #include <cstddef>
 #include <iosfwd>
-#include <memory>
 #include <stdexcept>
 
 namespace PHARE::amr

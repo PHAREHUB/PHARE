@@ -4,6 +4,7 @@
 #include "core/def.hpp" // IWYU pragma: keep
 
 #include <cstdint>
+#include <memory> // IWYU pragma: export // phlop v0.0.45 scope macro uses std::make_shared
 #include <string>
 #include <utility>
 

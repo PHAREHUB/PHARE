@@ -16,6 +16,10 @@
   # iwyu can pick any of them: <iterator> for pair, <initializer_list> for begin, <utility> for
   # array, <variant> for tuple, <version> for nullptr_t. Pin each to its standard header
   { symbol: ["std::pair", "private", "<utility>", "public"] },
+  { symbol: ["std::swap", "private", "<utility>", "public"] },
+  # a dependent std::swap(a, b) is charged every visible overload, some declared in inner namespaces
+  { symbol: ["std::__exception_ptr::swap", "private", "<utility>", "public"] },
+  { symbol: ["std::__cxx11::swap", "private", "<utility>", "public"] },
   { symbol: ["std::tuple", "private", "<tuple>", "public"] },
   { symbol: ["std::array", "private", "<array>", "public"] },
   { symbol: ["std::nullptr_t", "private", "<cstddef>", "public"] },

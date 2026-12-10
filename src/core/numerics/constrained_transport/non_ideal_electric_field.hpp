@@ -10,6 +10,7 @@
 #include "core/utilities/meta/for_N.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <stdexcept>

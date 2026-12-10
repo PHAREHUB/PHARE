@@ -27,7 +27,6 @@
 
 #include <cassert>
 #include <cstddef>
-#include <memory>
 #include <ostream>
 #include <stdexcept>
 #include <string>

@@ -34,7 +34,6 @@
 #include <array>
 #include <cassert>
 #include <cstddef>
-#include <memory>
 #include <stdexcept>
 #include <string>
 #include <tuple>
