@@ -1,7 +1,11 @@
 
 
-#include "gridlayout_test.hpp"
-#include "gridlayout_allocsize.hpp"
+#include "simulator/simulator_def.hpp"
+
+#include "tests/core/data/gridlayout/gridlayout_allocsize.hpp"
+#include "tests/core/data/gridlayout/gridlayout_test.hpp"
+
+#include <gtest/gtest.h>
 
 
 using namespace PHARE::core;

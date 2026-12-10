@@ -2,19 +2,27 @@
 #define PHARE_RESTART_MANAGER_HPP_
 
 
+#include "initializer/data_provider.hpp"
+
 #include "core/def.hpp"
 #include "core/logger.hpp"
+#include "core/utilities/array.hpp"
+#include "core/utilities/logic.hpp"
 #include "core/utilities/timestamps.hpp"
-
-#include "initializer/data_provider.hpp"
 
 #include "mpi/mpi_utils.hpp"
 
 #include "restarts/restarts_props.hpp"
 
-#include <memory>
+#include <dict.hpp>
+
+#include <cassert>
+#include <ctime>
 #include <optional>
+#include <stdexcept>
+#include <string>
 #include <utility>
+#include <vector>
 
 
 namespace PHARE::restarts

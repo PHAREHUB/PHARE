@@ -1,12 +1,12 @@
 #ifndef PHARE_CORE_MODELS_EXTERNAL_FIELD_UPDATER_HPP
 #define PHARE_CORE_MODELS_EXTERNAL_FIELD_UPDATER_HPP
 
-#include "core/def.hpp"
-#include "core/utilities/scratch.hpp"
 #include "core/data/tensorfield/tensorfield.hpp"
+#include "core/def.hpp"
 #include "core/models/external_field_state.hpp"
 #include "core/numerics/differential_operators.hpp"
 #include "core/utilities/point/point.hpp"
+#include "core/utilities/scratch.hpp"
 
 #include <cstddef>
 

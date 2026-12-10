@@ -1,30 +1,42 @@
 #ifndef PHARE_DETAIL_DIAGNOSTIC_HIGHFIVE_HPP
 #define PHARE_DETAIL_DIAGNOSTIC_HIGHFIVE_HPP
 
-#include "core/utilities/meta/type_meta.hpp"
-#include "core/utilities/strings.hpp"
-#include "mpi/mpi_utils.hpp"
-#include "core/data/vecfield/vecfield_component.hpp"
-
 #include "initializer/data_provider.hpp"
 
-#include "diagnostic/diagnostic_model_view.hpp"
+#include "core/data/vecfield/vecfield_component.hpp"
+#include "core/utilities/meta/type_meta.hpp"
+#include "core/utilities/strings.hpp"
+
+#include "mpi/mpi_utils.hpp"
+#include "phare_mpi.hpp" // IWYU pragma: keep
+
 #include "hdf5/detail/h5/h5_file.hpp"
 
+#include "amr/physical_models/hybrid_model.hpp"
+#include "amr/physical_models/mhd_model.hpp"
 
-#include "diagnostic/diagnostic_props.hpp"
 #include "diagnostic/detail/h5typewriter.hpp"
+#include "diagnostic/detail/types/electromag.hpp"
+#include "diagnostic/detail/types/fluid.hpp"
 #include "diagnostic/detail/types/info.hpp"
 #include "diagnostic/detail/types/meta.hpp"
-#include "diagnostic/detail/types/fluid.hpp"
-#include "diagnostic/detail/types/particle.hpp"
-#include "diagnostic/detail/types/electromag.hpp"
 #include "diagnostic/detail/types/mhd.hpp"
+#include "diagnostic/detail/types/particle.hpp"
+#include "diagnostic/diagnostic_doubles.hpp"
+#include "diagnostic/diagnostic_props.hpp"
 
+#include <dict.hpp>
+#include <highfive/H5File.hpp>
 
-#if !defined(PHARE_DIAG_DOUBLES)
-#error // PHARE_DIAG_DOUBLES not defined
-#endif
+#include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 
 namespace PHARE::diagnostic::h5
@@ -36,7 +48,7 @@ using namespace hdf5::h5;
 template<typename ModelView>
 class H5Writer
 {
-    using FloatType = std::conditional_t<PHARE_DIAG_DOUBLES, double, float>;
+    using FloatType = DiagnosticFloat_t;
 
     static constexpr std::size_t timestamp_precision = 10;
 

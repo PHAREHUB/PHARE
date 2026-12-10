@@ -1,12 +1,14 @@
-#include "gtest/gtest.h"
-
 #include "core/utilities/scratch.hpp"
+
+#include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <memory>
 #include <numeric>
+#include <span>
+#include <string>
 #include <thread>
 #include <vector>
 

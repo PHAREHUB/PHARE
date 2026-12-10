@@ -1,13 +1,22 @@
 
-#include "core/def/phlop.hpp" // IWYU pragma: keep // scope timing
-#include "mpi/mpi_utils.hpp"
-
 #include "initializer/data_provider.hpp"
 
-#include "samrai.hpp"
-#include "core/utilities/env.hpp"
+#include "core/def/phlop.hpp"     // IWYU pragma: keep // scope timing
+#include "core/utilities/env.hpp" // IWYU pragma: keep // with phlop
 
+#include "mpi/mpi_utils.hpp" // IWYU pragma: keep // with phlop
+#include "phare_mpi.hpp"     // IWYU pragma: keep
+
+#include "amr/samrai.hpp"
+
+#include <SAMRAI/hier/PatchDataRestartManager.h>
+#include <SAMRAI/hier/VariableDatabase.h>
+#include <SAMRAI/tbox/Logger.h>
+#include <SAMRAI/tbox/RestartManager.h>
 #include <SAMRAI/tbox/SAMRAIManager.h>
+#include <SAMRAI/tbox/SAMRAI_MPI.h>
+
+#include <memory>
 
 namespace PHARE
 {

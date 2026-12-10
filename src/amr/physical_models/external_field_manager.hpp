@@ -1,14 +1,14 @@
 #ifndef PHARE_AMR_PHYSICAL_MODELS_EXTERNAL_FIELD_MANAGER_HPP
 #define PHARE_AMR_PHYSICAL_MODELS_EXTERNAL_FIELD_MANAGER_HPP
 
-#include "amr/resources_manager/amr_utils.hpp"
+#include "initializer/data_provider.hpp"
 
 #include "core/def.hpp"
 #include "core/models/external_field_state.hpp"
 #include "core/models/external_field_updater.hpp"
 #include "core/models/external_field_updater_factory.hpp"
 
-#include "initializer/data_provider.hpp"
+#include "amr/resources_manager/amr_utils.hpp"
 
 #include <memory>
 #include <string>

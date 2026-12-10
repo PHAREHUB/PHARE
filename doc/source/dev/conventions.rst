@@ -26,6 +26,37 @@ Formatting and lint
 * Python: lint rules in ``ruff.toml``. While ``ruff.toml`` exists, ruff ignores the ``[tool.ruff]``
   table of ``pyproject.toml``.
 
+Includes
+--------
+
+* Include what you use: each file includes the headers of what it names, not what happens to come
+  in through another include. PHARE headers are spelled ``"..."`` from ``src/`` (test and bench
+  headers from the repository root, e.g. ``"tests/..."``; only headers generated into the build
+  directory keep a bare name), third-party and standard headers ``<...>``; ``.clang-format``
+  sorts them into groups.
+* A file that includes SAMRAI, HighFive/HDF5 or MPI directly also includes
+  ``#include "phare_mpi.hpp" // IWYU pragma: keep``, which the group order puts before them; no
+  other file includes it.
+* Check with include-what-you-use (needs ``include-what-you-use`` and clang-format 20):
+
+  .. code-block:: bash
+
+     cmake -B build -DwithIWYU=ON -DCMAKE_BUILD_TYPE=Debug -Dbench=ON -DtestMPI=OFF
+     cmake --build build -j 8
+     git apply build/iwyu.diff
+
+  This is the reference configuration: Debug, so includes used only in ``assert`` or
+  ``PHARE_DEBUG_DO`` are seen, ``-DtestMPI=OFF`` (``-DtestMPI=ON`` does not build the serial tests),
+  and without phlop. iwyu 0.23 with clang-format 20; another iwyu or standard library version may
+  move standard headers. The headers are also checked on their own, as many at a time as the build
+  runs (make's or ninja's ``-j``). ``src/`` is always checked, ``tests/`` only with ``-Dtest=ON``
+  (the default) and ``tools/bench`` only with ``-Dbench=ON``: iwyu runs on what the build compiles.
+  ``build/iwyu.diff`` is absent when there is nothing to change. ``build/iwyu.errors`` lists headers
+  that don't compile on their own or that no built test includes. Mappings for headers iwyu doesn't
+  place correctly are in ``res/iwyu.imp``.
+* ``// IWYU pragma: keep // reason`` only when necessary: an include needed by a preprocessor branch
+  iwyu doesn't see (it only analyses the active configuration), or a header that registers tests.
+
 Python dependencies
 -------------------
 

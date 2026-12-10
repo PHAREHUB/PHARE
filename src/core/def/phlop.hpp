@@ -1,12 +1,14 @@
 #ifndef PHARE_CORE_DEF_PHLOP_HPP
 #define PHARE_CORE_DEF_PHLOP_HPP
 
-#if __has_include("phlop/timing/mpi_scope_timer.hpp")
+#if __has_include(<phlop/timing/mpi_scope_timer.hpp>)
 
-#if __has_include("mpi.h")
-#include "phlop/timing/mpi_scope_timer.hpp" // IWYU pragma: keep
+#if __has_include(<mpi.h>)
+#include "phare_mpi.hpp" // IWYU pragma: keep // before phlop includes <mpi.h>
+
+#include <phlop/timing/mpi_scope_timer.hpp> // IWYU pragma: keep
 #else
-#include "phlop/timing/scope_timer.hpp" // IWYU pragma: keep
+#include <phlop/timing/scope_timer.hpp> // IWYU pragma: keep
 #endif
 
 #define PHARE_HAVE_PHLOP 1
