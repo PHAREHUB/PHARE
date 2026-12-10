@@ -2,7 +2,6 @@
 #define PHARE_OHM_HPP
 
 
-#include "core/utilities/fixed_fma.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/utilities/meta/enum_meta.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
@@ -12,6 +11,7 @@
 #include "initializer/data_provider.hpp"
 
 #include <stdexcept>
+#include <type_traits>
 
 
 namespace PHARE::core
@@ -75,6 +75,8 @@ class Ohm : OhmInfo // private: Ohm uses its settings, it is not one
 {
     constexpr static auto dimension = GridLayout::dimension;
     using Scalar                    = GridLayout::Scalar;
+    // HybridQuantity or MHDQuantity: both models use Ohm
+    using Quantity = std::remove_cvref_t<decltype(GridLayout::options)>::FieldOptions::Quantity;
 
 public:
     explicit Ohm(OhmInfo const& info, GridLayout const& layout)
@@ -83,22 +85,30 @@ public:
     {
     }
 
-    // pressureTerm: -grad(Pe)/n on the E edges, from the electron pressure closure (see
-    // pressure_term.hpp). n is only read by spatial hyper-resistivity.
+    // The electron momentum equation without electron inertia, solved for E:
+    // E = -(n Ve) x B / n + pressureTerm + resistive terms.
+    // n: ion charge density. Ge: electron flux n Ve = Ji - J on the E nodes (Electrons::flux),
+    // with Ji the ion current deposited with the weights that gather E to the particles.
+    // pressureTerm: -grad(Pe)/n on the E edges, from the electron pressure closure
+    // (see pressure_term.hpp). J: total current, for the resistive terms.
     template<typename VecField, typename Field>
-    void operator()(Field const& n, VecField const& Ve, VecField const& pressureTerm,
+    void operator()(Field const& n, VecField const& Ge, VecField const& pressureTerm,
                     VecField const& B, VecField const& J, VecField& Enew)
     {
         for (auto const c : {Component::X, Component::Y, Component::Z})
+        {
             if (layout_.centering(pressureTerm(c)) != layout_.centering(Enew(c)))
                 throw std::runtime_error("Error - Ohm - the pressure term must be E-centred");
+            if (layout_.centering(Ge(c)) != layout_.centering(Enew(c)))
+                throw std::runtime_error("Error - Ohm - the electron flux must be E-centred");
+        }
 
         // lift the resistive / hyper-resistive runtime flags into compile-time tags: the per-cell
         // E_Eq_ branches only via if constexpr, skipping the projection / laplacian when eta or
         // nu is zero without ever testing the flags inside the evalOnBox loop.
         Constexprifier{isResistive,
                        isHyperResistive}([&]<bool withResistivity, bool withHyperResistivity>() {
-            solve_<withResistivity, withHyperResistivity>(n, Ve, pressureTerm, B, J, Enew);
+            solve_<withResistivity, withHyperResistivity>(n, Ge, pressureTerm, B, J, Enew);
         });
     }
 
@@ -106,7 +116,7 @@ private:
     GridLayout layout_;
 
     template<bool withResistivity, bool withHyperResistivity, typename VecField, typename Field>
-    void solve_(Field const& n, VecField const& Ve, VecField const& pressureTerm, VecField const& B,
+    void solve_(Field const& n, VecField const& Ge, VecField const& pressureTerm, VecField const& B,
                 VecField const& J, VecField& Enew) const
     {
         using Pack = OhmPack<VecField, Field>;
@@ -115,15 +125,15 @@ private:
 
         layout_.evalOnBox(Exnew, [&](auto&... args) {
             this->template E_Eq_<Component::X, withResistivity, withHyperResistivity>(
-                Pack{Enew, n, Ve, B, J}, pressureTerm(Component::X), args...);
+                Pack{Enew, n, Ge, B, J}, pressureTerm(Component::X), args...);
         });
         layout_.evalOnBox(Eynew, [&](auto&... args) {
             this->template E_Eq_<Component::Y, withResistivity, withHyperResistivity>(
-                Pack{Enew, n, Ve, B, J}, pressureTerm(Component::Y), args...);
+                Pack{Enew, n, Ge, B, J}, pressureTerm(Component::Y), args...);
         });
         layout_.evalOnBox(Eznew, [&](auto&... args) {
             this->template E_Eq_<Component::Z, withResistivity, withHyperResistivity>(
-                Pack{Enew, n, Ve, B, J}, pressureTerm(Component::Z), args...);
+                Pack{Enew, n, Ge, B, J}, pressureTerm(Component::Z), args...);
         });
     }
 
@@ -132,7 +142,7 @@ private:
     {
         VecField& Exyz;
         Field const& n;
-        VecField const &Ve, &B, &J;
+        VecField const &Ge, &B, &J;
     };
 
 
@@ -140,12 +150,12 @@ private:
              typename PressureTerm, typename... IDXs>
     void E_Eq_(OhmPack&& pack, PressureTerm const& pressureTerm, IDXs const&... ijk) const
     {
-        auto const& [E, n, Ve, B, J] = pack;
+        auto const& [E, n, Ge, B, J] = pack;
         auto& Exyz                   = E(Tag);
 
         static_assert(Components::check<Tag>());
 
-        auto E_ = ideal_<Tag>(Ve, B, {ijk...}) + pressureTerm(ijk...);
+        auto E_ = ideal_<Tag>(n, Ge, B, {ijk...}) + pressureTerm(ijk...);
 
         if constexpr (withResistivity)
             E_ += resistive_<Tag>(J, {ijk...});
@@ -157,66 +167,54 @@ private:
 
 
 
-    template<auto component, typename VecField>
-    auto ideal_(VecField const& Ve, VecField const& B, MeshIndex<dimension> index) const
+    // The ideal term -Ve x B = -G x B / n, with G = n Ve = Ji - J the electron flux, written so
+    // that it does no work on the electrons: sum_i G_i E_i = 0 over the periodic grid (#1577).
+    // G lives on the E nodes, B/n on the B nodes, and each product is averaged to the B node and
+    // back: E_x = -P_{Bz->Ex}(wz P_{Ey->Bz} Gy) + P_{By->Ex}(wy P_{Ez->By} Gz), w = B/n.
+    // The averages P_{a->b} and P_{b->a} (2-point along each direction where a and b differ in
+    // centering, a copy along the others) are transposes of each other, so the operator
+    // G -> E is antisymmetric. Averaging Ve and B separately to the E node and multiplying there
+    // (the former form) is not, and heats the plasma from particle noise. Ji must be the current
+    // deposited on the E nodes with the gather weights: then the work of E on the ions is
+    // exactly sum Ji.E. In a cold plasma without resistivity the ions + B energy is then
+    // conserved up to time integration error; the pressure and resistive terms still do their
+    // own, physical, work on the electrons.
+    // Reads G and n one node beyond the box E is computed on.
+    template<auto component, typename VecField, typename Field>
+    auto ideal_(Field const& n, VecField const& G, VecField const& B,
+                MeshIndex<dimension> index) const
     {
-        if constexpr (component == Component::X)
-        {
-            auto const& Vy = Ve(Component::Y);
-            auto const& Vz = Ve(Component::Z);
+        using enum Component;
+        if constexpr (component == X)
+            return -throughB_<Z, Y, X>(n, G, B, index) + throughB_<Y, Z, X>(n, G, B, index);
+        if constexpr (component == Y)
+            return throughB_<Z, X, Y>(n, G, B, index) - throughB_<X, Z, Y>(n, G, B, index);
+        if constexpr (component == Z)
+            return -throughB_<Y, X, Z>(n, G, B, index) + throughB_<X, Y, Z>(n, G, B, index);
+    }
 
-            auto const& By = B(Component::Y);
-            auto const& Bz = B(Component::Z);
 
-            auto const vyOnEx
-                = fixed_fma(GridLayout::template project<Scalar::Vy, Scalar::Ex>(Vy, index));
-            auto const vzOnEx
-                = fixed_fma(GridLayout::template project<Scalar::Vz, Scalar::Ex>(Vz, index));
-            auto const byOnEx
-                = fixed_fma(GridLayout::template project<Scalar::By, Scalar::Ex>(By, index));
-            auto const bzOnEx
-                = fixed_fma(GridLayout::template project<Scalar::Bz, Scalar::Ex>(Bz, index));
+    // P_{B->E}(B / n P_{E->B} G): the electron flux component along fluxAxis averaged from its
+    // E node to the node of the B component along bAxis, times B / n there, averaged back to the
+    // node of the E component along eAxis
+    template<auto bAxis, auto fluxAxis, auto eAxis, typename VecField, typename Field>
+    auto throughB_(Field const& n, VecField const& G, VecField const& B,
+                   MeshIndex<dimension> index) const
+    {
+        constexpr auto bQty    = Quantity::B()[static_cast<std::size_t>(bAxis)];
+        constexpr auto fluxQty = Quantity::E()[static_cast<std::size_t>(fluxAxis)]; // E nodes
+        constexpr auto eQty    = Quantity::E()[static_cast<std::size_t>(eAxis)];
 
-            return -vyOnEx * bzOnEx + vzOnEx * byOnEx;
-        }
-
-        if constexpr (component == Component::Y)
-        {
-            auto const& Vx = Ve(Component::X);
-            auto const& Vz = Ve(Component::Z);
-            auto const& Bx = B(Component::X);
-            auto const& Bz = B(Component::Z);
-
-            auto const vxOnEy
-                = fixed_fma(GridLayout::template project<Scalar::Vx, Scalar::Ey>(Vx, index));
-            auto const vzOnEy
-                = fixed_fma(GridLayout::template project<Scalar::Vz, Scalar::Ey>(Vz, index));
-            auto const bxOnEy
-                = fixed_fma(GridLayout::template project<Scalar::Bx, Scalar::Ey>(Bx, index));
-            auto const bzOnEy
-                = fixed_fma(GridLayout::template project<Scalar::Bz, Scalar::Ey>(Bz, index));
-
-            return -vzOnEy * bxOnEy + vxOnEy * bzOnEy;
-        }
-
-        if constexpr (component == Component::Z)
-        {
-            auto const& Vx = Ve(Component::X);
-            auto const& Vy = Ve(Component::Y);
-            auto const& Bx = B(Component::X);
-            auto const& By = B(Component::Y);
-
-            auto const vxOnEz
-                = fixed_fma(GridLayout::template project<Scalar::Vx, Scalar::Ez>(Vx, index));
-            auto const vyOnEz
-                = fixed_fma(GridLayout::template project<Scalar::Vy, Scalar::Ez>(Vy, index));
-            auto const bxOnEz
-                = fixed_fma(GridLayout::template project<Scalar::Bx, Scalar::Ez>(Bx, index));
-            auto const byOnEz
-                = fixed_fma(GridLayout::template project<Scalar::By, Scalar::Ez>(By, index));
-
-            return -vxOnEz * byOnEz + vyOnEz * bxOnEz;
-        }
+        // no fixed_fma here (#1611): every product that feeds a sum is scaled by an average
+        // weight (1/2, 1/4, 1/8), exact as a power of two, so however the compiler fuses
+        // products into FMAs the result is the same
+        auto const& Bcomp          = B(bAxis);
+        auto const& fluxComp       = G(fluxAxis);
+        auto const fluxTimesBOverN = [&](auto const& bNode) {
+            return Bcomp(bNode) / GridLayout::template project<Scalar::rho, bQty>(n, bNode)
+                   * GridLayout::template project<fluxQty, bQty>(fluxComp, bNode);
+        };
+        return GridLayout::template project<bQty, eQty>(fluxTimesBOverN, index);
     }
 
 

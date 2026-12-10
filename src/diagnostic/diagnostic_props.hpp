@@ -57,6 +57,33 @@ void DiagnosticProperties::forward_file_attribute(std::string const& key, auto& 
 }
 
 
+// the ion moments the time loop does not keep up to date: the fluid outputs that need them
+// compute them when written, only when all levels are at the same time (amr::HybridLazyMoments)
+struct LazyMomentsNeeded
+{
+    bool flux           = false; // population fluxes: fluxes, charge flux, bulk velocity
+    bool momentumTensor = false;
+
+    NO_DISCARD bool any() const { return flux or momentumTensor; }
+};
+
+// "/ions/pop/<name>/flux", "/ions/charge_flux", "/ions/bulkVelocity", and the momentum tensors
+NO_DISCARD inline LazyMomentsNeeded lazyMomentsNeededBy(DiagnosticProperties const& diagnostic)
+{
+    if (diagnostic.type != "fluid")
+        return {};
+    auto const& quantity = diagnostic.quantity;
+    return {.flux = quantity.ends_with("/flux") or quantity.ends_with("/charge_flux")
+                    or quantity.ends_with("/bulkVelocity"),
+            .momentumTensor = quantity.ends_with("/momentum_tensor")};
+}
+
+NO_DISCARD inline bool isLazyFluidQuantity(DiagnosticProperties const& diagnostic)
+{
+    return lazyMomentsNeededBy(diagnostic).any();
+}
+
+
 
 } // namespace PHARE::diagnostic
 
