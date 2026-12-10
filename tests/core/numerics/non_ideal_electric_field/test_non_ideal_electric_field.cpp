@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <algorithm>
+#include <vector>
 
 namespace PHARE::core
 {
@@ -115,6 +116,16 @@ Box_t<Layout> physicalBox(Layout const& layout, Centering_t<Layout> const& cente
 }
 
 template<typename Layout>
+Box_t<Layout> periodicBox(Layout const& layout, Centering_t<Layout> const& centering)
+{
+    auto box = physicalBox(layout, centering);
+    for (std::size_t d = 0; d < Layout::dimension; ++d)
+        if (centering[d] == QtyCentering::primal)
+            --box.upper[d];
+    return box;
+}
+
+template<typename Layout>
 std::array<double, 3> coordinates(Layout const& layout, Centering_t<Layout> const& centering,
                                   MeshIndex<Layout::dimension> const& idx)
 {
@@ -168,12 +179,33 @@ struct NonIdealElectricFieldTest : public ::testing::Test
     OwnedVecField<Model> E{layout, MHDQuantity::Vector::E};
     OwnedField<Model> rho{layout, MHDQuantity::Scalar::rho};
 
-    template<bool Hall>
-    void compute(OhmInfo const& info)
+    void compute(NonIdealInfo const& info)
     {
         NonIdealState<typename Model::VecField_t> state{E.view};
         MHDView<typename Model::VecField_t, typename Model::Field_t> mhd{J.view, B.view, rho.field};
-        NonIdealElectricField<Layout, Hall>{info, layout}(state, mhd);
+        NonIdealElectricField<Layout>{info, layout}(state, mhd);
+    }
+
+    void fillNonUniform()
+    {
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            fill(layout, J.view[c], [&](auto const& x) {
+                return std::sin(1.3 * x[0] + 0.7 * c + 0.4 * x[1] - 0.2 * x[2]);
+            });
+            fill(layout, B.view[c], [&](auto const& x) {
+                return 0.5 + 0.3 * c + 0.2 * std::sin(0.9 * x[0] - 0.5 * x[1] + 0.8 * x[2] + c);
+            });
+        }
+        fill(layout, rho.field, [](auto const& x) {
+            return 1.5 + 0.5 * std::sin(0.6 * x[0] + 1.1 * x[1] - 0.7 * x[2]);
+        });
+    }
+
+    void fillE(double const value)
+    {
+        for (std::size_t c = 0; c < 3; ++c)
+            fill(layout, E.view[c], [&](auto const&) { return value; });
     }
 };
 
@@ -202,7 +234,7 @@ TYPED_TEST(NonIdealElectricFieldTest, resistiveOnlyIsEtaJ)
     }
     fill(layout, this->rho.field, [&](auto const& x) { return affine(x, 2., 0.1, 0.2, -0.1); });
 
-    this->template compute<false>(OhmInfo{eta, 0.0, HyperMode::constant});
+    this->compute(NonIdealInfo{{eta, 0.0, HyperMode::constant}, false});
 
     for (std::size_t c = 0; c < 3; ++c)
     {
@@ -229,7 +261,7 @@ TYPED_TEST(NonIdealElectricFieldTest, hallIsJcrossBoverRhoAtEdges)
     }
     fill(layout, this->rho.field, r);
 
-    this->template compute<true>(OhmInfo{0.0, 0.0, HyperMode::constant});
+    this->compute(NonIdealInfo{{0.0, 0.0, HyperMode::constant}, true});
 
     for (std::size_t c = 0; c < 3; ++c)
     {
@@ -276,7 +308,7 @@ TYPED_TEST(NonIdealElectricFieldTest, hallDoesNoWork)
     fill(layout, this->rho.field,
          [](auto const& x) { return 1.5 + 0.5 * std::sin(0.6 * x[0] + 1.1 * x[1] - 0.7 * x[2]); });
 
-    this->template compute<true>(OhmInfo{0.0, 0.0, HyperMode::constant});
+    this->compute(NonIdealInfo{{0.0, 0.0, HyperMode::constant}, true});
 
     double work = 0., absWork = 0.;
     for (std::size_t c = 0; c < 3; ++c)
@@ -293,12 +325,53 @@ TYPED_TEST(NonIdealElectricFieldTest, hallDoesNoWork)
 }
 
 
+TYPED_TEST(NonIdealElectricFieldTest, hallDoesNoWorkOnAPeriodicDomain)
+{
+    auto const& layout = this->layout;
+    auto const& dl     = layout.meshSize();
+
+    std::array<double, 3> k{};
+    for (std::size_t d = 0; d < TestFixture::dim; ++d)
+        k[d] = 2. * M_PI / (cellCounts[d] * dl[d]);
+    auto wave = [&](auto const& x, int m0, int m1, int m2, double phase) {
+        return std::sin(m0 * k[0] * x[0] + m1 * k[1] * x[1] + m2 * k[2] * x[2] + phase);
+    };
+
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        int const ic = static_cast<int>(c);
+        fill(layout, this->J.view[c],
+             [&](auto const& x) { return wave(x, 1 + ic, 2, 1 + ic % 2, 0.7 * ic); });
+        fill(layout, this->B.view[c],
+             [&](auto const& x) { return 0.5 + 0.3 * ic + 0.2 * wave(x, 2, 1 + ic, 1, 1. * ic); });
+    }
+    fill(layout, this->rho.field, [&](auto const& x) { return 1.5 + 0.5 * wave(x, 1, 1, 2, 0.); });
+
+    this->compute(NonIdealInfo{{0.0, 0.0, HyperMode::constant}, true});
+
+    double work = 0., absWork = 0.;
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        auto const& Ec = this->E.view[c];
+        auto const& Jc = this->J.view[c];
+        for_each_point(periodicBox(layout, layout.centering(Ec)), [&](auto const& idx) {
+            work += Jc(idx) * Ec(idx);
+            absWork += std::abs(Jc(idx) * Ec(idx));
+        });
+    }
+    EXPECT_GT(absWork, 1e-3);
+    EXPECT_LT(std::abs(work) / absWork, 1e-13);
+}
+
+
 template<typename Layout, typename Field>
 double maxAbsOn(Layout const& layout, Field const& f)
 {
     double m = 0.;
-    for_each_point(physicalBox(layout, layout.centering(f)),
-                   [&](auto const& idx) { m = std::max(m, std::abs(f(idx))); });
+    for_each_point(physicalBox(layout, layout.centering(f)), [&](auto const& idx) {
+        EXPECT_TRUE(std::isfinite(f(idx)));
+        m = std::max(m, std::abs(f(idx)));
+    });
     return m;
 }
 
@@ -336,7 +409,7 @@ TYPED_TEST(NonIdealElectricFieldTest, hallCurlVanishesForB0PerpK)
         Ampere<typename TestFixture::Layout>{layout}(this->B.view, this->J.view);
         for (std::size_t c = 0; c < 3; ++c)
             fill(layout, this->B.view[c], [&](auto const&) { return c == along ? 1. : 0.; });
-        this->template compute<true>(OhmInfo{0.0, 0.0, HyperMode::constant});
+        this->compute(NonIdealInfo{{0.0, 0.0, HyperMode::constant}, true});
 
         double maxE = 0.;
         for (std::size_t c = 0; c < 3; ++c)
@@ -347,6 +420,7 @@ TYPED_TEST(NonIdealElectricFieldTest, hallCurlVanishesForB0PerpK)
         double maxCurl   = 0.;
         auto check       = [&](auto const& component, auto const& Bc) {
             for_each_point(physicalBox(layout, layout.centering(Bc)), [&](auto const& idx) {
+                EXPECT_TRUE(std::isfinite(component(idx)));
                 maxCurl = std::max(maxCurl, std::abs(component(idx)));
             });
         };
@@ -356,6 +430,92 @@ TYPED_TEST(NonIdealElectricFieldTest, hallCurlVanishesForB0PerpK)
             check(curlE.x, this->B.view[0]);
         EXPECT_LT(maxCurl, 1e-12);
     }
+}
+
+
+TYPED_TEST(NonIdealElectricFieldTest, hallFlagOffGivesNoHallTerm)
+{
+    auto const& layout = this->layout;
+    this->fillNonUniform();
+    this->fillE(7.);
+
+    this->compute(NonIdealInfo{{0.0, 0.0, HyperMode::constant}, false});
+
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        auto& Ec = this->E.view[c];
+        layout.evalOnBox(Ec, [&](auto&... args) { EXPECT_EQ(Ec(args...), 0.); });
+    }
+}
+
+
+TYPED_TEST(NonIdealElectricFieldTest, activeTermsOverwriteEAndAddUp)
+{
+    auto const& layout = this->layout;
+    this->fillNonUniform();
+
+    double const eta = 0.3, nu = 0.02;
+    auto edgeValues = [&](NonIdealInfo const& info) {
+        this->fillE(7.);
+        this->compute(info);
+        std::array<std::vector<double>, 3> values;
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            auto& Ec = this->E.view[c];
+            layout.evalOnBox(Ec, [&](auto&... args) { values[c].push_back(Ec(args...)); });
+        }
+        return values;
+    };
+
+    auto const resistive = edgeValues(NonIdealInfo{{eta, 0.0, HyperMode::constant}, false});
+    auto const hall      = edgeValues(NonIdealInfo{{0.0, 0.0, HyperMode::constant}, true});
+    auto const hyperHall = edgeValues(NonIdealInfo{{0.0, nu, HyperMode::constant}, true});
+
+    for (std::size_t flags = 0; flags < 8; ++flags)
+    {
+        bool const withEta = flags & 1, withNu = flags & 2, withHall = flags & 4;
+        if (withNu and !withHall)
+            continue;
+        auto const combined = edgeValues(
+            NonIdealInfo{{withEta ? eta : 0.0, withNu ? nu : 0.0, HyperMode::constant}, withHall});
+        for (std::size_t c = 0; c < 3; ++c)
+            for (std::size_t i = 0; i < combined[c].size(); ++i)
+            {
+                double const expected = (withEta ? resistive[c][i] : 0.)
+                                        + (withNu ? hyperHall[c][i] - hall[c][i] : 0.)
+                                        + (withHall ? hall[c][i] : 0.);
+                EXPECT_NEAR(combined[c][i], expected, 1e-12 * (1. + std::abs(expected)))
+                    << "flags " << flags << " component " << c << " point " << i;
+            }
+    }
+}
+
+
+TYPED_TEST(NonIdealElectricFieldTest, nonIdealLeavesPointsOutsideTheBoxUntouched)
+{
+    auto const& layout = this->layout;
+    this->fillNonUniform();
+    this->fillE(7.);
+
+    this->compute(NonIdealInfo{{0.01, 0.02, HyperMode::spatial}, true});
+
+    std::size_t untouched = 0;
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        auto& Ec         = this->E.view[c];
+        auto const& grid = this->E.grids[c];
+        std::vector<bool> visited(grid.size(), false);
+        layout.evalOnBox(Ec, [&](auto&... args) {
+            visited[static_cast<std::size_t>(&Ec(args...) - grid.data())] = true;
+        });
+        for (std::size_t i = 0; i < grid.size(); ++i)
+            if (!visited[i])
+            {
+                EXPECT_EQ(grid.data()[i], 7.);
+                ++untouched;
+            }
+    }
+    EXPECT_GT(untouched, 0u);
 }
 
 } // namespace PHARE::core

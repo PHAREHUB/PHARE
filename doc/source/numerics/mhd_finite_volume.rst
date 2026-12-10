@@ -149,7 +149,7 @@ Options
   WENO: weighted essentially non-oscillatory; MP5: fifth-order monotonicity-preserving. The
   scheme is second order at best whatever the reconstruction (see `Order of the scheme`_): a
   wider reconstruction lowers the numerical diffusion, not the order. Ghost layers: 2 for
-  ``Constant``, 4 for the others. No default: must be given. Details:
+  ``Constant``, ``Linear`` and ``WENO3``, 4 for ``WENOZ`` and ``MP5``. No default: must be given. Details:
   :doc:`mhd_reconstruction`.
 * ``limiter``: ``"None"``, ``"VanLeer"``, ``"MinMod"``. Only ``Linear`` uses a limiter, and it
   needs one: ``VanLeer`` or ``MinMod``. All other reconstructions need ``"None"``. No default:
@@ -162,7 +162,7 @@ Options
   :doc:`mhd_riemann_solvers`.
 * ``hall``: ``True`` or ``False``. Adds the Hall term :math:`\mathbf{J}\times\mathbf{B}/\rho` to
   the electric field (Hall MHD; :math:`\rho = n` in PHARE units). Its whistler waves make the
-  time step scale like :math:`\Delta x^2`.
+  time step scale like :math:`\Delta x^2`. Chosen at run time: any build runs with or without it.
 * ``gamma``: number > 1. Adiabatic index. Default 5/3.
 * ``eta``: number ≥ 0. Resistivity :math:`\eta`. Default 0.
 * ``nu``: number ≥ 0. Hyper-resistivity :math:`\nu`. Default 0. Requires ``hall=True``.
@@ -214,11 +214,13 @@ Only what the tests and measurements of this documentation support:
   smooth profile (:doc:`mhd_reconstruction`); pair them with ``TVDRK3`` or ``SSPRK4_5``
   (a recommendation of the literature for WENO-Z; PHARE does not enforce it; the tests that use ``WENOZ``
   do so).
-* **Cost.** Ghost layers: 2 for ``Constant``, 4 for the others. Flux computations per
-  step: 1, 2, 3, 5 for ``Euler``, ``TVDRK2``, ``TVDRK3``, ``SSPRK4_5``.
+* **Cost.** Ghost layers: 2 for ``Constant``, ``Linear`` and ``WENO3``, 4 for ``WENOZ`` and
+  ``MP5``. Flux computations per step: 1, 2, 3, 5 for ``Euler``, ``TVDRK2``, ``TVDRK3``,
+  ``SSPRK4_5``.
 * **Hall.** With ``hall=True`` the step must follow the whistler limit, :math:`\Delta t\propto\Delta x^2`
-  (:doc:`mhd_time_integration`). Without hyper-resistivity (``nu=0``) use ``TVDRK3`` or
-  ``SSPRK4_5``: ``Euler`` and ``TVDRK2`` are unstable at the grid scale whatever the step.
+  (:doc:`mhd_time_integration`). Use ``TVDRK3`` or ``SSPRK4_5``: with ``eta=0`` and ``nu=0``,
+  ``Euler`` and ``TVDRK2`` are stable at the grid scale only below a step that shrinks faster than
+  the whistler limit; a positive ``eta`` or ``nu`` adds damping, and the bound then depends on it.
 
 Extra terms
 -----------
@@ -238,10 +240,12 @@ Extra terms
   face, and then averaged to the edge of :math:`E_c`. The two currents of one product pair then
   carry the same weight :math:`B_b/\rho`, so the discrete Hall field does no work
   (:math:`\sum_\text{edges}\mathbf J\cdot\mathbf E_\text{Hall}=0`, as in the continuum).
+  The cancellation is a summation by parts: the sum vanishes over a periodic domain, or when J
+  vanishes near the boundary of the sum; it does not vanish edge by edge.
   Linearised about a uniform B along a grid axis, its discrete curl vanishes for
   :math:`\mathbf k\perp\mathbf B`, as the continuous one does. For an oblique B it does not
-  vanish exactly: with :math:`\mathbf k\perp\mathbf B` the discrete Hall field is then a
-  truncation error, of order :math:`(k\Delta x)^2` relative to its size for
+  vanish exactly: with :math:`\mathbf k\perp\mathbf B` the discrete curl of the Hall field is
+  then a truncation error, of order :math:`(k\Delta x)^2` relative to its size for
   :math:`\mathbf k\parallel\mathbf B`.
 * There is no density or pressure floor: the line that would apply one is commented out
   (:src:`src/core/numerics/primite_conservative_converter/to_primitive_converter.hpp#L26-L28`).
@@ -251,18 +255,19 @@ Extra terms
 Which combinations exist
 ------------------------
 
-``reconstruction``, ``limiter``, ``riemann``, ``hall`` and the dimension are fixed when
-PHARE is compiled: each combination is a separate compiled module. The list built by
-default is in :src:`res/sim/all.txt`; among others it contains, in 1D, 2D and 3D,
+``reconstruction``, ``limiter``, ``riemann`` and the dimension are fixed when PHARE is
+compiled: each combination is a separate compiled module. ``hall``, ``eta``, ``nu`` and the
+integrator are chosen at run time: every module runs with or without the Hall term. The
+list built by default is in :src:`res/sim/all.txt`; among others it contains, in 1D, 2D and 3D,
 ``Linear`` + ``VanLeer`` + ``Rusanov`` and ``WENOZ`` + ``None`` + ``Rusanov``. ``HLL`` and
 ``HLLD`` are built in 1D only, with ``Constant``.
 
 If you ask for a combination that was not built, the run stops at start-up with a
 message like::
 
-   No module named 'pybindlibs.cpp_2_MP5_None_HLLD_false'.
+   No module named 'pybindlibs.cpp_2_MP5_None_HLLD'.
    This run needs the build permutation
-       2,MP5,None,HLLD,false
+       2,MP5,None,HLLD
    Add it to a res/sim permutation file (res/sim/all.txt) and rebuild.
 
 followed by the list of combinations that are built. Add the printed line to the file

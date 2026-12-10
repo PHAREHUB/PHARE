@@ -109,8 +109,8 @@ Ghost width from the numerics
    **Problem.** Ghosts must cover the widest stencil and whole coarse cells (ratio 2).
    **Fix.** Hybrid: 2, 4, 4 for interpolation order 1, 2, 3
    (:src:`src/core/models/options/hybrid_options.hpp#L24-L25`). MHD: reconstruction width
-   + 1, rounded up to even, i.e. 2 (``Constant``) or 4
-   (:src:`src/core/utilities/ghost_width_calculator.hpp#L47-L68`).
+   rounded up to even, i.e. 2 (``Constant``, ``Linear``, ``WENO3``) or 4 (``WENOZ``, ``MP5``)
+   (:src:`src/core/utilities/ghost_width_calculator.hpp#L48-L67`).
 
 Reading a field at another centering, outside solvers
    **Problem.** Diagnostics and tagging want every field at one place, without a copy.
