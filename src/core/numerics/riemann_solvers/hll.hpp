@@ -23,8 +23,9 @@ public:
         uL.to_conservative(gamma_);
         uR.to_conservative(gamma_);
 
-        auto const [Frho, FrhoVx, FrhoVy, FrhoVz, FBx, FBy, FBz, FEtot] = hll_(
-            uL.as_tuple(), uR.as_tuple(), fL.as_tuple(), fR.as_tuple(), hydro_speedL, hydro_speedR);
+        auto const [Frho, FrhoVx, FrhoVy, FrhoVz, FBx, FBy, FBz, FEtot]
+            = hll_(uL.as_reduced_conservative_tuple(), uR.as_reduced_conservative_tuple(),
+                   fL.as_tuple(), fR.as_tuple(), hydro_speedL, hydro_speedR);
 
         return PerIndex{Frho, {FrhoVx, FrhoVy, FrhoVz}, {FBx, FBy, FBz}, FEtot};
     }
@@ -54,8 +55,10 @@ private:
     template<auto direction>
     auto hll_speeds_(auto const& uL, auto const& uR)
     {
-        auto const BdotBL = uL.B.x * uL.B.x + uL.B.y * uL.B.y + uL.B.z * uL.B.z;
-        auto const BdotBR = uR.B.x * uR.B.x + uR.B.y * uR.B.y + uR.B.z * uR.B.z;
+        auto const BtL    = uL.totalB();
+        auto const BtR    = uR.totalB();
+        auto const BdotBL = BtL.x * BtL.x + BtL.y * BtL.y + BtL.z * BtL.z;
+        auto const BdotBR = BtR.x * BtR.x + BtR.y * BtR.y + BtR.z * BtR.z;
 
         auto compute_speeds = [&](auto rhoL, auto rhoR, auto PL, auto PR, auto BdotBL, auto BdotBR,
                                   auto VcompL, auto VcompR, auto BcompL, auto BcompR) {
@@ -70,14 +73,14 @@ private:
         };
 
         if constexpr (direction == Direction::X)
-            return compute_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.x, uR.V.x,
-                                  uL.B.x, uR.B.x);
+            return compute_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.x, uR.V.x, BtL.x,
+                                  BtR.x);
         else if constexpr (direction == Direction::Y)
-            return compute_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.y, uR.V.y,
-                                  uL.B.y, uR.B.y);
+            return compute_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.y, uR.V.y, BtL.y,
+                                  BtR.y);
         else if constexpr (direction == Direction::Z)
-            return compute_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.z, uR.V.z,
-                                  uL.B.z, uR.B.z);
+            return compute_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.z, uR.V.z, BtL.z,
+                                  BtR.z);
     }
 
     auto hll_(auto const& uL, auto const& uR, auto const& fL, auto const& fR, auto const& SL,

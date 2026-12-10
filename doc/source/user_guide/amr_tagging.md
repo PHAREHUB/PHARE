@@ -77,14 +77,20 @@ Giving `tagging` without `refinement="tagging"` is an error.
 
 ### Taggable quantities
 
-| Name                      | Hybrid | MHD | Quantity                              |
-| ------------------------- | ------ | --- | ------------------------------------- |
-| `B`                       | yes    | yes | magnetic field                        |
-| `Bx`, `By`, `Bz`          | yes    | yes | one component of the magnetic field   |
-| `rho` or `density`        | no     | yes | mass density                          |
-| `rhoV` or `momentum`      | no     | yes | momentum density                      |
-| `rhoVx`, `rhoVy`, `rhoVz` | no     | yes | one component of the momentum density |
-| `Etot`                    | no     | yes | total energy density                  |
+| Name                      | Hybrid | MHD | Quantity                                                 |
+| ------------------------- | ------ | --- | -------------------------------------------------------- |
+| `B`                       | yes    | yes | magnetic field, B0 + B1 in MHD                           |
+| `Bx`, `By`, `Bz`          | yes    | yes | one component of the magnetic field, B0 + B1 in MHD      |
+| `rho` or `density`        | no     | yes | mass density                                             |
+| `rhoV` or `momentum`      | no     | yes | momentum density                                         |
+| `rhoVx`, `rhoVy`, `rhoVz` | no     | yes | one component of the momentum density                    |
+| `Etot`                    | no     | yes | total energy density, B0 included                        |
+| `B1`                      | no     | yes | magnetic field without the external field B0             |
+| `B1x`, `B1y`, `B1z`       | no     | yes | one component of `B1`                                    |
+| `Etot1`                   | no     | yes | energy density without the B0 terms, the one MHD evolves |
+
+Without an {doc}`external field </user_guide/external_field>`, `B` and `B1` are the same field, and
+so are `Etot` and `Etot1`.
 
 The electric field, the current density, the velocities, the pressures and the hybrid ion densities
 are not available for tagging yet: they are rejected with an error.

@@ -10,6 +10,11 @@
 
 #include "gtest/gtest.h"
 
+#include <SAMRAI/hier/Patch.h>
+
+#include <memory>
+#include <vector>
+
 using namespace PHARE;
 using namespace PHARE::core;
 
@@ -53,6 +58,22 @@ initializer::PHAREDict dictWithATimeDependentField()
     return dict;
 }
 
+struct FakeLevel
+{
+    int number;
+    int getLevelNumber() const { return number; }
+};
+
+struct CountingResourcesManager
+{
+    int computations = 0;
+    std::vector<std::shared_ptr<SAMRAI::hier::Patch>> enumerate(FakeLevel const&, auto&)
+    {
+        ++computations;
+        return {};
+    }
+};
+
 } // namespace
 
 
@@ -83,6 +104,89 @@ TEST(ExternalFieldManager, aTimeDependentFieldAllocatesB0AndItsTimeDerivative)
     EXPECT_TRUE(manager.isEnabled());
     EXPECT_TRUE(manager.isTimeDependent());
     EXPECT_EQ(manager.state().getRunTimeResourcesViewList().size(), 2u);
+}
+
+
+TEST(ExternalFieldManager, updateAtTheSameTimeComputesOnce)
+{
+    Manager_t manager{"model", dictWithATimeDependentField()};
+    CountingResourcesManager rm;
+    FakeLevel level0{0};
+
+    manager.initialize(rm, level0, 0.);
+    EXPECT_EQ(rm.computations, 1);
+    manager.update(rm, level0, 0.1);
+    EXPECT_EQ(rm.computations, 2);
+    manager.update(rm, level0, 0.1);
+    EXPECT_EQ(rm.computations, 2);
+    manager.update(rm, level0, 0.2);
+    EXPECT_EQ(rm.computations, 3);
+}
+
+
+TEST(ExternalFieldManager, updateWithoutARecordComputes)
+{
+    Manager_t manager{"model", dictWithATimeDependentField()};
+    CountingResourcesManager rm;
+    FakeLevel level0{0};
+
+    manager.update(rm, level0, 0.1);
+    EXPECT_EQ(rm.computations, 1);
+}
+
+
+TEST(ExternalFieldManager, initializeAlwaysComputes)
+{
+    Manager_t manager{"model", dictWithATimeDependentField()};
+    CountingResourcesManager rm;
+    FakeLevel level0{0};
+
+    manager.initialize(rm, level0, 0.1);
+    manager.initialize(rm, level0, 0.1);
+    EXPECT_EQ(rm.computations, 2);
+}
+
+
+TEST(ExternalFieldManager, initializeOverwritesTheRecord)
+{
+    Manager_t manager{"model", dictWithATimeDependentField()};
+    CountingResourcesManager rm;
+    FakeLevel level0{0};
+
+    manager.update(rm, level0, 0.2);
+    EXPECT_EQ(rm.computations, 1);
+    manager.initialize(rm, level0, 0.1);
+    EXPECT_EQ(rm.computations, 2);
+    manager.update(rm, level0, 0.1);
+    EXPECT_EQ(rm.computations, 2);
+    manager.update(rm, level0, 0.2);
+    EXPECT_EQ(rm.computations, 3);
+}
+
+
+TEST(ExternalFieldManager, levelsAreIndependent)
+{
+    Manager_t manager{"model", dictWithATimeDependentField()};
+    CountingResourcesManager rm;
+    FakeLevel level0{0}, level1{1};
+
+    manager.update(rm, level0, 0.1);
+    manager.update(rm, level1, 0.1);
+    EXPECT_EQ(rm.computations, 2);
+    manager.update(rm, level0, 0.1);
+    EXPECT_EQ(rm.computations, 2);
+}
+
+
+TEST(ExternalFieldManager, aStaticFieldIsNeverUpdated)
+{
+    Manager_t manager{"model", dictWithADipole()};
+    CountingResourcesManager rm;
+    FakeLevel level0{0};
+
+    manager.update(rm, level0, 0.1);
+    manager.update(rm, level0, 0.2);
+    EXPECT_EQ(rm.computations, 0);
 }
 
 
