@@ -44,6 +44,14 @@ NO_DISCARD auto constexpr none(Container const& container, Fn fn = to_bool)
 }
 
 
+// std::ranges::contains is C++23
+template<typename Container, typename Value>
+NO_DISCARD auto constexpr containsValue(Container const& container, Value const& value)
+{
+    return std::find(container.begin(), container.end(), value) != container.end();
+}
+
+
 auto constexpr all_in(auto const a, auto&&... ts)
 {
     return ((a == ts) && ...);
