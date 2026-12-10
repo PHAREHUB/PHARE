@@ -29,7 +29,7 @@ particle_ghosts = {1: 1, 2: 2, 3: 2}  # hybrid_options.hpp
 
 def built(interp):
     ids = built_simulator_ids() or []
-    return f"2_{interp}_4_WENOZ_None_Rusanov_true" in ids
+    return f"2_{interp}_4_WENOZ_None_Rusanov" in ids
 
 
 interps = [i for i in (1, 2, 3) if built(i)]

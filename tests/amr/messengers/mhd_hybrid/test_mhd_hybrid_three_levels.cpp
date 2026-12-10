@@ -54,7 +54,7 @@ namespace MHDOpts = PHARE::MHDOpts;
 
 using CoupledParam = SimulatorTestParam<SimOpts{
     2, PHARE_TEST_INTERP, 4, MHDOpts::ReconstructionType::WENOZ, MHDOpts::SlopeLimiterType::None,
-    MHDOpts::RiemannSolverType::Rusanov, true}>;
+    MHDOpts::RiemannSolverType::Rusanov}>;
 
 struct CoupledSimulator : CoupledParam
 {

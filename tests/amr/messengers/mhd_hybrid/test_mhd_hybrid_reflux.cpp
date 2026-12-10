@@ -36,7 +36,7 @@
 
 using CoupledSimulator = SimulatorTestParam<SimOpts{2, 1, 4, MHDOpts::ReconstructionType::WENOZ,
                                                     MHDOpts::SlopeLimiterType::None,
-                                                    MHDOpts::RiemannSolverType::Rusanov, true}>;
+                                                    MHDOpts::RiemannSolverType::Rusanov}>;
 
 using HybridModel  = CoupledSimulator::HybridModel;
 using MHDModel     = CoupledSimulator::MHDModel;
