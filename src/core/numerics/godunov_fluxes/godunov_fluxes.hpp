@@ -54,10 +54,12 @@ auto getGrow(int const nghosts)
 struct GodunovInfo
 {
     double const gamma;
+    bool const poynting_flux_from_ct;
 
     GodunovInfo static FROM(initializer::PHAREDict const& dict)
     {
-        return {dict["heat_capacity_ratio"].template to<double>()};
+        return {dict["heat_capacity_ratio"].template to<double>(),
+                cppdict::get_value(dict, "poynting_flux_from_ct", false)};
     }
 };
 
@@ -79,11 +81,15 @@ public:
     template<typename T>
     using Rec = Reconstruction<T>;
 
+    constexpr static bool supports_poynting_flux_from_ct
+        = RiemannSolver::supports_poynting_flux_from_ct;
+
     static_assert(GridLayout::options.field_ghost_width >= Reconstruction_t::nghosts,
                   "MHD ghost width too small for the reconstruction stencil");
 
     explicit Godunov(GodunovInfo const& info, GridLayout const& layout)
         : layout_{layout}
+        , poynting_flux_from_ct_{info.poynting_flux_from_ct}
         , equations_{info.gamma}
         , riemann_{info.gamma}
     {
@@ -92,6 +98,17 @@ public:
     template<typename State, typename Fluxes>
     void operator()(auto& ct_state, auto const& non_ideal_electric_state, State& state,
                     Fluxes& fluxes)
+    {
+        if constexpr (supports_poynting_flux_from_ct)
+            if (poynting_flux_from_ct_)
+                return fluxes_<true>(ct_state, non_ideal_electric_state, state, fluxes);
+
+        fluxes_<false>(ct_state, non_ideal_electric_state, state, fluxes);
+    }
+
+private:
+    template<bool poynting_flux_from_ct, typename State, typename Fluxes>
+    void fluxes_(auto& ct_state, auto const& non_ideal_electric_state, State& state, Fluxes& fluxes)
     {
         constexpr auto directions = getDirections<dimension>();
 
@@ -108,29 +125,39 @@ public:
                     auto&& u = std::forward_as_tuple(uL, uR);
 
                     auto const& [fL, fR] = for_N<2, for_N_R_mode::make_tuple>([&](auto i) {
-                        return equations_.template compute<direction>(std::get<i>(u));
+                        return equations_.template compute<direction, poynting_flux_from_ct>(
+                            std::get<i>(u));
                     });
 
                     fluxes.template get_dir<direction>({indices...})
-                        = riemann_.template solve<direction>(uL, uR, fL, fR);
+                        = solve_<direction, poynting_flux_from_ct>(uL, uR, fL, fR);
 
                     ct_state.template save<direction>(riemann_.vt, riemann_.uct_coefs,
                                                       {indices...});
                 });
 
-            if (non_ideal_electric_state.active())
-                layout_.evalOnBox(fluxes.template expose_centering<direction>(),
-                                  [&](auto&... indices) {
-                                      auto F = fluxes.template get_dir<direction>({indices...});
-                                      auto const [Et, Bt] = transverse_on_face_<direction>(
-                                          non_ideal_electric_state.E(), state.B, {indices...});
-                                      equations_.template non_ideal_contributions<direction>(
-                                          Et, Bt, F.B, F.Etot());
-                                  });
+            if constexpr (!poynting_flux_from_ct)
+                if (non_ideal_electric_state.active())
+                    layout_.evalOnBox(fluxes.template expose_centering<direction>(),
+                                      [&](auto&... indices) {
+                                          auto F = fluxes.template get_dir<direction>({indices...});
+                                          auto const [Et, Bt] = transverse_on_face_<direction>(
+                                              non_ideal_electric_state.E(), state.B, {indices...});
+                                          equations_.template non_ideal_contributions<direction>(
+                                              Et, Bt, F.B, F.Etot());
+                                      });
         });
     }
 
-private:
+    template<auto direction, bool poynting_flux_from_ct>
+    auto solve_(auto&... args)
+    {
+        if constexpr (poynting_flux_from_ct)
+            return riemann_.template solve<direction, true>(args...);
+        else
+            return riemann_.template solve<direction>(args...);
+    }
+
     template<auto direction>
     auto transverse_on_face_(auto const& E, auto const& B, MeshIndex<dimension> idx) const
     {
@@ -170,6 +197,7 @@ private:
     }
 
     GridLayout layout_;
+    bool const poynting_flux_from_ct_;
     Equations equations_;
     RiemannSolver_t riemann_;
 };

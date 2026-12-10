@@ -9,6 +9,7 @@
 #include "initializer/data_provider.hpp"
 
 #include <cassert>
+#include <stdexcept>
 
 namespace PHARE::solver
 {
@@ -33,11 +34,12 @@ class ComputeFluxes
     using NonIdealElectricField_t = Dispatchers_t::NonIdealElectricField_t;
     using NonIdealInfo_t          = NonIdealElectricField_t::info_type;
 
+    using PoyntingCorrection_t = Dispatchers_t::template PoyntingCorrection_t<Rec>;
+
     using ToPrimitiveConverter_t    = Dispatchers_t::ToPrimitiveConverter_t;
     using ToConservativeConverter_t = Dispatchers_t::ToConservativeConverter_t;
 
-    using VecField    = MHDModel::vecfield_type;
-    using Equations_t = FVMethod_t::Equations_t;
+    using VecField = MHDModel::vecfield_type;
 
 
 public:
@@ -51,6 +53,11 @@ public:
         // eta/nu are duplicated into both info structs
         assert(nonIdealInfo_.eta == constrainedTransportInfo_.eta
                && nonIdealInfo_.nu == constrainedTransportInfo_.nu);
+
+        if constexpr (!FVMethod_t::supports_poynting_flux_from_ct)
+            if (fVMethodInfo_.poynting_flux_from_ct)
+                throw std::runtime_error(
+                    "Error - poynting_flux_from_ct is not available with the HLLD Riemann solver");
     }
 
     void operator()(MHDModel& model, auto& state, auto& fluxes, auto& bc, level_t& level,
@@ -77,6 +84,9 @@ public:
                                constrainedTransportInfo_}(ct_, non_ideal_electric_state_, state);
 
         bc.fillElectricGhosts(state.E, level, newTime);
+
+        if (fVMethodInfo_.poynting_flux_from_ct)
+            PoyntingCorrection_t{level, model}(ct_, state, fluxes);
     }
 
     void registerResources(MHDModel& model)
