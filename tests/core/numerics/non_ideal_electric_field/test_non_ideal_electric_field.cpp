@@ -13,7 +13,7 @@
 
 #include "simulator/simulator_def.hpp"
 
-#include "gtest/gtest.h"
+#include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
