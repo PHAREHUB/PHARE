@@ -2,13 +2,12 @@
 #define PHARE_CORE_MODELS_EXTERNAL_FIELD_UPDATER_HPP
 
 #include "core/def.hpp"
-#include "core/data/field/field_scratch.hpp"
+#include "core/utilities/scratch.hpp"
 #include "core/data/tensorfield/tensorfield.hpp"
 #include "core/models/external_field_state.hpp"
 #include "core/numerics/differential_operators.hpp"
 #include "core/utilities/point/point.hpp"
 
-#include <concepts>
 #include <cstddef>
 
 namespace PHARE::core
@@ -51,13 +50,9 @@ public:
      */
     virtual void operator()(state_type& state, GridLayoutT const& layout, double time)
     {
-        static_assert(std::same_as<value_type, double>);
-
-        ScratchWrite scratch;
-        auto& buffer
-            = scratch.get().get_no_copy(alloc_size<vecfield_type>(tensor_type::E, layout))();
-        auto potential
-            = view_on<vecfield_type>("external_field_potential", buffer, tensor_type::E, layout);
+        Scratch<value_type> scratch{alloc_size<vecfield_type>(tensor_type::E, layout)};
+        auto potential = view_on<vecfield_type>("external_field_potential", scratch.span(),
+                                                tensor_type::E, layout);
 
         computePotential(potential, time, layout);
         curlOnGhostBox_(state.B0(), potential, layout);

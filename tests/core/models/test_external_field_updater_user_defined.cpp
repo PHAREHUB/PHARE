@@ -1,4 +1,4 @@
-#include "core/data/field/field_scratch.hpp"
+#include "core/utilities/scratch.hpp"
 #include "core/data/tensorfield/tensorfield.hpp"
 #include "core/models/external_field_updater_user_defined.hpp"
 #include "core/utilities/point/point.hpp"
@@ -232,12 +232,11 @@ TYPED_TEST(UserDefinedTest, ignoresWhatItsWorkingSpaceHeldBefore)
     using VecField_t = TypeParam::VecField_t;
     auto& setup      = this->setup;
 
-    release_field_scratch();
+    clean_scratch<double>();
     {
-        ScratchWrite scratch;
-        auto& buffer = scratch.get().get_no_copy(
-            alloc_size<VecField_t>(VecField_t::tensor_t::E, setup.layout))();
-        std::ranges::fill(buffer, std::numeric_limits<double>::quiet_NaN());
+        Scratch<typename VecField_t::value_type> scratch{
+            alloc_size<VecField_t>(VecField_t::tensor_t::E, setup.layout)};
+        std::ranges::fill(scratch.span(), std::numeric_limits<double>::quiet_NaN());
     }
 
     setup.update(2.);
@@ -248,10 +247,21 @@ TYPED_TEST(UserDefinedTest, ignoresWhatItsWorkingSpaceHeldBefore)
     EXPECT_LT(setup.maxErrorOnTimeDerivative(2.), setup.toleranceOnTimeDerivative(2.));
 }
 
-TYPED_TEST(UserDefinedTest, refusesItsWorkingSpaceWhileSomeoneElseHoldsIt)
+TYPED_TEST(UserDefinedTest, leavesAloneTheWorkingSpaceSomeoneElseHolds)
 {
-    ScratchWrite held;
-    EXPECT_THROW(this->setup.update(2.), std::runtime_error);
+    auto& setup = this->setup;
+
+    clean_scratch<double>();
+    Scratch<double> held{8};
+    std::ranges::fill(held.span(), 42.);
+
+    setup.update(2.);
+
+    EXPECT_TRUE(std::ranges::all_of(held.span(), [](auto const v) { return v == 42.; }));
+    EXPECT_TRUE(allFinite(setup.layout, setup.externalField.B0()));
+    EXPECT_TRUE(allFinite(setup.layout, setup.externalField.dB0dt()));
+    EXPECT_LT(setup.maxErrorOnB0(2.), setup.toleranceOnB0(2.));
+    EXPECT_LT(setup.maxErrorOnTimeDerivative(2.), setup.toleranceOnTimeDerivative(2.));
 }
 
 /**
