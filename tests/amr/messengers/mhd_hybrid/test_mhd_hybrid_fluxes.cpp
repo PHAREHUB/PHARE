@@ -139,7 +139,7 @@ Terms referenceTerms(std::size_t const d, double const gamma)
 template<auto direction>
 auto mhdFlux(double const gamma)
 {
-    PHARE::core::MHDEquations<false> equations{gamma};
+    PHARE::core::MHDEquations equations{gamma};
     return equations.template compute<direction>(
         PHARE::core::PerIndex<double>{rho0, {V0[0], V0[1], V0[2]}, {B0[0], B0[1], B0[2]}, P0});
 }

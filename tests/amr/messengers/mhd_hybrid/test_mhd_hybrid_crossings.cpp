@@ -209,7 +209,7 @@ std::array<double, 5> ionFlux(std::size_t const d)
 // the MHD flux function of the code on the uniform state, what the hand-back should give
 std::array<double, 5> mhdFlux(std::size_t const d, double const gamma)
 {
-    PHARE::core::MHDEquations<false> equations{gamma};
+    PHARE::core::MHDEquations equations{gamma};
     PHARE::core::PerIndex<double> const state{
         rho0, {V0[0], V0[1], V0[2]}, {B0[0], B0[1], B0[2]}, P0};
     auto const f = d == 0 ? equations.template compute<PHARE::core::Direction::X>(state)
