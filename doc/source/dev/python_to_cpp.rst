@@ -49,10 +49,11 @@ How it works
    stored as callable objects (``addInitFunction1D/2D/3D``) and called later
    from C++.
 #. **Python picks the compiled module.** The main options (dimension,
-   interpolation order, refined particle number, and the MHD scheme for MHD
-   runs) give a module name such as ``pybindlibs.cpp_1_1_2``
+   interpolation order, and for MHD runs the ghost width the reconstruction
+   needs) give a module name
+   such as ``pybindlibs.cpp_1_1``
    (``simulator_id`` and ``cpp_lib``,
-   :src:`pyphare/pyphare/cpp/__init__.py#L8-L81`). Python imports it.
+   :src:`pyphare/pyphare/cpp/__init__.py#L8-L84`). Python imports it.
 #. **C++ builds the mesh hierarchy.** ``cpp_etc.make_hierarchy()`` calls
    ``PHARE::make_hierarchy`` (:src:`src/simulator/simulator_runtime.hpp#L51-L63`),
    which reads the dimension and the grid from the dictionary and creates the
@@ -70,25 +71,83 @@ The tricks
 One compiled module per combination of options
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-**Problem.** Dimension, interpolation order, refined particle number and the
-MHD scheme are template parameters: they fix the types of almost every C++
+**Problem.** Dimension, interpolation order and the
+MHD ghost width are template parameters: they fix the types of almost every C++
 object, so the compiler can produce fast loops. They cannot be chosen at run
 time.
 
 **Fix.** Each line of :src:`res/sim/all.txt` is one :term:`build
-permutation`. At build time, :src:`src/python3/CMakeLists.txt#L9-L58` turns
+permutation`. At build time, :src:`src/python3/CMakeLists.txt#L9-L115` turns
 each line into its own module, compiled from the same source file with the
 line as a macro (``PHARE_SIM_STR``). In that module,
 ``resolve_simulator_options()`` turns the macro into the ``SimOpts`` of the
-module (:src:`src/python3/cpp_simulator.hpp#L34-L38`). A line has 3 fields
-for a hybrid build (``dim,interp,refined_particle_nbr``), 4 for an MHD build
-(``dim,reconstruction,limiter,riemann``), 6 when it carries both. ``hall`` is not part
-of the line: it is read at run time.
+module (:src:`src/python3/cpp_simulator_options.hpp#L16-L19`). A line is
+``dim,interp`` for a hybrid build, ``dim,mhd<g>`` for an MHD build and
+``dim,interp,mhd<g>`` when it carries both, where ``g`` is the MHD field ghost
+width: 2 for the ``Constant``, ``Linear`` and ``WENO3`` reconstructions, 4 for ``WENOZ``
+and ``MP5``.
+``reconstruction``, ``limiter``, ``riemann``, ``hall`` and
+``refined_particle_nbr`` are not part of the line: they are read at run time.
+Python validates the (``reconstruction``, ``limiter``) pair and writes it as one
+``ReconstructionScheme`` value under ``simulation/algo/fv_method/reconstruction``;
+``ComputeFluxes`` turns it and the Riemann solver into compile-time constants
+once per call (``Constexprifier``). A module compiles only the reconstructions
+of its ghost width, and refuses any other one with the list of those it has.
+
+A module is built from several source files, one per part that the simulator
+only reaches through a virtual interface. ``cpp_simulator.cpp`` holds the
+simulator, the models, the multi-physics integrator and the Python bindings of
+``Simulator``. Each other file holds the explicit instantiation of one factory
+for the options of the module, and is the only file that includes the headers
+behind it:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Source file (``src/python3``)
+     - What it builds
+     - Factory, declared without a definition in
+   * - ``cpp_hybrid_solver.cpp``, ``cpp_mhd_solver.cpp``
+     - ``SolverPPC``, ``SolverMHD`` and their numerics
+     - ``simulator/solver_ppc_factory.hpp``, ``simulator/solver_mhd_factory.hpp``
+   * - ``cpp_hybrid_messenger.cpp``, ``cpp_mhd_messenger.cpp``,
+       ``cpp_mhd_hybrid_messenger.cpp``
+     - the messengers, refinement and coarsening operators
+     - ``amr/messengers/messenger_maker.hpp``
+   * - ``cpp_hybrid_level_setup.cpp``, ``cpp_mhd_level_setup.cpp``
+     - the level initializers and the taggers
+     - ``amr/level_initializer/level_initializer_maker.hpp``,
+       ``amr/tagging/tagger_factory.hpp``
+   * - ``cpp_hybrid_diagnostics.cpp``, ``cpp_mhd_diagnostics.cpp``
+     - the diagnostics writers (``phareh5``, ``pharevtkhdf``) and the restarts
+     - ``diagnostic/diagnostics.hpp``, ``restarts/restarts.hpp``
+   * - ``cpp_hybrid_bindings.cpp``
+     - the Python access to patch data and the particle splitter
+     - ``python3/cpp_simulator.hpp``
+
+A hybrid module compiles the ``hybrid`` files, an MHD module the ``mhd`` files,
+a coupled module both plus ``cpp_mhd_hybrid_messenger.cpp``. An edit in, say,
+the MHD numerics recompiles only ``cpp_mhd_solver.cpp`` of each module with
+MHD, and the files of a module compile in parallel.
+
+Each file instantiates the types shared with the others again, so a full build
+takes more CPU time than with one file per module. ``-DunityModules=ON`` compiles
+each module as a single translation unit, for builds made once on few cores
+(continuous integration, an installation); any edit then recompiles the whole
+module. In the continuous integration the GCC and coverage builds set it and the
+clang build does not, so both ways of compiling a module are built and tested.
+
+The definition of each factory is in the header of the same name ending in
+``_impl.hpp``. Any other C++ code that builds a ``Simulator`` must include
+``simulator/simulator_impl.hpp``, which includes them all (the test fixture
+``tests/simulator/per_test.hpp`` does). Without it the link fails with an
+undefined reference to the factory. A module missing one of its files links
+but fails at import, which the test ``py3_import_all_modules`` catches.
 
 **What you see when it is missing.** If the run needs a combination that was
 not built, ``cpp_lib`` raises ``ModuleNotFoundError`` with the exact line to
 add to ``res/sim/all.txt`` and the list of modules that exist
-(:src:`pyphare/pyphare/cpp/__init__.py#L55-L69`). Add the line, rebuild.
+(:src:`pyphare/pyphare/cpp/__init__.py#L56-L82`). Add the line, rebuild.
 
 The dictionary is a singleton
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -115,7 +174,7 @@ hierarchy and finds the simulator with ``makeSimulatorAtRuntime``
 (:src:`src/simulator/simulator_runtime.hpp#L19-L32`). That function loops
 over a fixed, short list of combinations compiled into the executable,
 ``phare_exe_default_simulators()``
-(:src:`src/simulator/simulator_def.hpp#L169-L184`): 1D, 2D and 3D, orders 1
+(:src:`src/simulator/simulator_def.hpp#L94-L105`): 1D, 2D and 3D, orders 1
 to 3, the default refined particle number, hybrid only. Use the Python
 ``Simulator`` for any other combination: for a run outside this list,
 ``makeSimulatorAtRuntime`` finds no simulator and returns an empty pointer.

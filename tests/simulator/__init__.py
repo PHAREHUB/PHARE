@@ -261,7 +261,14 @@ class SimulatorTest(unittest.TestCase):
     def unique_diag_dir(self, sim):
         from pyphare import cpp
 
-        return f"{self._testMethodName}/{cpp.mpi_size()}/{cpp.simulator_id(sim)}"
+        runtime_options = []
+        if sim.interp_order:
+            runtime_options += [sim.refined_particle_nbr]
+        if sim.mhd_timestepper:
+            runtime_options += [sim.reconstruction, sim.limiter, sim.riemann]
+        run_id = "_".join([cpp.simulator_id(sim)] + [str(o) for o in runtime_options])
+
+        return f"{self._testMethodName}/{cpp.mpi_size()}/{run_id}"
 
     def simulation(self, **kwargs):
         """

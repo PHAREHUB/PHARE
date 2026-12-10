@@ -92,11 +92,7 @@ class FVMethodTransformer
     using core_type  = FVMethod;
 
 public:
-    using info_type   = core_type::Info_t;
-    using Equations_t = core_type::Equations_t;
-
-    template<typename T>
-    using Rec = core_type::template Rec<T>;
+    using info_type = core_type::Info_t;
 
     explicit FVMethodTransformer(level_t& level, auto& model, info_type const& info)
         : level{level}

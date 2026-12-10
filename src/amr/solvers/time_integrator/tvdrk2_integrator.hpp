@@ -8,7 +8,7 @@
 
 namespace PHARE::solver
 {
-template<typename FVMethodStrategy, typename MHDModel,
+template<typename FVMethodStrategies, typename MHDModel,
          typename MessengerT = amr::MHDMessenger<MHDModel>>
 class TVDRK2Integrator : public BaseMHDTimestepper<MHDModel, MessengerT>
 {
@@ -62,7 +62,7 @@ private:
     static constexpr auto w0_{0.5};
     static constexpr auto w1_{0.5};
 
-    Euler<FVMethodStrategy, MHDModel> euler_;
+    Euler<FVMethodStrategies, MHDModel> euler_;
     EulerUsingComputedFlux<MHDModel> euler_using_butcher_fluxes_;
 };
 

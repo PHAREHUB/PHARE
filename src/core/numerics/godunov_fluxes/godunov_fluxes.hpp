@@ -1,6 +1,7 @@
 #ifndef PHARE_CORE_NUMERICS_GODUNOV_FLUXES_HPP
 #define PHARE_CORE_NUMERICS_GODUNOV_FLUXES_HPP
 
+#include "core/def.hpp"
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/utilities/meta/for_N.hpp"
 #include "core/utilities/index/index.hpp"
@@ -102,7 +103,8 @@ public:
 
             layout_.evalOnBiggerBox(
                 fluxes.template expose_centering<direction>(),
-                getGrow<direction, dimension>(Reconstruction_t::nghosts), [&](auto&... indices) {
+                getGrow<direction, dimension>(Reconstruction_t::nghosts),
+                [&](auto&... indices) PHARE_LAMBDA_FLATTEN {
                     auto&& [uL, uR]
                         = Reconstructor_t::template reconstruct<direction>(state, {indices...});
                     auto&& u = std::forward_as_tuple(uL, uR);
@@ -120,7 +122,7 @@ public:
 
             if (non_ideal_electric_state.active())
                 layout_.evalOnBox(fluxes.template expose_centering<direction>(),
-                                  [&](auto&... indices) {
+                                  [&](auto&... indices) PHARE_LAMBDA_FLATTEN {
                                       auto F = fluxes.template get_dir<direction>({indices...});
                                       auto const [Et, Bt] = transverse_on_face_<direction>(
                                           non_ideal_electric_state.E(), state.B, {indices...});

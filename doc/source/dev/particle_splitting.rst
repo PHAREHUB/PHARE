@@ -137,15 +137,18 @@ Offsets and weights follow `arXiv:2104.10675 <https://arxiv.org/abs/2104.10675>`
 (CPC 261, 107666, 2021), checked by a unit test. :pr:`1369` (splitters checked
 against tables); before it, some non-default splitters lost plasma (:issue:`1340`).
 
-N is fixed at compile time
-^^^^^^^^^^^^^^^^^^^^^^^^^^
+N is chosen at run time
+^^^^^^^^^^^^^^^^^^^^^^^
 
-``refined_particle_nbr`` picks a compiled simulator; the default build compiles
-:src:`res/sim/all.txt#L1-L33` (``PHARE_PERMUTATIONS`` can point elsewhere,
-:src:`src/python3/CMakeLists.txt#L5-L9`). Default = first value of each row
-(:src:`pyphare/pyphare/pharein/simulation.py#L206-L215`, taken at L237).
+``refined_particle_nbr`` is read at run time: the module for a dimension and
+interpolation order contains one splitter per allowed N, and the refine
+operator picks the one matching the value
+(:src:`src/amr/data/particles/refine/refined_particle_counts.hpp`). An N that is
+not in the table is refused with the list of allowed values. Default = first
+value of each row (``valid_refined_particle_nbr`` in
+:src:`pyphare/pyphare/pharein/simulation.py`).
 
-.. list-table:: N built by default (bold: default)
+.. list-table:: Allowed N (bold: default)
    :header-rows: 1
 
    * - Dimension
@@ -166,8 +169,7 @@ N is fixed at compile time
      - **6**, 12, 27
 
 N = 2^d keeps the coarse number of particles per cell (defaults in 1D, 2D); the
-3D default gives 6/8 of it. In 3D the Python check accepts values that are not
-built (e.g. 8, 64).
+3D default gives 6/8 of it.
 
 Go deeper
 ---------

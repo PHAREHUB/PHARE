@@ -12,6 +12,9 @@
 #include "core/utilities/constants.hpp"
 #include "core/data/particles/particle.hpp"
 #include "amr/data/particles/refine/split.hpp"
+#include "amr/data/particles/refine/particles_data_split.hpp"
+#include "amr/data/particles/refine/refined_particle_counts.hpp"
+#include "core/utilities/meta/constexprifier.hpp"
 
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -233,5 +236,116 @@ TYPED_TEST(SplitterTest, matches_smets_2021_tables)
                                         << "actual   " << describe(actual);
     }
 }
+
+template<std::size_t dim, std::size_t interp, typename Fn>
+void for_each_count(Fn&& fn)
+{
+    for (auto const n : PHARE::amr::refinedParticleCounts<dim, interp>())
+        fn(n);
+}
+
+template<std::size_t dim, std::size_t interp>
+void check_dispatch_to_itself()
+{
+    for_each_count<dim, interp>([](auto const n) {
+        std::size_t calls = 0, seen = 0;
+        PHARE::core::Constexprifier{PHARE::amr::RefinedParticleCount<dim, interp>{n}}(
+            [&]<std::size_t N>() {
+                ++calls;
+                seen = N;
+            });
+        EXPECT_EQ(calls, 1u);
+        EXPECT_EQ(seen, n);
+    });
+}
+
+template<std::size_t dim, std::size_t interp>
+void check_table_matches_splitters()
+{
+    for_each_count<dim, interp>([](auto const n) {
+        bool constructible = false;
+        PHARE::core::Constexprifier{PHARE::amr::RefinedParticleCount<dim, interp>{n}}(
+            [&]<std::size_t N>() {
+                constructible = std::is_default_constructible_v<Splitter<dim, interp, N>>;
+            });
+        EXPECT_TRUE(constructible);
+    });
+}
+
+TEST(RefinedParticleCounts, every_allowed_count_dispatches_to_itself)
+{
+    check_dispatch_to_itself<1, 1>();
+    check_dispatch_to_itself<1, 2>();
+    check_dispatch_to_itself<1, 3>();
+    check_dispatch_to_itself<2, 1>();
+    check_dispatch_to_itself<2, 2>();
+    check_dispatch_to_itself<2, 3>();
+    check_dispatch_to_itself<3, 1>();
+    check_dispatch_to_itself<3, 2>();
+    check_dispatch_to_itself<3, 3>();
+}
+
+TEST(RefinedParticleCounts, table_matches_splitters)
+{
+    check_table_matches_splitters<1, 1>();
+    check_table_matches_splitters<1, 2>();
+    check_table_matches_splitters<1, 3>();
+    check_table_matches_splitters<2, 1>();
+    check_table_matches_splitters<2, 2>();
+    check_table_matches_splitters<2, 3>();
+    check_table_matches_splitters<3, 1>();
+    check_table_matches_splitters<3, 2>();
+    check_table_matches_splitters<3, 3>();
+}
+
+TEST(RefinedParticleCounts, unknown_count_throws)
+{
+    auto what = [](auto count) {
+        try
+        {
+            PHARE::core::Constexprifier{count}([]<std::size_t>() {});
+        }
+        catch (std::runtime_error const& e)
+        {
+            return std::string{e.what()};
+        }
+        return std::string{};
+    };
+
+    auto const contains = [](std::string const& message, std::string const& part) {
+        return message.find(part) != std::string::npos;
+    };
+
+    auto const message3 = what(PHARE::amr::RefinedParticleCount<3, 1>{7});
+    EXPECT_TRUE(contains(message3, "6, 12, 27"));
+    EXPECT_TRUE(contains(message3, "count 7"));
+    EXPECT_TRUE(contains(message3, "dimension 3"));
+    EXPECT_TRUE(contains(message3, "order 1"));
+
+    auto const message2 = what(PHARE::amr::RefinedParticleCount<2, 3>{16});
+    EXPECT_TRUE(contains(message2, "4, 5, 8, 9, 25"));
+    EXPECT_TRUE(contains(message2, "count 16"));
+    EXPECT_TRUE(contains(message2, "dimension 2"));
+    EXPECT_TRUE(contains(message2, "order 3"));
+}
+
+TEST(ParticlesRefineOperator, rejects_unknown_count)
+{
+    using ParticleArray_t = PHARE::core::ParticleArray<3>;
+    using Operator_t
+        = PHARE::amr::ParticlesRefineOperator<ParticleArray_t,
+                                              PHARE::amr::ParticlesDataSplitType::interior, 1>;
+
+    EXPECT_THROW(Operator_t{7}, std::runtime_error);
+    EXPECT_NO_THROW(Operator_t{12});
+}
+
+TEST(RefinedParticleCounts, defaults)
+{
+    EXPECT_EQ(PHARE::amr::defaultNbrRefinedParts(1, 1), 2u);
+    EXPECT_EQ(PHARE::amr::defaultNbrRefinedParts(2, 2), 4u);
+    EXPECT_EQ(PHARE::amr::defaultNbrRefinedParts(3, 3), 6u);
+}
+
 
 } // namespace

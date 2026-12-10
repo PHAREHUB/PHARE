@@ -201,9 +201,8 @@ Common mistakes
   :doc:`/user_guide/environment_variables`). If it contains ``PHARE ERROR: ... PrePush Particle moved 2 cells``
   (or ``PostPush``), a particle went too far in half a step: reduce
   ``time_step``, or check the velocities of your initial condition.
-* **Choosing a ``refined_particle_nbr`` that is not in the table.** In 3D, the
-  input check accepts more values than the table, but a standard build has no
-  compiled simulator for them, so the run cannot start.
+* **Choosing a ``refined_particle_nbr`` that is not in the table.** The input
+  check refuses it and lists the allowed values.
 * **Noisy moments.** Increase ``nbr_part_per_cell`` or ``interp_order``; both
   cost run time.
 

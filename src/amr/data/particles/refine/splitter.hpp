@@ -19,7 +19,7 @@
 
 namespace PHARE::amr
 {
-// see possibleSimulators() in simulator/simulator_def.hpp for the declared permutations.
+// see refinedParticleCounts() in refined_particle_counts.hpp for the declared counts.
 
 /** \brief A SplitPattern identifies where refined particles will be placed
  * relative to a coarse particle and their weight.

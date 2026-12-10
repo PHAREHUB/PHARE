@@ -1,15 +1,13 @@
 #ifndef PHARE_LEVEL_INITIALIZER_FACTORY_HPP
 #define PHARE_LEVEL_INITIALIZER_FACTORY_HPP
 
-#include "mhd_level_initializer.hpp"
-#include "hybrid_level_initializer.hpp"
 #include "level_initializer.hpp"
+#include "level_initializer_maker.hpp"
 #include "initializer/data_provider.hpp"
 #include "core/def.hpp"
 
 #include <memory>
 #include <string>
-#include <type_traits>
 
 namespace PHARE
 {
@@ -34,13 +32,7 @@ namespace solver
         static std::unique_ptr<LevelInitializer<AMRTypes>>
         tryCreate(std::string const& modelName, PHARE::initializer::PHAREDict const& dict)
         {
-            if (modelName != Initializer::model_type::model_name)
-                return {};
-            if constexpr (std::is_constructible_v<Initializer,
-                                                  PHARE::initializer::PHAREDict const&>)
-                return std::make_unique<Initializer>(dict);
-            else
-                return std::make_unique<Initializer>();
+            return try_make_level_initializer<Initializer, AMRTypes>(modelName, dict);
         }
     };
 
