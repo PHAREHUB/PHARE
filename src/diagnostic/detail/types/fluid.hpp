@@ -81,12 +81,10 @@ void FluidDiagnosticWriter<H5Writer>::compute(DiagnosticProperties& diagnostic)
     auto const minLvl = this->h5Writer_.minLevel;
     auto const maxLvl = this->h5Writer_.maxLevel;
 
-    // the per-population fluxes and momentum tensor are not kept up to date by the time loop:
-    // compute them now (dumps happen when all levels are at the same time)
-    auto const needed = lazyMomentsNeededBy(diagnostic);
-    if (needed.any())
-        modelView.onLevels([&](auto& lvl) { modelView.fillLazyMoments(lvl, needed); }, minLvl,
-                           maxLvl);
+    // the momentum tensors are not computed by the time loop: compute them now (dumps happen
+    // when all levels are at the same time)
+    if (isLazyFluidQuantity(diagnostic))
+        modelView.onLevels([&](auto& lvl) { modelView.fillMomentumTensors(lvl); }, minLvl, maxLvl);
 }
 
 

@@ -174,11 +174,14 @@ private:
     // The averages P_{a->b} and P_{b->a} (2-point along each direction where a and b differ in
     // centering, a copy along the others) are transposes of each other, so the operator
     // G -> E is antisymmetric. Averaging Ve and B separately to the E node and multiplying there
-    // (the former form) is not, and heats the plasma from particle noise. Ji must be the current
-    // deposited on the E nodes with the gather weights: then the work of E on the ions is
-    // exactly sum Ji.E. In a cold plasma without resistivity the ions + B energy is then
-    // conserved up to time integration error; the pressure and resistive terms still do their
-    // own, physical, work on the electrons.
+    // (the former form) is not, and heats the plasma from particle noise. Ji is the moment-node
+    // flux averaged to the E nodes, and the particles gather E with the transpose of that average
+    // (Interpolator): the work of E on the ions is then exactly sum Ji.E, and Ji has the shape of
+    // the n that w divides by. With E gathered from the E nodes directly, Ji would have to be
+    // deposited with those narrower weights, and the density behind a strong shock empties. In a
+    // cold plasma without resistivity the ions + B energy is then conserved up to time
+    // integration error; the pressure and resistive terms still do their own, physical, work on
+    // the electrons.
     // Reads G and n one node beyond the box E is computed on.
     template<auto component, typename VecField, typename Field>
     auto ideal_(Field const& n, VecField const& G, VecField const& B,

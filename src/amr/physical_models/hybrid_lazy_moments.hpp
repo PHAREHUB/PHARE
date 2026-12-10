@@ -30,17 +30,15 @@
 namespace PHARE::amr
 {
 /**
- * @brief Ion moments the time loop does not need, computed when an output asks for them.
+ * @brief The ion momentum tensors, which the time loop does not need, computed when an output asks
+ * for them.
  *
- * Per population: the flux on the moment nodes F_s and the momentum tensor M_s; then the totals:
- * the charge flux on the moment nodes, the bulk velocity and the momentum tensor. F_s and M_s go
- * through the steps the time loop uses for the density and the flux: each patch deposits its
- * domain particles and the level ghost particles it owns (core::LevelGhostOwnership), then the
- * border sums add up the deposits of the patches sharing a node, in place and in the same order on
- * all of them (field_border_sum.hpp). This is valid only when every level is at the same time: the
- * level ghost particles are then levelGhostParticlesOld, which the last fine substep set to the
- * particles at that time. The bulk velocity divides by the mass density the time loop deposited at
- * that time, from the same particles.
+ * Per population M_s, then their total. M_s goes through the steps the time loop uses for the
+ * density and the flux: each patch deposits its domain particles and the level ghost particles it
+ * owns (core::LevelGhostOwnership), then the border sums add up the deposits of the patches sharing
+ * a node, in place and in the same order on all of them (field_border_sum.hpp). This is valid only
+ * when every level is at the same time: the level ghost particles are then levelGhostParticlesOld,
+ * which the last fine substep set to the particles at that time.
  *
  * Results are kept per level and time: a second request at the same time on the same level object
  * does nothing. Filling a level is collective over the MPI ranks (the sum over patch overlaps).
@@ -51,54 +49,27 @@ class HybridLazyMoments
     static constexpr auto dimension    = GridLayout::dimension;
     static constexpr auto interp_order = GridLayout::options.interp_order;
 
-    using Field = Ions::field_type;
-
-    using FluxSum   = BorderSumRefiner<ResourcesManager, RefinerType::PatchVecFieldBorderSum>;
     using TensorSum = BorderSumRefiner<ResourcesManager, RefinerType::PatchTensorFieldBorderSum>;
     using Ownership = core::LevelGhostOwnership<dimension>;
 
 public:
-    struct What
-    {
-        bool flux           = false;
-        bool momentumTensor = false;
-
-        NO_DISCARD bool nothing() const { return !flux and !momentumTensor; }
-
-        // what this asks for that `done` does not hold yet
-        NO_DISCARD What notYetIn(What const& done) const
-        {
-            return {flux and !done.flux, momentumTensor and !done.momentumTensor};
-        }
-
-        void add(What const& more)
-        {
-            flux           = flux or more.flux;
-            momentumTensor = momentumTensor or more.momentumTensor;
-        }
-    };
-
-
     // keyed on the ions' own time stamp: callers may not know the state time (the diagnostics
     // compute before the writer records the dump time)
     void fill(auto& hierarchy, std::shared_ptr<ResourcesManager> const& rmPtr, Ions& ions,
-              int const levelNumber, What const what)
+              int const levelNumber)
     {
         auto& rm         = *rmPtr;
         auto const time  = synchronisedTime_(hierarchy, rm, ions);
         auto const level = hierarchy.getPatchLevel(levelNumber);
-        auto& done       = doneOn_(levelNumber, level, time);
-
-        auto const todo = what.notYetIn(done.what);
-        if (todo.nothing())
+        if (alreadyDone_(levelNumber, level, time))
             return;
 
         declareSums_(rmPtr, ions);
-        depositPopulations_(rm, *level, ions, ownershipOf_(hierarchy, levelNumber), todo);
-        sumBorders_(level, ions, time, todo);
-        computeTotals_(rm, *level, ions, todo);
+        depositPopulations_(rm, *level, ions, ownershipOf_(hierarchy, levelNumber));
+        sumBorders_(level, ions, time);
+        computeTotals_(rm, *level, ions);
 
-        done.what.add(todo);
+        done_[levelNumber] = Done{level, time};
     }
 
 
@@ -116,32 +87,24 @@ private:
         return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b);
     }
 
-    // what is already computed on level `levelNumber`: nothing, unless it is the same level
-    // object at the same time
-    auto& doneOn_(int const levelNumber, auto const& level, double const time)
+    // computed already on this level object at this time
+    bool alreadyDone_(int const levelNumber, auto const& level, double const time) const
     {
-        auto& done = done_[levelNumber];
-        if (not(isStill_(done.level, level) and sameInstant_(done.time, time)))
-            done = Done{level, time, What{}};
-        return done;
+        auto const done = done_.find(levelNumber);
+        return done != done_.end() and isStill_(done->second.level, level)
+               and sameInstant_(done->second.time, time);
     }
 
     // each patch deposits, per population, its domain particles and the level ghost particles it
     // owns
-    void depositPopulations_(ResourcesManager& rm, auto& level, Ions& ions, auto const& ownership,
-                             What const todo)
+    void depositPopulations_(ResourcesManager& rm, auto& level, Ions& ions, auto const& ownership)
     {
-        for (auto& patch : rm.enumerate(level, ions, density_))
+        for (auto& patch : rm.enumerate(level, ions))
         {
             auto const layout          = layoutFromPatch<GridLayout>(*patch);
             auto const* ghostOwnership = levelGhostOwnershipOf_(level, *patch, ownership);
             for (auto& pop : ions)
-            {
-                if (todo.flux)
-                    depositFlux_(pop, layout, ghostOwnership);
-                if (todo.momentumTensor)
-                    depositMomentumTensor_(pop, layout, ghostOwnership);
-            }
+                depositMomentumTensor_(pop, layout, ghostOwnership);
         }
     }
 
@@ -161,16 +124,6 @@ private:
             deposit(core::owned(pop.levelGhostParticlesOld(), *ghostOwnership));
     }
 
-    // the density goes to a scratch field: the time loop owns the populations' densities
-    void depositFlux_(auto& pop, GridLayout const& layout, Ownership const* ghostOwnership)
-    {
-        pop.flux().zero();
-        density_.zero();
-        forEachDepositedRange_(pop, ghostOwnership, [&](auto&& particles) {
-            interpolate_(particles, density_, pop.flux(), layout);
-        });
-    }
-
     void depositMomentumTensor_(auto& pop, GridLayout const& layout,
                                 Ownership const* ghostOwnership)
     {
@@ -181,30 +134,17 @@ private:
     }
 
     // adds up the deposits of the patches sharing a node (collective)
-    void sumBorders_(auto const& level, Ions const& ions, double const time, What const todo)
+    void sumBorders_(auto const& level, Ions const& ions, double const time)
     {
         for (std::size_t i = 0; i < ions.size(); ++i)
-        {
-            if (todo.flux)
-                fluxSums_[i].fillTransient(nullptr, level, time);
-            if (todo.momentumTensor)
-                tensorSums_[i].fillTransient(nullptr, level, time);
-        }
+            tensorSums_[i].fillTransient(nullptr, level, time);
     }
 
     // the totals over the populations
-    void computeTotals_(ResourcesManager& rm, auto& level, Ions& ions, What const todo)
+    void computeTotals_(ResourcesManager& rm, auto& level, Ions& ions)
     {
         for ([[maybe_unused]] auto& patch : rm.enumerate(level, ions))
-        {
-            if (todo.flux)
-            {
-                ions.computeChargeFluxOnMomentNodes();
-                ions.computeBulkVelocity();
-            }
-            if (todo.momentumTensor)
-                ions.computeFullMomentumTensor();
-        }
+            ions.computeFullMomentumTensor();
     }
 
     // the time stamp of the ions, which must be the same on every level and every rank.
@@ -216,8 +156,8 @@ private:
         auto const times = overAllRanks_(localTimeRange_(hierarchy, rm, ions));
         if (not allAtSameTime_(times))
             throw std::runtime_error(
-                "ion fluxes and momentum tensor are computed only when all levels are at the "
-                "same time: the ions are at times from "
+                "the ion momentum tensors are computed only when all levels are at the same "
+                "time: the ions are at times from "
                 + std::to_string(times.earliest) + " to " + std::to_string(times.latest));
         return times.latest;
     }
@@ -269,21 +209,16 @@ private:
     }
 
 
-    // the border sums of the population flux and momentum tensor. Their schedules are built for one
-    // fill and discarded: a kept schedule holds its level, which would keep a level replaced at a
-    // regrid alive, with its particles, until the next output on that level number
+    // the border sums of the population momentum tensors. Their schedules are built for one fill
+    // and discarded: a kept schedule holds its level, which would keep a level replaced at a regrid
+    // alive, with its particles, until the next output on that level number
     void declareSums_(std::shared_ptr<ResourcesManager> const& rm, Ions& ions)
     {
-        if (fluxSums_.size() == ions.size())
+        if (tensorSums_.size() == ions.size())
             return;
 
         for (auto const& pop : ions)
         {
-            auto const& flux = pop.flux().name();
-            fluxSums_.emplace_back(
-                flux, flux, rm, nullptr,
-                std::make_shared<TensorFieldGhostInterpOverlapFillPattern<GridLayout, 1>>());
-
             auto const& tensor = pop.momentumTensor().name();
             tensorSums_.emplace_back(
                 tensor, tensor, rm, nullptr,
@@ -319,20 +254,12 @@ private:
     {
         std::weak_ptr<SAMRAI::hier::PatchLevel> level;
         double time = 0;
-        What what;
     };
 
-    core::Interpolator<dimension, interp_order> interpolate_;
     core::MomentumTensorInterpolator<dimension, interp_order> interpolateMomentumTensor_;
-    std::vector<FluxSum> fluxSums_;
     std::vector<TensorSum> tensorSums_;
     std::map<int, LevelOwnership> ownership_;
     std::map<int, Done> done_;
-
-    // scratch field registered and allocated by the hybrid messenger, shared with the VTK
-    // writer: valid only inside fill. This relies on DiagnosticsManager::dump running every
-    // compute before any write.
-    Field density_{"PHARE_sumField", core::HybridQuantity::Scalar::rho};
 };
 
 } // namespace PHARE::amr

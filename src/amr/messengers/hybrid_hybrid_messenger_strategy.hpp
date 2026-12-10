@@ -102,6 +102,7 @@ namespace amr
         using DefaultFieldCoarsenOp    = FieldCoarsenOp<DefaultFieldCoarsener<dimension>>;
         using DefaultVecFieldCoarsenOp = VecFieldCoarsenOp<DefaultFieldCoarsener<dimension>>;
         using MomentsFieldCoarsenOp    = FieldCoarsenOp<MomentsCoarsener<dimension>>;
+        using MomentsVecFieldCoarsenOp = VecFieldCoarsenOp<MomentsCoarsener<dimension>>;
         using ElectricFieldCoarsenOp   = VecFieldCoarsenOp<ElectricFieldCoarsener<dimension>>;
 
     public:
@@ -411,10 +412,8 @@ namespace amr
         // order on all of them (see field_border_sum.hpp)
         void fillFluxBorders(IonsT& ions, level_t& level, double const fillTime) override
         {
-            // the time loop deposits the flux on the E nodes only (HybridLazyMoments computes the
-            // moment-node flux for outputs, with its own border sums)
-            assert(popFluxEBorderSumRefiners_.size() == ions.size());
-            for (auto& refiner : popFluxEBorderSumRefiners_)
+            assert(popFluxBorderSumRefiners_.size() == ions.size());
+            for (auto& refiner : popFluxBorderSumRefiners_)
                 refiner.fill(level.getLevelNumber(), fillTime);
         }
 
@@ -494,7 +493,7 @@ namespace amr
                 for (auto& pop : ions)
                 {
                     auto& particleDensity = pop.particleDensity();
-                    auto& fluxE           = pop.fluxE();
+                    auto& flux            = pop.flux();
 
                     if (level.getLevelNumber() > 0) // no levelGhost on root level
                     {
@@ -503,9 +502,9 @@ namespace amr
                         auto const& ownership = levelGhostOwnership_.at(level.getLevelNumber())
                                                     .at(patch->getGlobalId());
                         core::depositOwned(interpolate_, pop.levelGhostParticlesOld(),
-                                           particleDensity, fluxE, layout, ownership, 1. - alpha);
+                                           particleDensity, flux, layout, ownership, 1. - alpha);
                         core::depositOwned(interpolate_, pop.levelGhostParticlesNew(),
-                                           particleDensity, fluxE, layout, ownership, alpha);
+                                           particleDensity, flux, layout, ownership, alpha);
                     }
                 }
             }
@@ -746,7 +745,7 @@ namespace amr
             chargeDensityPatchGhostsRefiners_.registerLevel(hierarchy, level);
             chargeFluxEPatchGhostsRefiners_.registerLevel(hierarchy, level);
 
-            for (auto& refiner : popFluxEBorderSumRefiners_)
+            for (auto& refiner : popFluxBorderSumRefiners_)
                 refiner.registerLevel(hierarchy, level);
 
             for (auto& refiner : popDensityBorderSumRefiners_)
@@ -821,7 +820,7 @@ namespace amr
             domainGhostPartRefiners_.removeLevel(levelNumber);
             chargeDensityPatchGhostsRefiners_.removeLevel(levelNumber);
             chargeFluxEPatchGhostsRefiners_.removeLevel(levelNumber);
-            for (auto& refiner : popFluxEBorderSumRefiners_)
+            for (auto& refiner : popFluxBorderSumRefiners_)
                 refiner.removeLevel(levelNumber);
             for (auto& refiner : popDensityBorderSumRefiners_)
                 refiner.removeLevel(levelNumber);
@@ -976,8 +975,8 @@ namespace amr
                 std::make_shared<ParticleDomainFromGhostFillPattern<GridLayoutT>>());
 
 
-            for (auto const& vecfield : info->ghostFluxE)
-                popFluxEBorderSumRefiners_.emplace_back(resourcesManager_)
+            for (auto const& vecfield : info->ghostFlux)
+                popFluxBorderSumRefiners_.emplace_back(resourcesManager_)
                     .addStaticRefiner(
                         vecfield, nullptr, vecfield,
                         std::make_shared<
@@ -997,8 +996,10 @@ namespace amr
             electroSynchronizers_.add(info->modelElectric, electricFieldCoarseningOp_,
                                       info->modelElectric);
 
-            // the charge flux on the moment nodes is not synchronized: the time loop does not
-            // compute it, outputs compute it on each level from that level's particles
+            // no patch ghost refill after sync for the charge flux on the moment nodes: only
+            // outputs read it, on the physical box
+            ionChargeFluxSynchronizers_.add(info->modelIonChargeFlux, vecFieldMomentsCoarseningOp_,
+                                            info->modelIonChargeFlux);
 
             // the charge flux on the E nodes is coarsened like E. Ohm reads it one node beyond
             // the box E is computed on, so its patch ghosts are refilled after sync
@@ -1136,8 +1137,7 @@ namespace amr
         VecFieldT chargeFluxEOld_{stratName + "_chargeFluxEOld", core::HybridQuantity::Vector::J};
 
         // scratch fields of the diagnostics, which use them under these names
-        // (diagnostic_model_view.hpp): the VTK writer converts fields with them, and
-        // HybridLazyMoments uses PHARE_sumField for the population density
+        // (diagnostic_model_view.hpp)
         TensorFieldT sumTensor_{"PHARE_sumTensor", core::HybridQuantity::Tensor::M};
         VecFieldT sumVec_{"PHARE_sumVec", core::HybridQuantity::Vector::V};
         FieldT sumField_{"PHARE_sumField", core::HybridQuantity::Scalar::rho};
@@ -1174,9 +1174,8 @@ namespace amr
         using FieldFillPattern_t          = FieldFillPattern<dimension>;
         using TensorFieldFillPattern_t    = TensorFieldFillPattern<dimension /*, rank=1*/>;
 
-        //! per population, sums the E-node flux deposits of the patches whose ghost boxes overlap,
-        //! so that every copy of a shared node holds the complete flux
-        std::vector<VecFieldGhostSumRefinerPool> popFluxEBorderSumRefiners_;
+        //! += flux on ghost box overlap incomplete population moment nodes
+        std::vector<VecFieldGhostSumRefinerPool> popFluxBorderSumRefiners_;
         //! += density on ghost box overlap incomplete population moment nodes
         std::vector<FieldGhostSumRefinerPool> popDensityBorderSumRefiners_;
 
@@ -1279,6 +1278,8 @@ namespace amr
         using CoarsenOperator_ptr = std::shared_ptr<SAMRAI::hier::CoarsenOperator>;
 
         CoarsenOperator_ptr fieldMomentsCoarseningOp_{std::make_shared<MomentsFieldCoarsenOp>()};
+        CoarsenOperator_ptr vecFieldMomentsCoarseningOp_{
+            std::make_shared<MomentsVecFieldCoarsenOp>()};
         CoarsenOperator_ptr electricFieldCoarseningOp_{std::make_shared<ElectricFieldCoarsenOp>()};
 
         MagneticRefinePatchStrategy<VectorFieldDataT, BoundaryManagerT>

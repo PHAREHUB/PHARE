@@ -150,7 +150,7 @@ struct ElectronsTest : public ::testing::Test
     Electromag<VecFieldND> electromag;
 
     UsableVecField<dim> J, F, Vi, chargeFlux, pressureTerm;
-    UsableVecField<dim> FE, chargeFluxE; // ion fluxes on the E nodes
+    UsableVecField<dim> chargeFluxE; // the ion charge flux on the E nodes
     UsableVecField<dim> Ge; // electron flux n Ve on the E nodes, owned by the electrons
     UsableVecField<dim> Ve; // electron velocity, owned by the caller of computeVelocity
     UsableTensorField<dim> ionTensor, protonTensor;
@@ -169,7 +169,7 @@ struct ElectronsTest : public ::testing::Test
     auto static _ions(Args&... args)
     {
         auto const& [ionFlux, ionChargeDensity, ionMassDensity, protonParticleDensity,
-                     protonChargeDensity, Vi, chargeFlux, ionTensor, protonTensor, pack, ionFluxE,
+                     protonChargeDensity, Vi, chargeFlux, ionTensor, protonTensor, pack,
                      chargeFluxE]
             = std::forward_as_tuple(args...);
         IonsT ions{createDict<dim>()["ions"]};
@@ -185,11 +185,10 @@ struct ElectronsTest : public ::testing::Test
         auto& pops = ions.getRunTimeResourcesViewList();
         assert(pops.size() == 1);
 
-        auto const& [F, m, Np, Nc, poppack, FE] = pops[0].getCompileTimeResourcesViewList();
+        auto const& [F, m, Np, Nc, poppack] = pops[0].getCompileTimeResourcesViewList();
         Np.setBuffer(&protonParticleDensity);
         Nc.setBuffer(&protonChargeDensity);
         ionFlux.set_on(F);
-        ionFluxE.set_on(FE);
         protonTensor.set_on(m);
         poppack.setBuffer(&pack);
         return ions;
@@ -203,7 +202,6 @@ struct ElectronsTest : public ::testing::Test
         , Vi{"bulkVel", layout, HybridQuantity::Vector::V}
         , chargeFlux{"chargeFlux", layout, HybridQuantity::Vector::V}
         , pressureTerm{"pressureTerm", layout, HybridQuantity::Vector::E}
-        , FE{"protons_fluxE", layout, HybridQuantity::Vector::J}
         , chargeFluxE{"chargeFluxE", layout, HybridQuantity::Vector::J}
         , Ge{"StandardHybridElectronFluxComputer_flux", layout, HybridQuantity::Vector::J}
         , Ve{"Ve", layout, HybridQuantity::Vector::V}
@@ -219,7 +217,7 @@ struct ElectronsTest : public ::testing::Test
                               layout.allocSize(HybridQuantity::Scalar::rho)}
         , Pe{"Pe", HybridQuantity::Scalar::P, layout.allocSize(HybridQuantity::Scalar::P)}
         , ions{_ions(F, ionChargeDensity, ionMassDensity, protonParticleDensity,
-                     protonChargeDensity, Vi, chargeFlux, ionTensor, protonTensor, pack, FE,
+                     protonChargeDensity, Vi, chargeFlux, ionTensor, protonTensor, pack,
                      chargeFluxE)}
         , electrons{createDict<dim>()["electrons"], ions, J}
     {
@@ -426,6 +424,47 @@ TYPED_TEST(ElectronsTest, ThatElectronsDensityEqualIonDensity)
 }
 
 
+// Ohm's ion current is the charge flux averaged from the moment nodes to the E nodes, one node
+// beyond the domain included, where Ohm reads it: the particles gather E with the transpose of
+// this average (#1577)
+TYPED_TEST(ElectronsTest, ThatChargeFluxEIsTheChargeFluxAveragedToTheEnodes)
+{
+    static constexpr auto dim    = typename TypeParam::first_type{}();
+    static constexpr auto interp = typename TypeParam::second_type{}();
+    using GridYee = PHARE::core::PHARE_Types<PHARE::SimOpts{dim, interp}>::Hybrid::GridLayout_t;
+    using Scalar  = HybridQuantity::Scalar;
+    auto& layout  = this->layout;
+    this->ions.computeChargeFluxOnENodes(layout);
+
+    auto constexpr directions = std::array{Direction::X, Direction::Y, Direction::Z};
+    auto const check = [&]<auto fluxQty, auto ionCurrentQty>(Component const c) {
+        auto const& F       = this->chargeFlux(c);
+        auto const& ionCurrent = this->chargeFluxE(c);
+        std::array<std::uint32_t, dim> lower, upper;
+        std::size_t expected = 1, checked = 0;
+        for (std::size_t d = 0; d < dim; ++d)
+        {
+            lower[d] = layout.physicalStartIndex(ionCurrent, directions[d]) - 1;
+            upper[d] = layout.physicalEndIndex(ionCurrent, directions[d]) + 1;
+            expected *= upper[d] - lower[d] + 1;
+        }
+        layout.evalOnGhostBox(ionCurrent, [&](auto const&... ijk) {
+            auto const idx = std::array{static_cast<std::uint32_t>(ijk)...};
+            for (std::size_t d = 0; d < dim; ++d)
+                if (idx[d] < lower[d] or idx[d] > upper[d])
+                    return;
+            ++checked;
+            auto const averaged = GridYee::template project<fluxQty, ionCurrentQty>(F, idx);
+            EXPECT_DOUBLE_EQ(ionCurrent(ijk...), averaged);
+        });
+        EXPECT_EQ(checked, expected);
+    };
+    check.template operator()<Scalar::Vx, Scalar::Jx>(Component::X);
+    check.template operator()<Scalar::Vy, Scalar::Jy>(Component::Y);
+    check.template operator()<Scalar::Vz, Scalar::Jz>(Component::Z);
+}
+
+
 // the electron flux n Ve = Ji - J lives on the E nodes, where Ohm reads it, one node beyond the
 // domain included (#1577)
 TYPED_TEST(ElectronsTest, ThatElectronFluxIsChargeFluxEMinusJ)
@@ -584,8 +623,8 @@ TYPED_TEST(ElectronsTest, ThatIsothermalPressureTermIsMinusTeGradLnNe)
 
 
 // two populations with different q/m drifting relative to each other: the electron flux on the E
-// nodes must be G = sum_s q_s F_E,s - J, with F_E,s the population flux on the E nodes, and the
-// electron velocity G / Ne, G averaged to the moment nodes. See issue #1466
+// nodes must be G = sum_s q_s F_s - J, the charge flux averaged to the E nodes, and the electron
+// velocity G / Ne, G averaged to the moment nodes. See issue #1466
 template<typename TypeInfo>
 struct TwoPopulationElectronsTest : public ::testing::Test
 {
@@ -617,7 +656,6 @@ struct TwoPopulationElectronsTest : public ::testing::Test
     {
         PopulationBuffers(std::string const& name, GridYee const& layout)
             : flux{name + "_flux", layout, HybridQuantity::Vector::V}
-            , fluxE{name + "_fluxE", layout, HybridQuantity::Vector::J}
             , momentumTensor{name + "_momentumTensor", layout, HybridQuantity::Tensor::M}
             , particleDensity{name + "_particleDensity", HybridQuantity::Scalar::rho,
                               layout.allocSize(HybridQuantity::Scalar::rho)}
@@ -628,7 +666,7 @@ struct TwoPopulationElectronsTest : public ::testing::Test
         {
         }
 
-        UsableVecField<dim> flux, fluxE;
+        UsableVecField<dim> flux;
         UsableTensorField<dim> momentumTensor;
         GridND particleDensity, chargeDensity;
         ParticleArray_t domainParticles;
@@ -666,12 +704,10 @@ struct TwoPopulationElectronsTest : public ::testing::Test
         for (std::size_t i = 0; i < nbrPops; ++i)
         {
             auto& buffers = popBuffers[i];
-            auto const& [F, m, Np, Nc, poppack, FE]
-                = populations[i].getCompileTimeResourcesViewList();
+            auto const& [F, m, Np, Nc, poppack] = populations[i].getCompileTimeResourcesViewList();
             Np.setBuffer(&buffers.particleDensity);
             Nc.setBuffer(&buffers.chargeDensity);
             buffers.flux.set_on(F);
-            buffers.fluxE.set_on(FE);
             buffers.momentumTensor.set_on(m);
             poppack.setBuffer(&buffers.pack);
         }
@@ -717,10 +753,7 @@ struct TwoPopulationElectronsTest : public ::testing::Test
             auto& buffers   = popBuffers[i];
             fill(buffers.particleDensity, pop.density);
             for (std::size_t c = 0; c < 3; ++c)
-            {
                 fill(buffers.flux[c], pop.density * pop.velocity[c]);
-                fill(buffers.fluxE[c], pop.density * pop.velocity[c]);
-            }
         }
         for (std::size_t c = 0; c < 3; ++c)
             fill(J[c], current[c]);
@@ -749,7 +782,7 @@ TYPED_TEST(TwoPopulationElectronsTest, ThatElectronVelocityIsChargeWeighted)
     auto& electrons = this->electrons;
     auto& layout    = this->layout;
 
-    ions.computeDensitiesAndFluxE();
+    ions.computeDensitiesAndFluxes(layout);
     electrons.update(layout);
     electrons.computeVelocity(layout, this->Ve);
 
