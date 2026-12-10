@@ -382,7 +382,36 @@ namespace amr
             }
         }
 
-        void removeLevel(int const /*levelNumber*/) override {}
+        // The first hybrid level is not there (yet, or in a hierarchy cut down to its MHD
+        // levels): nothing built on it, or from the MHD level for it, is kept.
+        void removeLevel(int const levelNumber) override
+        {
+            assertFirstLevel_(levelNumber);
+            sameLevelBuiltOn_.reset();
+            interLevelBuiltOn_.reset();
+
+            // from the MHD level
+            shadowGhostRefiners_.removeLevel(levelNumber);
+            elecGhostsRefiners_.removeLevel(levelNumber);
+            refluxSchedule_.reset();
+            syncSchedule_.reset();
+
+            // same level, what buildSameLevelSchedules_ made
+            levelGhostOwnership_.clear();
+            inLevelBoxes_.clear();
+            crossings_.clear();
+            magPatchGhostsRefiners_.removeLevel(levelNumber);
+            domainGhostPartRefiners_.removeLevel(levelNumber);
+            for (auto& refiner : popFluxBorderSumRefiners_)
+                refiner.removeLevel(levelNumber);
+            for (auto& refiner : popDensityBorderSumRefiners_)
+                refiner.removeLevel(levelNumber);
+            for (auto& refiner : depositBorderSums_)
+                refiner.removeLevel(levelNumber);
+            for (auto& refiner : depositVecBorderSums_)
+                refiner.removeLevel(levelNumber);
+            chargeDensityPatchGhostsRefiners_.removeLevel(levelNumber);
+        }
 
         std::unique_ptr<IMessengerInfo> emptyInfoFromCoarser() override
         {
