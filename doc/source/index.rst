@@ -38,6 +38,7 @@ Where to start
    getting_started/what_is_phare
    getting_started/install
    getting_started/build
+   getting_started/pip_install
    getting_started/first_simulation
    getting_started/first_result
 
