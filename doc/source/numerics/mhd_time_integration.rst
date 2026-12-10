@@ -33,7 +33,7 @@ The four integrators
 
 ``mhd_timestepper`` takes ``"Euler"``, ``"TVDRK2"``, ``"TVDRK3"`` or ``"SSPRK4_5"``. The name
 is not case sensitive; an unknown name stops the run with an error
-(:src:`pyphare/pyphare/pharein/initialize/dict_populator.py#L50-L61`). "RK" stands for
+(:src:`pyphare/pyphare/pharein/initialize/dict_populator.py#L54-L65`). "RK" stands for
 Runge–Kutta; "TVD" and "SSP" (strong-stability-preserving) mean that, when a single Euler
 stage adds no new oscillation, the whole step adds none either, provided the time step is
 small enough.
@@ -202,7 +202,7 @@ where :math:`c_{f,d}` is the fast magnetosonic speed along direction :math:`d` a
 is already in :math:`c_{f,d}`. On fine grids :math:`x_d` is large, :math:`c_{w,d}` grows
 like :math:`1/\Delta x` and the step goes as :math:`\Delta x^2` (:pr:`1570`). The
 diffusive limit only applies when ``eta`` is not zero; hyper-resistivity gives no limit
-(:src:`src/amr/solvers/solver_mhd.hpp#L388-L480`,
+(:src:`src/amr/solvers/solver_mhd.hpp#L390-L482`,
 :src:`src/core/numerics/riemann_solvers/mhd_speeds.hpp#L26-L32`).
 :math:`C_{\text{wave}}` and :math:`C_{\text{diff}}` are ``cfl_wave`` and ``cfl_diffusive``,
 positive numbers (the docstring advises values in (0, 1], 1 being the estimated limit; ``cfl_diffusive`` defaults to

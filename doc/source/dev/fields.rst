@@ -51,7 +51,7 @@ The picture
   in a range-for loop they are unset when the loop ends
   (:src:`src/amr/resources_manager/resources_manager.hpp#L373-L431`).
 * ``VecField`` = ``TensorField`` of rank 1 (x, y, z); rank 2 is a symmetric tensor, six
-  components ``_xx … _zz`` (:src:`src/core/data/tensorfield/tensorfield.hpp#L16-L35`). Each
+  components ``_xx … _zz`` (:src:`src/core/data/tensorfield/tensorfield.hpp#L19-L38`). Each
   component has its own quantity, hence its own centering.
 
 The tricks

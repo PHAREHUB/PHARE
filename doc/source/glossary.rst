@@ -310,7 +310,7 @@ Running and code
    collective call
       An MPI operation that every rank must make, in the same order. If one
       rank skips it, the others wait forever. PHARE's helpers for these are
-      in :src:`src/mpi/mpi_utils.hpp#L22-L50` (for example ``mpi::collect``).
+      in :src:`src/mpi/mpi_utils.hpp#L24-L52` (for example ``mpi::collect``).
 
    load balancing
       Moving patches between ranks so that each rank has a similar amount of

@@ -82,7 +82,7 @@ One stage, on the grid
    :math:`B_y` already sits on the :math:`E_x` edge.
 
 * The four calls are in ``predictor1_``, ``predictor2_``, ``corrector_``
-  (:src:`src/amr/solvers/solver_ppc.hpp#L409-L531`); which B, E and moments go in at each
+  (:src:`src/amr/solvers/solver_ppc.hpp#L411-L533`); which B, E and moments go in at each
   stage is on :doc:`/numerics/hybrid_time_integration`.
 * Derivatives come from ``curl``, ``grad``, ``laplacian``
   (:src:`src/core/numerics/differential_operators.hpp`): lazy views evaluated where read,
@@ -102,7 +102,7 @@ Where each operator is
 * **Electrons** — ``Electrons::update``: density, velocity, pressure, then the pressure term
   :math:`-\nabla P_e/n` (:src:`src/core/data/electrons/electrons.hpp#L292-L301`).
 * **Ohm** — one function per term, ``ideal_``, ``resistive_``, ``hyperresistive_``; the
-  pressure term comes ready from the electrons (:src:`src/core/numerics/ohm/ohm.hpp#L105-L251`).
+  pressure term comes ready from the electrons (:src:`src/core/numerics/ohm/ohm.hpp#L106-L264`).
 
 The tricks
 ----------
@@ -116,13 +116,13 @@ Charge flux, not ion bulk velocity
 Dropping η or ν at no cost
    **Problem.** Testing ``eta > 0`` / ``nu > 0`` in every cell costs time.
    **Fix.** ``Constexprifier`` turns the two flags into template arguments once per call,
-   so the compiler builds one loop per combination (:src:`src/core/numerics/ohm/ohm.hpp#L65-L68`).
+   so the compiler builds one loop per combination (:src:`src/core/numerics/ohm/ohm.hpp#L66-L69`).
 
 Hyper-resistivity that follows the mesh
    **Problem.** Constant ν damps grid noise four times more on each finer level; the
    older law ν|B|/n vanished at X points.
    **Fix.** ``hyper_mode="spatial"``: :math:`\nu\,(|\mathbf{B}|/(n+0.1)+1)/4^{\ell}`
-   (:src:`src/core/numerics/ohm/ohm.hpp#L221-L251`). :pr:`911` (safer hyper-resistivity).
+   (:src:`src/core/numerics/ohm/ohm.hpp#L234-L264`). :pr:`911` (safer hyper-resistivity).
    MHD has its own law, :math:`\nu\,\Delta x^2(|\mathbf{B}|/\rho+1)` (:doc:`/dev/mhd_solver`).
 
 .. admonition:: Known issue

@@ -74,13 +74,13 @@ One Euler stage
   on the edges (``NonIdealElectricField``) if Hall, η or ν; ``Godunov`` per direction, then
   the non-ideal E added to the face fluxes of B and energy; back to conservative;
   ``UpwindConstrainedTransport``, which adds the non-ideal E to the edge E;
-  fill E ghosts (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L63-L90`).
+  fill E ghosts (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L64-L90`).
 * ``EulerUsingComputedFlux`` does panel 5 and fills the new state's ghosts
   (:src:`src/amr/solvers/time_integrator/euler_using_computed_flux.hpp#L24-L35`).
 * Panel 2: the normal B is not reconstructed, only the transverse ones
-  (:src:`src/core/numerics/reconstructions/reconstructor.hpp#L64-L95`).
+  (:src:`src/core/numerics/reconstructions/reconstructor.hpp#L46-L80`).
 * Panel 4: edge E from the saved weights; B (and, in 3D, the velocity) reconstructed again
-  at the edge (:src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L34-L53`).
+  at the edge (:src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L33-L226`).
   B changes only by a discrete curl, so its discrete divergence does not change.
 
 The integrator around the stages
@@ -147,8 +147,8 @@ Ghost width follows the reconstruction
 What the solver does not do
    No density or pressure floor (clamp commented out,
    :src:`src/core/numerics/primite_conservative_converter/to_primitive_converter.hpp#L24-L32`);
-   no whistler speed in the Riemann solvers (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L123-L130`);
-   ``nu > 0`` needs ``hall=True`` (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L56-L60`).
+   no whistler speed in the Riemann solvers (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L49-L75`);
+   ``nu > 0`` needs ``hall=True`` (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L57-L61`).
 
 Go deeper
 ---------

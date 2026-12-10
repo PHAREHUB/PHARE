@@ -66,13 +66,13 @@ One step, four stages
    finish(fig, [a1, a2, a3, a4], gap=0.5)
 
 * Predictor 1: B^p from B^n, E^n; J from B^p; E^p from Ohm with moments at n
-  (``predictor1_``, :src:`src/amr/solvers/solver_ppc.hpp#L408-L444`).
+  (``predictor1_``, :src:`src/amr/solvers/solver_ppc.hpp#L410-L446`).
 * Average: E, B at n+½ = (n + predicted)/2; E ghosts filled at t+Δt/2
-  (``average_``, :src:`src/amr/solvers/solver_ppc.hpp#L533-L561`).
+  (``average_``, :src:`src/amr/solvers/solver_ppc.hpp#L535-L563`).
 * Push 1 / push 2: ``moveIons_`` in mode ``domain_only`` / ``all``
-  (:src:`src/amr/solvers/solver_ppc.hpp#L588-L662`).
+  (:src:`src/amr/solvers/solver_ppc.hpp#L590-L664`).
 * Predictor 2 uses the predicted moments; corrector uses those of push 2
-  (``predictor2_``, ``corrector_``, :src:`src/amr/solvers/solver_ppc.hpp#L447-L530`).
+  (``predictor2_``, ``corrector_``, :src:`src/amr/solvers/solver_ppc.hpp#L449-L532`).
 * After each push: level ghost Old/New, border sums, totals (:doc:`/dev/moments`);
   after push 2 only: neighbours grab the leavers (:doc:`/dev/grabbing_particles`).
 
@@ -102,7 +102,7 @@ Particles change patch only in push 2
 **Problem.** Exchanging particles in push 1, whose particles are thrown away,
 would waste communication.
 **Fix.** The grab and the single-owner clean-up run only in mode ``all``
-(:src:`src/amr/solvers/solver_ppc.hpp#L633-L656`); moments are exchanged after
+(:src:`src/amr/solvers/solver_ppc.hpp#L635-L658`); moments are exchanged after
 both pushes.
 
 Level ghost entrants of push 1

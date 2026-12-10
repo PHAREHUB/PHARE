@@ -126,8 +126,8 @@ What is coarsened
 -----------------
 
 * **Hybrid** (``synchronize``,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L616-L627`;
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L908-L920`):
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L626-L637`;
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L933-L945`):
   E, total charge density, total charge flux. Then :term:`reflux`
   (:doc:`refluxing`): the time-averaged fine E replaces the coarse
   :math:`E_\text{avg}` and coarse B is recomputed. After the coarsening, the
@@ -137,8 +137,8 @@ What is coarsened
 
 * **MHD**: the state is never coarsened: ``synchronize`` is empty. ``reflux``
   coarsens the time-summed fine fluxes and E, and the coarse level redoes its update
-  (:src:`src/amr/messengers/mhd_messenger.hpp#L355-L362`,
-  :src:`src/amr/messengers/mhd_messenger.hpp#L598-L610`,
+  (:src:`src/amr/messengers/mhd_messenger.hpp#L365-L372`,
+  :src:`src/amr/messengers/mhd_messenger.hpp#L608-L620`,
   :src:`src/amr/solvers/solver_mhd.hpp#L347-L359`).
 
 
@@ -175,8 +175,8 @@ are stale.
 **Fix.** ``postSynchronize`` refills E and charge density ghosts, not the
 charge flux: the electron velocity built from it is only computed and used on the physical
 box (no ghost cells)
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L913-L914`,
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L642-L653`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L938-L939`,
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L652-L663`).
 
 
 This is the last page of the chain: back to :doc:`subcycling`.

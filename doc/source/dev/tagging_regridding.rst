@@ -39,14 +39,14 @@ Who triggers a regrid
   :term:`refinement ratio`: 2 if even (or 1), 3 if a multiple of 3.
 * ``tagCellsForRefinement`` calls PHARE's ``applyGradientDetector``: the level's
   tagger runs on every patch, then the denoise filter
-  (:src:`src/amr/multiphysics_integrator.hpp#L403-L420`,
-  :src:`src/amr/multiphysics_integrator.hpp#L907-L919`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L418-L435`,
+  :src:`src/amr/multiphysics_integrator.hpp#L922-L934`).
 * Fixed boxes instead: ``refinement/boxes`` selects ``REFINE_BOXES``,
   ``refinement/tagging`` selects ``GRADIENT_DETECTOR``
-  (:src:`src/amr/wrappers/integrator.hpp#L250-L321`).
+  (:src:`src/amr/wrappers/integrator.hpp#L286-L357`).
 * With tagging and ``regrid="auto"`` (the default), the ``TimeRefinementIntegrator``
   is given a ``RegridCadenceGridding`` that wraps SAMRAI's ``GriddingAlgorithm``
-  (:src:`src/amr/wrappers/integrator.hpp#L228-L235`); with ``regrid="always"``
+  (:src:`src/amr/wrappers/integrator.hpp#L236-L243`); with ``regrid="always"``
   it gets the ``GriddingAlgorithm`` itself and every offer is taken. Why and how:
   :ref:`dev-regrid-wrapper`.
 
@@ -108,7 +108,7 @@ calls it only then.
   which class is behind it.
 * **PHARE picks the object** when it builds the integrator: ``RegridCadenceGridding``
   with tagging and ``regrid="auto"``, SAMRAI's ``GriddingAlgorithm`` otherwise
-  (:src:`src/amr/wrappers/integrator.hpp#L228-L238`).
+  (:src:`src/amr/wrappers/integrator.hpp#L236-L246`).
 * **A decorator.** An object that wraps another one with the same interface, to add one
   behaviour, is called a decorator. Here the added behaviour is "skip the offer"; building
   the levels stays SAMRAI's job, and SAMRAI's code is not changed
@@ -485,7 +485,7 @@ cell counts 4 and stays. The lone tag counts 1 and is removed (red).
 
 * ``applyGradientDetector`` runs the tagger on every patch, then ``TagFilter`` with
   the level tagger's ``minTaggedAround()`` (the user's ``denoise``) when it is above 0
-  (:src:`src/amr/multiphysics_integrator.hpp#L417-L419`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L432-L434`).
 * ``TagFilter::operator()`` copies the tags into a scratch variable with one ghost cell,
   fills the ghosts from the other patches of the level with a cached same-level schedule,
   then clears every tag with fewer than ``minTaggedAround`` tagged cells in its
@@ -533,10 +533,10 @@ Schematic, not the output of a run: the real boxes depend on the clustering algo
   :src:`pyphare/pyphare/pharein/simulation.py#L792`).
 * ``"berger"``: Berger-Rigoutsos, boxes at most 10 cells wide; ``"tile"``: SAMRAI's
   tile clustering, the default
-  (:src:`src/amr/wrappers/integrator.hpp#L176-L200`,
+  (:src:`src/amr/wrappers/integrator.hpp#L184-L208`,
   :src:`pyphare/pyphare/pharein/simulation.py#L614`).
 * Boxes are split between ranks by the ``CascadePartitioner``
-  (:src:`src/amr/wrappers/integrator.hpp#L87-L89`, :doc:`/dev/load_balancing`).
+  (:src:`src/amr/wrappers/integrator.hpp#L95-L97`, :doc:`/dev/load_balancing`).
 
 The taggers
 -----------
@@ -550,7 +550,7 @@ The taggers
   strategy and select it there.
 * All four derive from ``PerQuantityTaggerStrategy``: each tagged quantity has its own
   threshold, and a cell is tagged if the indicator of at least one quantity exceeds it
-  (:src:`src/amr/tagging/per_quantity_tagger_strategy.hpp#L163-L219`). Without
+  (:src:`src/amr/tagging/per_quantity_tagger_strategy.hpp#L165-L221`). Without
   ``quantities``, B is tagged with ``tagging_threshold`` (default 0.1,
   :src:`pyphare/pyphare/pharein/simulation.py#L810`,
   :src:`src/amr/tagging/tagging_quantities.hpp#L46-L47`).
@@ -587,7 +587,7 @@ constant in 1D and adds nothing.
    :src:`src/amr/tagging/default_tagger_strategy.hpp#L32-L33`): at interpolation order 1
    (2 ghost cells, :doc:`/dev/ghost_cells`) the outer cell layer on each side of a patch
    is not tagged (``margin_``,
-   :src:`src/amr/tagging/per_quantity_tagger_strategy.hpp#L146-L153`).
+   :src:`src/amr/tagging/per_quantity_tagger_strategy.hpp#L148-L155`).
 
 .. _dev-tagging-regridding-new-level:
 
@@ -634,33 +634,33 @@ Schematic: the blue part is copied from the old level, the orange part refined f
 #. ``levelInitializer.initialize``: ``messenger.regrid`` on a regrid (``rebalanceL0_``,
    ``regridRefined_``), else the initial condition on level 0 (``initL0_``) or
    ``messenger.initLevel`` above it (``initRefined_``)
-   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L63-L135`).
+   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L66-L138`).
 #. Rebuild what is derived (``finishRefined_``): moments, level ghost contribution, J, "old"
    copies. A level 0 rebalance moves its moments instead of depositing them
-   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L137-L199`).
+   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L140-L202`).
 #. Estimate the load (not on a level 0 rebalance)
    (:src:`src/amr/multiphysics_integrator.hpp#L361-L364`).
 
 ``HybridHybridMessengerStrategy::regrid``
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L254-L296`):
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L264-L306`):
 
 * **B**: one schedule from new, old and coarser level; a NaN check keeps copied faces
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L954-L962`,
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L979-L987`,
   :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L178-L183`).
 * **E**, **domain particles**: same rule, see :doc:`/dev/field_refinement`,
   :doc:`/dev/particle_splitting`.
 * **Moments**: moved with the level on a level 0 rebalance only
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L267-L271`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L277-L281`).
 * **Level ghost particles (old)**: ``fillTransient`` from the split of the coarser
   domain particles (above level 0); the "new" ones are refined in the next first step
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L274-L290`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L284-L300`).
 
 Load balancing of level 0
 -------------------------
 
 ``Integrator::_should_rebalance_now``: false unless tagging is on, level 0 is hybrid
 and load balancing is active
-(:src:`src/amr/wrappers/integrator.hpp#L242-L248`, :doc:`/dev/load_balancing`).
+(:src:`src/amr/wrappers/integrator.hpp#L278-L284`, :doc:`/dev/load_balancing`).
 
 The tricks
 ----------
@@ -672,7 +672,7 @@ The untagged border cells must still be written
 criterion skips keeps tag 1, so a refined region never goes away.
 
 **Fix.** Cells in the untagged border layer are set to 0
-(:src:`src/amr/tagging/per_quantity_tagger_strategy.hpp#L215-L217`). :pr:`1531`.
+(:src:`src/amr/tagging/per_quantity_tagger_strategy.hpp#L217-L219`). :pr:`1531`.
 
 Level ghost particles are not regridded
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -681,7 +681,7 @@ Level ghost particles are not regridded
 SAMRAI MPI module, according to the code comment (issue :issue:`604`).
 
 **Fix.** ``regrid`` uses ``fillTransient`` only
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L274-L289`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L284-L299`).
 
 Nodes on a ghost box border after a regrid (fixed in SAMRAI)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -693,7 +693,7 @@ nodes on a ghost box border touching an old-level patch were not copied.
 (`SAMRAI pull request 312 <https://github.com/LLNL/SAMRAI/pull/312>`_, which replaced
 `pull request 293 <https://github.com/LLNL/SAMRAI/pull/293>`_). The SAMRAI that PHARE
 downloads (``develop`` branch) contains it, so PHARE has no workaround; the comment at
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L292-L295` is a leftover.
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L302-L305` is a leftover.
 
 Denoise must not depend on the patch layout
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -715,7 +715,7 @@ on that level number, or to the end of the run; a ``weak_ptr`` key would not fre
 **Fix.** ``resetHierarchyConfiguration`` calls ``TagFilter::onHierarchyChanged``, which drops
 the schedules of rebuilt or removed levels
 (:src:`src/amr/tagging/tag_filter.hpp#L49-L57`,
-:src:`src/amr/multiphysics_integrator.hpp#L398`). :pr:`1626`.
+:src:`src/amr/multiphysics_integrator.hpp#L413`). :pr:`1626`.
 
 .. note:: Known issue
 
@@ -739,7 +739,7 @@ Schedules built once per regrid
 
 **Fix.** ``initializeLevelData`` registers only its own level; cross-level schedules
 go through ``onHierarchyChanged``
-(:src:`src/amr/multiphysics_integrator.hpp#L369-L399`,
+(:src:`src/amr/multiphysics_integrator.hpp#L369-L414`,
 :ref:`dev-messengers-schedules`). :pr:`1419`.
 
 The wrapper tags once more when it regrids
