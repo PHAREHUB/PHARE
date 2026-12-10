@@ -22,9 +22,8 @@ density: there the flux over the density must be the drift velocity (about half 
 ghost deposit of the E-node flux were missing), and the density must be the initial profile (about
 half of it if the level ghost particles were not deposited at all).
 
-The population flux the outputs compute (HybridLazyMoments, not the time loop) deposits the level
-ghost particles with its own ownership map: on the level border it too must give the drift velocity
-over the density the time loop deposited.
+The E-node flux is the population flux on the moment nodes averaged to the E nodes: on the level
+border the population flux too must give the drift velocity over the population density.
 """
 
 import unittest
@@ -184,7 +183,7 @@ class LevelGhostMomentsTest(SimulatorTest):
                 self.assertLess(abs(n / n0 - 1), 0.25, f"node {node} interp {interp}")
 
     @data(1, 2, 3)
-    def test_output_population_flux_on_the_level_border_is_complete(self, interp):
+    def test_population_flux_on_the_level_border_is_complete(self, interp):
         vy = 0.3
         self.simulator = Simulator(config(interp, vy=vy)).initialize()
         for _ in range(2):
@@ -194,7 +193,7 @@ class LevelGhostMomentsTest(SimulatorTest):
         flux = node_values(level.getFy("protons"))
         n_level = node_values(level.getPopDensities()["protons"])
 
-        # without the level ghost deposit of the outputs' flux: about vy / 2
+        # without the level ghost deposit of the flux: about vy / 2
         lower_edge, upper_edge = refined[0] * ratio, (refined[1] + 1) * ratio
         for node in (lower_edge, upper_edge):
             for f, n in zip(flux[node], n_level[node]):

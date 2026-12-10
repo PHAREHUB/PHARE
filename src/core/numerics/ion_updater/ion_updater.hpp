@@ -60,7 +60,7 @@ public:
                            UpdaterMode = UpdaterMode::all);
 
 
-    void updateIons(Ions& ions);
+    void updateIons(Ions& ions, GridLayout const& layout);
 
 
     void reset()
@@ -109,9 +109,9 @@ void IonUpdater<Ions, Electromag, GridLayout>::updatePopulations(Ions& ions, Ele
 
 
 template<typename Ions, typename Electromag, typename GridLayout>
-void IonUpdater<Ions, Electromag, GridLayout>::updateIons(Ions& ions)
+void IonUpdater<Ions, Electromag, GridLayout>::updateIons(Ions& ions, GridLayout const& layout)
 {
-    ions.computeDensitiesAndFluxE();
+    ions.computeDensitiesAndFluxes(layout);
 }
 
 // this is to detach how we partition particles from the updater directly
@@ -202,7 +202,7 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositDomain_(Ions& ion
             = pusher_->move(outRange, outRange, em, pop.charge(), pop.mass(), interpolator_, layout,
                             boxing.noop, boxing.inNonLevelGhostBox);
 
-        interpolator_.depositDensityAndFluxE(allowed, pop.particleDensity(), pop.fluxE(), layout);
+        interpolator_(allowed, pop.particleDensity(), pop.flux(), layout);
 
 
         // push those in the ghostArea (i.e. stop pushing if they're not out of it)
@@ -217,8 +217,7 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositDomain_(Ions& ion
                 = pusher_->move(outRange, outRange, em, pop.charge(), pop.mass(), interpolator_,
                                 layout, boxing.inGhostBox, boxing.inOwnedDomain);
 
-            interpolator_.depositDensityAndFluxE(enteredInDomain, pop.particleDensity(),
-                                                 pop.fluxE(), layout);
+            interpolator_(enteredInDomain, pop.particleDensity(), pop.flux(), layout);
         };
 
         // After this function is done domain particles overlaping ghost layers of neighbor patches
@@ -305,10 +304,10 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositAll_(Ions& ions,
                 makeRange(particleArray, inGhostLayerRange.iend(), particleArray.size()));
         }
 
-        interpolator_.depositDensityAndFluxE( //
-            domainParticles, pop.particleDensity(), pop.fluxE(), layout);
-        interpolator_.depositDensityAndFluxE( //
-            patchGhost, pop.particleDensity(), pop.fluxE(), layout);
+        interpolator_( //
+            domainParticles, pop.particleDensity(), pop.flux(), layout);
+        interpolator_( //
+            patchGhost, pop.particleDensity(), pop.flux(), layout);
     }
 }
 

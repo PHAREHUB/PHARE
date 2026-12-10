@@ -50,7 +50,7 @@ void updater_routine(benchmark::State& state)
     while (state.KeepRunningBatch(1)) // while (state.KeepRunning())
     {
         ionUpdater_.updatePopulations(*ions, em, boxing, dt, core::UpdaterMode::domain_only);
-        ionUpdater_.updateIons(*ions);
+        ionUpdater_.updateIons(*ions, layout);
 
         patch_particles.domain_particles = particles_copy;
         auto& pack
@@ -58,7 +58,7 @@ void updater_routine(benchmark::State& state)
         pack.setBuffer(&patch_particles.pack());
 
         ionUpdater_.updatePopulations(ions, em, boxing, dt, core::UpdaterMode::all);
-        ionUpdater_.updateIons(ions);
+        ionUpdater_.updateIons(ions, layout);
     }
 }
 

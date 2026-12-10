@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-The time loop keeps the population densities and E-node fluxes up to date, not the population
-fluxes on the moment nodes, the charge flux there, the bulk velocity or the momentum tensors: those
-are computed when an output needs them (HybridLazyMoments, #1577). A writer that forgot to compute
-them would write the values of the previous output silently.
+Every write computes its quantity first, whatever triggered it (DiagnosticsManager::dump): the
+momentum tensors are computed only when an output needs them (HybridLazyMoments, #1577), and a
+write triggered by elapsed wall-clock time that skipped the compute would write the values of the
+previous output silently.
 
 Check: a population flux diagnostic triggered only by elapsed wall-clock time, never by a simulation
-time, writes after an advance the flux the Python getters compute at that time.
+time, writes after an advance the flux the Python getters return at that time.
 """
 
 import os
@@ -86,7 +86,7 @@ class LazyOutputsTest(SimulatorTest):
         self.simulator.initialize()
         self.simulator.advance()
 
-        # the getters compute the flux at the current time themselves
+        # the getters return the flux of the current time
         wrangler = self.simulator.data_wrangler()
         expected = {}
         for lvl in range(wrangler.getNumberOfLevels()):

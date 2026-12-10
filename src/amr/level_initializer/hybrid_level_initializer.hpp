@@ -202,9 +202,7 @@ namespace solver
             // every domain node complete, the totals. The ghost node beyond a refined level
             // that Ohm reads is not: fillIonMomentGhosts_
             for (auto& patch : rm.enumerate(level, ions))
-            {
-                ions.computeDensitiesAndFluxE();
-            }
+                ions.computeDensitiesAndFluxes(amr::layoutFromPatch<GridLayoutT>(*patch));
         }
 
         // J is never communicated: Ampere on physical+1 (the layer Ohm reads) on every level and

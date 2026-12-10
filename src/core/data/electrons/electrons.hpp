@@ -77,7 +77,7 @@ public:
 
     void computeDensity() {}
 
-    // G = n Ve = Ji - J, with Ji = sum_s q_s fluxE_s the ion current deposited on the E nodes
+    // G = n Ve = Ji - J, with Ji the ion charge flux averaged to the E nodes
     // (Ions::chargeFluxE) and J the total current: J = Ji + Je and Je = -n Ve. It is charge
     // weighted, not mass weighted (#1466). Computed one node beyond the domain because Ohm reads
     // it there (#1577); Ji and J are valid there (Ampere fills J on the ghost box shrunk by 1).
