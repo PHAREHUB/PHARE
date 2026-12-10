@@ -62,11 +62,9 @@ struct HybridStack<opts, CoreTypes, true>
                       amr::SAMRAI_Types, typename CoreTypes::Hybrid::Grid_t>;
     using Solver_t = PHARE::solver::SolverPPC<Model_t, PHARE::amr::SAMRAI_Types>;
 
-    using Splitter_t = PHARE::amr::Splitter<PHARE::core::DimConst<opts.dimension>,
-                                            PHARE::core::InterpConst<opts.interp_order>,
-                                            PHARE::core::RefinedParticlesConst<opts.nbRefinedPart>>;
     using RefinementParams_t
-        = PHARE::amr::RefinementParams<typename CoreTypes::Hybrid::ParticleArray_t, Splitter_t>;
+        = PHARE::amr::RefinementParams<typename CoreTypes::Hybrid::ParticleArray_t,
+                                       opts.interp_order>;
 
     using LevelInitializer_t = HybridLevelInitializer<Model_t>;
 };
@@ -137,7 +135,6 @@ struct FactorySelector<opts, Hybrid, MHD, true, true>
 template<auto opts>
 struct PHARE_Types
 {
-    static_assert(opts.mhd_axes_consistent());
     static_assert(has_hybrid_v<opts> || has_mhd_v<opts>, "a build must enable at least one model");
 
     auto static constexpr dimension = opts.dimension;

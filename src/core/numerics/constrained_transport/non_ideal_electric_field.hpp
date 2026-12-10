@@ -95,7 +95,7 @@ private:
     template<Pass pass>
     void onBox_(auto& Ec, auto const& term) const
     {
-        layout_.evalOnBox(Ec, [&](auto&... args) {
+        layout_.evalOnBox(Ec, [&](auto&... args) PHARE_LAMBDA_FLATTEN {
             MeshIndex<dimension> idx{args...};
             if constexpr (pass == Pass::assign)
                 Ec(idx) = term(idx);

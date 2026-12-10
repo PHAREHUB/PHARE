@@ -14,11 +14,7 @@ namespace PHARE::core
 
 template<std::size_t dim>
 inline constexpr PHARE::SimOpts mhdSimOptions{
-    .dimension           = dim,
-    .interp_order        = 1,
-    .reconstruction_type = PHARE::MHDOpts::ReconstructionType::Constant,
-    .slope_limiter_type  = PHARE::MHDOpts::SlopeLimiterType::None,
-    .riemann_solver_type = PHARE::MHDOpts::RiemannSolverType::Rusanov};
+    .dimension = dim, .interp_order = 1, .mhd_ghosts = PHARE::MHDGhosts::two};
 
 template<std::size_t dim>
 inline constexpr PHARE::MHDFieldOptions<mhdSimOptions<dim>> mhdFieldOptions{};

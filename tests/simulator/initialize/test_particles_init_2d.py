@@ -72,6 +72,19 @@ class Initialization2DTest(HybridInitializationTest):
             f"\n{self._testMethodName}_{ndim}d took {self.datetime_diff(now)} seconds"
         )
 
+    @data(5, 8, 9)
+    def test_domainparticles_have_correct_split_with_a_non_default_count(
+        self, refined_particle_nbr
+    ):
+        print(f"\n{self._testMethodName}_{ndim}d")
+        self._test_domainparticles_have_correct_split_from_coarser_particle(
+            ndim,
+            1,
+            {"L0": {"B0": Box2D(10, 14)}},
+            nbr_part_per_cell=ppc,
+            refined_particle_nbr=refined_particle_nbr,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

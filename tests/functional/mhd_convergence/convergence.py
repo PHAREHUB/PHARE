@@ -9,7 +9,7 @@ from pyphare import cpp
 from pyphare.pharesee.run import Run
 from pyphare.simulator.simulator import Simulator
 
-# It scans every reconstruction in one run, each compiled as its own permutation in res/sim/all.txt.
+# It scans every reconstruction in one run, served by the module of its ghost width (res/sim/all.txt).
 
 os.environ["PHARE_SCOPE_TIMING"] = "1"
 
