@@ -40,7 +40,7 @@ Where they live
   :src:`src/core/models/options/hybrid_options.hpp#L25`).
 * Filled with SAMRAI's ``PatchLevelBorderFillPattern``: patch box grown by the
   ghost width, minus the whole level (``RefinerType::LevelBorderParticles``,
-  :src:`src/amr/messengers/refiner.hpp#L188-L193`).
+  :src:`src/amr/messengers/refiner.hpp#L162-L167`).
 * Root level (level 0) has none: its border is the physical boundary.
 
 Why they are needed
@@ -113,18 +113,19 @@ One coarse step, three arrays
    finish(fig, [a1, a2, a3])
 
 * ``firstStep``: New is split from the coarse level, which has already
-  advanced (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L508-L532`).
+  advanced (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L496-L520`).
 * Every fine substep pushes the copy; entrants become domain particles, leavers
   are erased (``IonUpdater::updateAndDepositAll_``,
-  :src:`src/core/numerics/ion_updater/ion_updater.hpp#L291-L304`).
+  :src:`src/core/numerics/ion_updater/ion_updater.hpp#L294-L307`).
 * ``fillIonPopMomentGhosts`` deposits Old × (1−α) and New × α, with
-  α = (t_fine − t_start)/(t_end − t_start)
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L457-L495`,
-  ``timeInterpCoef_`` :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L949-L953`).
+  α = (t_fine − t_start)/(t_end − t_start); each patch deposits only those it owns,
+  the border sums add them to the others
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L432-L469`,
+  ``timeInterpCoef_`` :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L970-L974`).
 * ``lastStep``: swap, empty New, reset the copy
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L542-L565`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L530-L553`).
 * 4 substeps: the fine dt is the coarse dt / 2² (``getMaxFinerLevelDt``,
-  :src:`src/amr/multiphysics_integrator.hpp#L420-L428`).
+  :src:`src/amr/multiphysics_integrator.hpp#L522-L529`).
 
 The tricks
 ----------
@@ -135,22 +136,22 @@ Three arrays, not one
 **Problem.** The pushed copy empties during the substeps: nothing refills the
 layer from outside, so it cannot give the border moments.
 **Fix.** Old and New give the moments (time interpolation); the copy gives
-the entrants (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L481-L492`).
+the entrants (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L456-L466`).
 
 New is split once per coarse step
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Problem.** Splitting is a SAMRAI refine :term:`schedule` across levels and
 :term:`MPI` ranks: too costly at every substep.
-**Fix.** Split once at ``firstStep`` (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L523`), then interpolate in time; α outside
-[0, 1] throws (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L462-L470`).
+**Fix.** Split once at ``firstStep`` (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L511`), then interpolate in time; α outside
+[0, 1] throws (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L437-L445`).
 
 Domain particles that leave the level are dropped
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Problem.** Keeping them would count that plasma twice (also in Old/New).
 **Fix.** Only leavers in the *non-level-ghost box* become patch ghosts; the
-others are erased (:src:`src/core/numerics/ion_updater/ion_updater.hpp#L265-L289`).
+others are erased (:src:`src/core/numerics/ion_updater/ion_updater.hpp#L268-L292`).
 
 Entrants of the first push are deposited, not kept
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -158,27 +159,27 @@ Entrants of the first push are deposited, not kept
 **Problem.** The first push only predicts moments; particles stay at time n
 (:doc:`/dev/ppc_order`).
 **Fix.** A temporary copy is pushed; entrants are deposited and thrown away
-(:src:`src/core/numerics/ion_updater/ion_updater.hpp#L208-L233`).
+(:src:`src/core/numerics/ion_updater/ion_updater.hpp#L210-L236`).
 
 Regrid fills Old by splitting only
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Problem.** A SAMRAI regrid schedule for Old caused occasional MPI failures.
 **Fix.** ``regrid`` uses a plain fill (``fillTransient``)
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L266-L280`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L284-L298`).
 :issue:`604` (levelGhostOld regrid failures).
 
 Restarts keep them
 ^^^^^^^^^^^^^^^^^^
 
 Old, New and the copy are written to restart files; patch ghosts are not
-(:src:`src/amr/data/particles/particles_data.hpp#L137-L140`).
+(:src:`src/amr/data/particles/particles_data.hpp#L138-L141`).
 
 A limit: fast particles
 ^^^^^^^^^^^^^^^^^^^^^^^
 
 The copy is filled once per coarse step
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L560-L562`), so
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L548-L550`), so
 a particle farther out than the layer cannot enter during that coarse step.
 Entry is complete only if particles move less than the layer width over 4 fine
 steps. Border moments are not affected (they come from Old and New).

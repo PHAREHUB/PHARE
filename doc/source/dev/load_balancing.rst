@@ -46,12 +46,12 @@ What the partitioner sees
 * ``LoadBalancerManager`` registers a cell variable with no ghosts and makes it the partitioner's
   workload (:src:`src/amr/load_balancing/load_balancer_manager.hpp#L23-L45`); without it SAMRAI counts cells.
 * Hybrid levels: particles per cell (``nppc``,
-  :src:`src/amr/load_balancing/concrete_load_balancer_strategy_nppc.hpp#L77-L81`) or 1 (``homogeneous``);
-  MHD levels: always 1 (:src:`src/simulator/simulator.hpp#L275-L295`).
+  :src:`src/amr/load_balancing/concrete_load_balancer_strategy_nppc.hpp#L78-L82`) or 1 (``homogeneous``);
+  MHD levels: always 1 (:src:`src/simulator/simulator.hpp#L281-L301`).
 * Refreshed after each ``advanceLevel``, each new level, each restart load
-  (:src:`src/amr/multiphysics_integrator.hpp#L338-L341`, :src:`src/amr/multiphysics_integrator.hpp#L558`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L361-L364`, :src:`src/amr/multiphysics_integrator.hpp#L671`).
 * One ``CascadePartitioner``, tolerance ``tol``, used by SAMRAI's ``GriddingAlgorithm`` for every level
-  (:src:`src/simulator/simulator.hpp#L257-L263`, :src:`src/amr/wrappers/integrator.hpp#L184-L186`).
+  (:src:`src/simulator/simulator.hpp#L263-L269`, :src:`src/amr/wrappers/integrator.hpp#L206-L208`).
   A new finest level is shared by cell count (SAMRAI uses the workload only for levels that already exist).
 
 When level 0 is re-partitioned
@@ -79,14 +79,14 @@ When level 0 is re-partitioned
    finish(fig, [ax])
 
 * ``Integrator::advance`` passes ``_should_rebalance_now()`` to ``advanceHierarchy(dt, …)``
-  (:src:`src/amr/wrappers/integrator.hpp#L57-L64`): false unless tagging, hybrid level 0, and active
-  (:src:`src/amr/wrappers/integrator.hpp#L204-L211`).
+  (:src:`src/amr/wrappers/integrator.hpp#L67-L72`): false unless tagging, hybrid level 0, and active
+  (:src:`src/amr/wrappers/integrator.hpp#L277-L284`).
 * ``every=N``: re-partition every ``N`` steps and at step 0 if ``on_init``, no measurement
-  (``cadence_rebalance_check``, :src:`src/amr/wrappers/integrator.hpp#L106-L111`).
+  (``cadence_rebalance_check``, :src:`src/amr/wrappers/integrator.hpp#L128-L133`).
 * ``auto``: ``CoarsestRebalanceCheck`` gathers the level 0 loads and tests ``max/avg − 1 > tol``
-  (:src:`src/amr/wrappers/integrator.hpp#L113-L119`,
+  (:src:`src/amr/wrappers/integrator.hpp#L135-L141`,
   :src:`src/amr/load_balancing/coarsest_rebalance_check.hpp#L35-L70`); chosen at
-  :src:`src/amr/wrappers/integrator.hpp#L152-L153`.
+  :src:`src/amr/wrappers/integrator.hpp#L174-L175`.
 
 The tricks
 ----------
@@ -107,17 +107,17 @@ A private SAMRAI sum, redone
    **Problem.** ``CascadePartitioner::computeNonUniformWorkLoad`` is private.
 
    **Fix.** ``computeNonUniformWorkLoadForLevel0`` redoes the sum with the public
-   ``BalanceUtilities`` (:src:`src/amr/wrappers/integrator.hpp#L90-L102`).
+   ``BalanceUtilities`` (:src:`src/amr/wrappers/integrator.hpp#L112-L124`).
 
 Not with refinement boxes
    **Problem.** Re-partitioning with user refinement boxes made SAMRAI abort in ``RefineSchedule``.
 
-   **Fix.** ``Simulator::finalize_init`` refuses the combination (:src:`src/simulator/simulator.hpp#L264-L273`).
+   **Fix.** ``Simulator::finalize_init`` refuses the combination (:src:`src/simulator/simulator.hpp#L270-L279`).
 
 After a level 0 re-split, every level is stale
    **Problem.** SAMRAI reports levels (0, 0) changed, but finer levels read level 0.
 
-   **Fix.** Every messenger is notified (:src:`src/amr/multiphysics_integrator.hpp#L372-L377`), see
+   **Fix.** Every messenger is notified (:src:`src/amr/multiphysics_integrator.hpp#L399-L404`), see
    :doc:`/dev/messengers`.
 
 Go deeper

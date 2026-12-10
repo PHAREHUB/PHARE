@@ -35,6 +35,7 @@
 
 #include "amr/load_balancing/load_balancer_details.hpp"
 #include "amr/load_balancing/coarsest_rebalance_check.hpp"
+#include "amr/wrappers/regrid_cadence.hpp"
 
 
 namespace PHARE::amr
@@ -232,8 +233,17 @@ Integrator<_dimension>::Integrator(
     db->putBool("read_on_restart", true);
 
 
+    // regrid="auto": regrid only when the tags need it (regrid_cadence.hpp), otherwise at every
+    // offer of the TimeRefinementIntegrator
+    std::shared_ptr<SAMRAI::mesh::GriddingAlgorithmStrategy> griddingStrategy = gridding;
+    if (is_tagging_refinement
+        and cppdict::get_value(dict, "simulation/AMR/regrid", std::string{"always"}) == "auto")
+        griddingStrategy = std::make_shared<RegridCadenceGridding>(
+            gridding, hierarchy, tagAndInitStrategy.get(),
+            dict["simulation"]["AMR"]["tag_buffer"].template to<int>());
+
     timeRefIntegrator_ = std::make_shared<SAMRAI::algs::TimeRefinementIntegrator>(
-        "TimeRefinementIntegrator", db, hierarchy, timeRefLevelStrategy, gridding);
+        "TimeRefinementIntegrator", db, hierarchy, timeRefLevelStrategy, griddingStrategy);
 
     if (SAMRAI::tbox::RestartManager::getManager()->isFromRestart())
     {
