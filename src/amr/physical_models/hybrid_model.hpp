@@ -59,8 +59,7 @@ public:
     std::shared_ptr<resources_manager_type> resourcesManager;
     std::shared_ptr<boundary_manager_type> boundaryManager;
 
-    // ion moments only outputs need (fluxes on the moment nodes, momentum tensor), computed when
-    // a diagnostic or the Python data wrangler asks for them; shared by both
+    // the ion momentum tensors, which only outputs need, computed when a diagnostic asks for them
     amr::HybridLazyMoments<resources_manager_type, Ions, GridLayoutT> lazyMoments;
 
 
@@ -196,11 +195,13 @@ void HybridModel<GridLayoutT, Electromag, Ions, Electrons, AMR_Types, Grid_t>::f
 {
     auto& hybridInfo = dynamic_cast<amr::HybridMessengerInfo&>(*info);
 
-    // only the charge density and the E-node charge flux, which Ohm reads, are communicated.
-    // The moment-node fluxes, the mass density and the bulk velocity are outputs only
+    // only the charge density and the charge flux are communicated: Ohm reads the density and
+    // the charge flux averaged to the E nodes. The mass density and the bulk velocity are
+    // diagnostics only
     hybridInfo.modelMagnetic       = state.electromag.B.name();
     hybridInfo.modelElectric       = state.electromag.E.name();
     hybridInfo.modelIonDensity     = state.ions.chargeDensityName();
+    hybridInfo.modelIonChargeFlux  = state.ions.chargeFlux().name();
     hybridInfo.modelIonChargeFluxE = state.ions.chargeFluxE().name();
 
     hybridInfo.initElectric.emplace_back(state.electromag.E.name());
@@ -220,13 +221,13 @@ void HybridModel<GridLayoutT, Electromag, Ions, Electrons, AMR_Types, Grid_t>::f
 
     for (auto const& pop : state.ions)
     {
-        hybridInfo.ghostFluxE.emplace_back(pop.fluxE().name());
+        hybridInfo.ghostFlux.emplace_back(pop.flux().name());
         hybridInfo.sumBorderFields.emplace_back(pop.particleDensity().name());
     }
 
     hybridInfo.rebalancedMomentFields
         = {state.ions.chargeDensityName(), state.ions.massDensityName()};
-    // the E-node fluxes too: Ohm reads their total, and the time loop keeps no other copy
+    // the E-node charge flux too: Ohm reads it
     hybridInfo.rebalancedMomentVecFields
         = {state.ions.chargeFlux().name(), state.ions.chargeFluxE().name(),
            state.ions.velocity().name()};
@@ -235,7 +236,6 @@ void HybridModel<GridLayoutT, Electromag, Ions, Electrons, AMR_Types, Grid_t>::f
         hybridInfo.rebalancedMomentFields.emplace_back(pop.particleDensity().name());
         hybridInfo.rebalancedMomentFields.emplace_back(pop.chargeDensity().name());
         hybridInfo.rebalancedMomentVecFields.emplace_back(pop.flux().name());
-        hybridInfo.rebalancedMomentVecFields.emplace_back(pop.fluxE().name());
     }
 }
 

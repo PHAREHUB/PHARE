@@ -76,7 +76,7 @@ namespace core
         NO_DISCARD vecfield_type const& chargeFlux() const { return chargeFlux_; }
         NO_DISCARD vecfield_type& chargeFlux() { return chargeFlux_; }
 
-        // sum_s q_s fluxE_s: the ion current on the E nodes, which Ohm's law uses (#1577)
+        // the charge flux averaged to the E nodes: the ion current Ohm's law reads (#1577)
         NO_DISCARD vecfield_type const& chargeFluxE() const { return chargeFluxE_; }
         NO_DISCARD vecfield_type& chargeFluxE() { return chargeFluxE_; }
 
@@ -164,32 +164,50 @@ namespace core
         }
 
 
-        // the totals the time loop keeps up to date, from the population densities and E-node
-        // fluxes: the charge density and the E-node charge flux, which Ohm reads, and the mass
-        // density, which the bulk velocity of the outputs divides by (HybridLazyMoments) and the
-        // mass_density output writes. The population fluxes on the moment nodes, their total and
-        // the bulk velocity are computed only for outputs; until then they hold the last output's
-        // values, or NaN in debug builds (resetMoments) and on a level that never had an output
-        void computeDensitiesAndFluxE()
+        // the totals the time loop keeps up to date: the charge density and the ion current on
+        // the E nodes, which Ohm reads, and the moments outputs write. Only the momentum tensors
+        // wait for an output (HybridLazyMoments)
+        void computeDensitiesAndFluxes(GridLayout const& layout)
         {
             computeChargeDensity();
-            computeMassDensity();
-            computeChargeFluxOnENodes();
+            computeBulkVelocity();
+            computeChargeFlux();
+            computeChargeFluxOnENodes(layout);
         }
 
-        // sum_s q_s F_s on the moment nodes, for outputs. The E-node sum is left alone: the time
-        // loop completes it (border sums, coarse-fine ghosts, sync) and Ohm reads it.
-        void computeChargeFluxOnMomentNodes()
+        // sum_s q_s F_s, the charge flux on the moment nodes
+        void computeChargeFlux()
         {
-            sumChargeWeighted_(chargeFlux_,
-                               [](auto const& pop) -> auto const& { return pop.flux(); });
+            chargeFlux_.zero();
+
+            for (auto const& pop : populations_)
+            {
+                auto const plusCharge
+                    = [q = pop.charge()](Float const& c, Float const& f) { return c + q * f; };
+
+                for (std::size_t i = 0; i < chargeFlux_.size(); ++i)
+                {
+                    auto& c       = chargeFlux_[i];
+                    auto const& f = pop.flux()[i];
+                    std::transform(std::begin(c), std::end(c), std::begin(f), std::begin(c),
+                                   plusCharge);
+                }
+            }
         }
 
-        void computeChargeFluxOnENodes()
+        // the charge flux averaged from the moment nodes to the E nodes: the ion current Ohm's
+        // law reads. The particles gather E with the transpose of this average (Interpolator), so
+        // the work of E on the ions is exactly the grid sum of chargeFluxE.E (#1577). Computed one
+        // node beyond the domain, where Ohm reads it: the charge flux is complete there after the
+        // border sums, and the messenger refills the level ghosts of refined levels afterwards
+        void computeChargeFluxOnENodes(GridLayout const& layout)
         {
-            sumChargeWeighted_(chargeFluxE_,
-                               [](auto const& pop) -> auto const& { return pop.fluxE(); });
+            using enum HybridQuantity::Scalar;
+            averageChargeFluxToENodes_<Vx, Jx>(layout, Component::X);
+            averageChargeFluxToENodes_<Vy, Jy>(layout, Component::Y);
+            averageChargeFluxToENodes_<Vz, Jz>(layout, Component::Z);
         }
+
         void computeFullMomentumTensor()
         {
             momentumTensor_.zero();
@@ -303,24 +321,17 @@ namespace core
         auto& operator[](std::size_t const i) { return population(i); }
 
     private:
-        // total = sum_s q_s popFlux(s)
-        void sumChargeWeighted_(auto& total, auto&& popFlux)
+        template<auto fluxQty, auto ionCurrentQty>
+        void averageChargeFluxToENodes_(GridLayout const& layout, Component const component)
         {
-            total.zero();
-            for (auto const& pop : populations_)
-            {
-                auto const plusCharged
-                    = [charge = pop.charge()](Float const sum, Float const flux) {
-                          return sum + charge * flux;
-                      };
-                for (std::size_t component = 0; component < total.size(); ++component)
-                {
-                    auto& totalComp     = total[component];
-                    auto const& popComp = popFlux(pop)[component];
-                    std::transform(std::begin(totalComp), std::end(totalComp), std::begin(popComp),
-                                   std::begin(totalComp), plusCharged);
-                }
-            }
+            auto const& chargeFluxComp = chargeFlux_(component);
+            auto& ionCurrentComp       = chargeFluxE_(component);
+            auto const oneNodeBeyond
+                = Point<std::uint32_t, dimension>{ConstArray<std::uint32_t, dimension>(1)};
+            layout.evalOnBiggerBox(ionCurrentComp, oneNodeBeyond, [&](auto const&... node) {
+                ionCurrentComp(node...) = GridLayout::template project<fluxQty, ionCurrentQty>(
+                    chargeFluxComp, std::array{node...});
+            });
         }
 
         field_type massDensity_;
