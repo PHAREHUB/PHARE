@@ -55,32 +55,32 @@ What every rank must do together
        each finer level after each of its sub-steps
      - ``MultiPhysicsIntegrator::levelStableDt_`` (:pr:`1570`)
    * - level 0 load gather (``auto`` only, when due)
-     - ``tolerance_rebalance_check`` (:src:`src/amr/wrappers/integrator.hpp#L113-L119`), :doc:`load_balancing`
+     - ``tolerance_rebalance_check`` (:src:`src/amr/wrappers/integrator.hpp#L134-L140`), :doc:`load_balancing`
    * - ``mpi::any_errors`` (exception builds)
-     - after the particle push (:src:`src/amr/solvers/solver_ppc.hpp#L614-L615`), the MHD level advance
-       (:src:`src/amr/solvers/solver_mhd.hpp#L381-L382`), end of ``initialize`` and of each step
-       (:src:`src/simulator/simulator.hpp#L542`, :src:`src/simulator/simulator.hpp#L596`)
+     - after the particle push (:src:`src/amr/solvers/solver_ppc.hpp#L615-L616`), the MHD level advance
+       (:src:`src/amr/solvers/solver_mhd.hpp#L385-L386`), end of ``initialize`` and of each step
+       (:src:`src/simulator/simulator.hpp#L555`, :src:`src/simulator/simulator.hpp#L625`)
    * - wall-clock checks: rank 0's clock
-     - ``mpi::unix_timestamp_now`` (:src:`src/mpi/mpi_utils.cpp#L93-L96`)
+     - ``mpi::unix_timestamp_now`` (:src:`src/mpi/mpi_utils.cpp#L101-L104`)
    * - restart dump: barrier; diagnostics dump: HDF5 metadata
-     - :src:`src/restarts/detail/h5writer.hpp#L59`, :doc:`diagnostics_restarts`
+     - :src:`src/restarts/detail/h5writer.hpp#L62`, :doc:`diagnostics_restarts`
    * - Python data access
      - ``DataWrangler::sync`` gathers every patch (:src:`src/python3/data_wrangler.hpp#L75-L102`):
        reading data on rank 0 only would hang.
 
 PHARE's own MPI helpers are in ``src/mpi/mpi_utils.hpp``
-(:src:`src/mpi/mpi_utils.hpp#L22-L47`, :src:`src/mpi/mpi_utils.hpp#L115-L120`): ``collect``, ``max``,
+(:src:`src/mpi/mpi_utils.hpp#L24-L52`, :src:`src/mpi/mpi_utils.hpp#L120-L125`): ``collect``, ``max``,
 ``min``, ``any``, ``barrier``, ``all_get_from_rank_0``.
 
 Errors across ranks
 -------------------
 
 * **Default build:** ``PHARE_LOG_ERROR`` prints ``MPI ABORT: PHARE ERROR: …`` and calls ``MPI_Abort``
-  (``mpi::log_error``, :src:`src/mpi/mpi_utils.cpp#L65-L71`); ``any_errors`` is always false.
+  (``mpi::log_error``, :src:`src/mpi/mpi_utils.cpp#L67-L73`); ``any_errors`` is always false.
 * **Exception builds** (``useExceptionsInsteadOfMPIAbort``, forced by ``devMode``, :src:`res/cmake/def.cmake#L25-L31`): the
   failing rank prints to standard error; at the next ``any_errors`` all ranks close diagnostics and throw
-  (:src:`src/simulator/simulator.hpp#L596-L602`); Python prints on rank 0 and exits with code 1 while
-  ``exit_on_exception`` is true (the default, :src:`pyphare/pyphare/simulator/simulator.py#L314-L318`).
+  (:src:`src/simulator/simulator.hpp#L625-L631`); Python prints on rank 0 and exits with code 1 while
+  ``exit_on_exception`` is true (the default, :src:`pyphare/pyphare/simulator/simulator.py#L344-L348`).
 
 Timers
 ------
@@ -88,7 +88,7 @@ Timers
 * ``PHARE_LOG_SCOPE(level, "Name::part")`` is kept when ``level ≤ PHARE_LOG_LEVEL``, a compile-time macro,
   default 0 (:src:`src/core/logger.hpp#L10-L16`).
 * phlop backend (``-DwithPhlop=ON``): macros in :src:`src/core/utilities/logger/logger_defaults.hpp#L17-L39`;
-  timing starts if ``PHARE_SCOPE_TIMING`` is ``1`` or ``true`` (:src:`src/amr/samrai.cpp#L25-L28`).
+  timing starts if ``PHARE_SCOPE_TIMING`` is ``1`` or ``true`` (:src:`src/amr/samrai.cpp#L26-L29`).
 * Caliper backend (``-DwithCaliper=ON``): ``PHARE::scope_log`` (:src:`src/core/logger.hpp#L31-L60`).
 
 The tricks
@@ -103,7 +103,7 @@ Check for errors inside the step
    **Problem.** In exception builds a failing rank leaves its step; the others would wait at the next exchange.
 
    **Fix.** ``any_errors`` right after the parts that can fail, then throw everywhere
-   (:src:`src/amr/solvers/solver_ppc.hpp#L610-L615`).
+   (:src:`src/amr/solvers/solver_ppc.hpp#L611-L616`).
 
 Data layout and hot loops
 -------------------------
