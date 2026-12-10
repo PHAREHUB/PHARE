@@ -9,30 +9,31 @@ Moments: deposition and sum borders
    You are here: :doc:`/dev/index` › :doc:`/dev/one_time_step` ›
    :doc:`/dev/ppc_order` › Moments
 
-**In one sentence:** each patch :term:`deposits <deposition>` its particles on the grid:
-the density of each :term:`population` on the moment nodes and its flux on the E edges, with
-the weights that gather E to the particles; the neighbours' parts are then added near patch
-borders, and the totals Ohm's law reads are formed.
+**In one sentence:** each patch :term:`deposits <deposition>` its particles on the moment
+nodes, the density and the flux of each :term:`population` in one pass; the neighbours' parts
+are then added near patch borders, and the totals are formed, among them the ion current
+Ohm's law reads: the charge flux averaged to the E edges.
 
-The time loop keeps the charge density, the mass density and the ion current on the E
-edges up to date. The flux on the moment nodes, the bulk velocity and the momentum tensor
-are computed only when an output asks for them: :doc:`/dev/output_moments`.
+The time loop keeps the densities, the fluxes, the bulk velocity and that ion current up to
+date. Only the momentum tensors are computed when an output asks for them:
+:doc:`/dev/output_moments`.
 
 Where a particle deposits
 -------------------------
 
 .. plot::
    :include-source: False
-   :caption: 1D, order 1, one particle at x = 2.3. Density, F_E,y and F_E,z share the node
-      weights (in 1D, E_y and E_z sit on the nodes): one fused kernel. F_E,x goes to the cell
-      centres with the weights that gather E_x to this particle.
+   :caption: 1D, order 1, one particle at x = 2.3. Top: it deposits its density and its flux
+      on nodes 2 and 3, with the same weights, in one fused kernel. Bottom: the x ion current,
+      on the cell centres where E_x lives, is the mean of the two nodes around each centre, so
+      three centres get a share. The particle reads E_x with these same three weights.
 
    from phare_draw import *
    from matplotlib.patches import Rectangle
    H = 1.6
-   fig, (a1, a2) = strip(2, ["density, F_E,y, F_E,z: nodes 2 and 3",
-                             "F_E,x: centres 1.5 and 2.5, where E_x lives"], height=1.8)
-   for a, nodes, color in ((a1, {2: 0.7, 3: 0.3}, C["rho"]), (a2, {1.5: 0.2, 2.5: 0.8}, C["E"])):
+   fig, (a1, a2) = strip(2, ["density and flux: nodes 2 and 3",
+                             "ion current J_i,x: the flux averaged to centres 1.5, 2.5, 3.5"], height=1.8)
+   for a, nodes, color in ((a1, {2: 0.7, 3: 0.3}, C["rho"]), (a2, {1.5: 0.35, 2.5: 0.5, 3.5: 0.15}, C["E"])):
        a.plot([-0.3, 5.3], [0, 0], color=C["grey"], lw=1)
        for n in range(6):
            mark(a, "primal", n, 0, color=C["grey"], size=6)
@@ -46,18 +47,12 @@ Where a particle deposits
        text(a, 2.75, -0.75, "x = 2.3", ha="left", color=C["ion"])
    finish(fig, [a1, a2])
 
-* **Reset** density and E-edge flux ``fluxE`` of each population before a push
-  (``resetMoments``, :src:`src/core/numerics/moments/moments.hpp#L38-L49`).
-* **Deposit** domain and patch ghost particles with ``depositDensityAndFluxE``: density
-  += w·S on the nodes; each component of ``fluxE`` += w·v·S with the start index and
-  weights that gather the same E component to the particle
-  (:src:`src/core/numerics/interpolator/interpolator.hpp#L729-L752`).
-* Components whose E sits on the nodes (:math:`E_z` in 2D, :math:`E_y, E_z` in 1D, none
-  in 3D) go through the density's fused kernel, switched on at compile time (``writes``,
-  :src:`src/core/numerics/interpolator/interpolator.hpp#L334-L342`). The others get a
-  ``SwitchedOff`` placeholder there, which has no data, so the kernel cannot write them;
-  they go through ``depositOnQty_``, the transpose of the gather
-  (:src:`src/core/numerics/interpolator/interpolator.hpp#L890-L933`).
+* **Reset** density and flux of each population before a push
+  (``resetMoments``, :src:`src/core/numerics/moments/moments.hpp#L32-L42`).
+* **Deposit** domain and patch ghost particles on the moment (:term:`primal`) nodes:
+  density += w·S, flux += w·v·S, S the particle shape, density and flux in one fused kernel
+  (``Interpolator::operator()``,
+  :src:`src/core/numerics/interpolator/interpolator.hpp#L626-L648`).
 
 Deposit, then sum over patch borders
 ------------------------------------
@@ -102,20 +97,23 @@ Deposit, then sum over patch borders
 
 * **Level ghosts**: on a refined level each patch adds the level ghost particles it owns,
   Old × (1−α) and New × α (``depositOwned``,
-  :src:`src/core/numerics/moments/moments.hpp#L52-L67`; :doc:`/dev/level_ghost_particles`).
-* **Sum** over patch borders, per population, density and ``fluxE``: each patch adds the
+  :src:`src/core/numerics/moments/moments.hpp#L54-L59`; :doc:`/dev/level_ghost_particles`).
+* **Sum** over patch borders, per population, density and flux: each patch adds the
   neighbours' values on the overlap of the ghost boxes, in place, in one fixed order
   (``fillFluxBorders``, ``fillDensityBorders``,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L410-L427`).
-* **Totals**: ``computeDensitiesAndFluxE`` forms the charge density Σ q·n, the mass density
-  Σ m·n and the ion current on the E edges ``chargeFluxE`` = Σ q·F\ :sub:`E`
-  (:src:`src/core/data/ions/ions.hpp#L167-L192`).
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L411-L426`).
+* **Totals**: ``computeDensitiesAndFluxes`` forms the charge density Σ q·n, the mass density
+  Σ m·n, the bulk velocity Σ m·F / Σ m·n, the charge flux Σ q·F on the nodes, and the ion
+  current on the E edges ``chargeFluxE``: the charge flux averaged to the E positions, up to
+  one node beyond the patch, where Ohm reads it
+  (:src:`src/core/data/ions/ions.hpp#L167-L209`, average:
+  :src:`src/core/data/ions/ions.hpp#L324-L335`).
 * **Ghosts beyond a refined level**: ``fillIonMomentGhosts`` fills the ghosts of the
   charge density and ``chargeFluxE`` (next section).
 
 This runs after each of the two pushes of a step (:doc:`/dev/ppc_order`), when a level is
 created and when a finer level is regridded (``depositMoments_``,
-:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L179-L208`).
+:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L179-L206`).
 
 Ghosts beyond a refined level
 -----------------------------
@@ -158,11 +156,11 @@ Ghosts beyond a refined level
 * ``fillIonMomentGhosts`` sets the ghost nodes of the charge density and ``chargeFluxE`` to
   NaN, copies them from a same-level neighbour where there is one, and refines the rest from
   the coarser level; domain nodes are not touched
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L430-L461`,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1090-L1129`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L429-L460`,
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1091-L1130`).
 * In time, the fill interpolates between the coarse copies ``chargeDensityOld_`` /
   ``chargeFluxEOld_`` saved by ``prepareStep`` and the coarse values already at the new time, like E
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L870-L880`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L869-L879`).
 * It runs right after the totals, in ``moveIons_``
   (:src:`src/amr/solvers/solver_ppc.hpp#L660-L666`). The root level is not touched: its
   ghosts are complete after the border sums.
@@ -170,15 +168,20 @@ Ghosts beyond a refined level
 The tricks
 ----------
 
-Flux deposited where E is gathered
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The ion current is the flux averaged to E, and E is read through that average
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Problem.** Ohm's law conserves energy only if its ion current is the one whose product
-with E is the work E does on the particles; the flux on the moment nodes, averaged to the
-E edges, is not.
-**Fix.** ``fluxE`` is deposited with the gather's own start index and weights, so
-:math:`\sum_p w_p\,\mathbf{v}_p\cdot\mathbf{E}(\mathbf{x}_p) = \sum_\text{edges}\mathbf{F}_E\cdot\mathbf{E}`
-(:src:`src/core/numerics/interpolator/interpolator.hpp#L729-L739`). :issue:`1577`
+with E is the work E does on the particles. It must also have the shape of the density it is
+divided by: a current deposited with the dual weights is narrower, and the density behind a
+strong shock empties (shock nightly).
+**Fix.** The ion current ``chargeFluxE`` is the charge flux averaged from the moment nodes to
+the E edges, and the particles read E with the transpose of that average: the node weights
+averaged to the E edges. Then
+:math:`\sum_p q\,w_p\,\mathbf{v}_p\cdot\mathbf{E}(\mathbf{x}_p) = \sum_\text{edges}\mathbf{J}_i\cdot\mathbf{E}`,
+and :math:`\mathbf{J}_i` has the density's shape (average:
+:src:`src/core/data/ions/ions.hpp#L324-L335`; gather weights:
+:src:`src/core/numerics/interpolator/interpolator.hpp#L725-L762`). :issue:`1577`
 (energy-conserving Ohm); maths: :doc:`/numerics/hybrid_ohm`.
 
 Sum in place, in one order
@@ -190,8 +193,8 @@ copies of a node with three contributions or more differ in the last bits.
 of the contributing patch boxes, the same on every patch
 (:src:`src/amr/messengers/field_border_sum.hpp#L36-L51`). Overlap = the ghost boxes'
 intersection: ``FieldGhostInterpOverlapFillPattern`` for density,
-``TensorFieldGhostInterpOverlapFillPattern`` for ``fluxE``
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L979-L990`). :pr:`1581`
+``TensorFieldGhostInterpOverlapFillPattern`` for flux
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L978-L989`). :pr:`1581`
 (same bits on every patch).
 
 Leavers are deposited by the patch they leave
@@ -221,7 +224,7 @@ Time weights only for Old and New
 
 Only the Old and New level ghost arrays are deposited with 1−α and α
 (``fillIonPopMomentGhosts``,
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L465-L512`);
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L464-L511`);
 every other deposit uses weight 1, including pushable level ghosts that enter
 the domain in push 1.
 
@@ -231,7 +234,7 @@ A NaN left is caught in debug builds
 **Problem.** The refine operators write only nodes that are still NaN; a ghost node no
 copy or refinement reaches would keep its NaN, and Ohm reads it.
 **Fix.** In debug builds, a NaN left in these ghosts after the fill throws
-(``throwIfNaNLeftInOhmMoments_``, :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1119-L1129`). Release
+(``throwIfNaNLeftInOhmMoments_``, :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1120-L1130`). Release
 builds skip the scan: a missed ghost is a bug in the fill, not a runtime condition. Hybrid runs are periodic; non-periodic hybrid
 boundaries would need a boundary condition for these moments.
 

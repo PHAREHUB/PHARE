@@ -37,7 +37,7 @@ Which messenger
 
 * One object per model pair, shared by all levels using it; level 0 uses
   (its model, its model) (``registerMessengers_``,
-  :src:`src/amr/multiphysics_integrator.hpp#L1044-L1085`).
+  :src:`src/amr/multiphysics_integrator.hpp#L1047-L1088`).
 * Created once at setup by the ``Simulator`` (``registerAndSetupMessengers``,
   :src:`src/simulator/simulator.hpp#L341`).
 
@@ -70,7 +70,7 @@ patches, on every MPI :term:`rank`.
 
 * **Algorithm** (what to move): quantities, refine operator, fill pattern;
   built once at setup (``registerQuantities``,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L167-L211`).
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L168-L212`).
 * **Schedule** (who sends what to whom): an algorithm applied to a level;
   costly and collective to build; valid while its levels exist.
 * **Fill**: ``schedule->fillData(time)``, run by the messenger at each call.
@@ -115,8 +115,8 @@ schedule is built (``makeSchedule_``, :src:`src/amr/messengers/refiner.hpp#L72-L
    * - ``PatchFieldBorderSum`` (``Vec``, ``Tensor``)
      - add neighbours' values on shared ghost-box nodes, in place, in one order
        (:doc:`/dev/moments`)
-     - ``popDensityBorderSumRefiners_``, ``popFluxEBorderSumRefiners_``; flux and
-       momentum tensor for outputs in ``HybridLazyMoments`` (:doc:`/dev/output_moments`)
+     - ``popDensityBorderSumRefiners_``, ``popFluxBorderSumRefiners_``; momentum
+       tensor for outputs in ``HybridLazyMoments`` (:doc:`/dev/output_moments`)
    * - ``PatchVecFieldBorderMax``
      - same nodes, keep the larger value
      - ``magMaxRootRefiners_`` (level-0 B, once at init)
@@ -145,20 +145,20 @@ When schedules are built
    * - same-level
      - patch ghosts, moment sums, particle exchange
      - when level L is created; rebuilt if L was replaced
-       (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L715-L754`)
+       (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L714-L753`)
    * - inter-level
      - B, E and ion moment ghosts, level ghost particles, coarsening, reflux
      - in ``onHierarchyChanged``; rebuilt if any level 0..L was replaced
-       (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L758-L776`)
+       (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L757-L775`)
    * - one fill only
      - filling a new level; sums of the output moments
      - at fill time, then dropped (``fillTransient``,
        :src:`src/amr/messengers/refiner.hpp#L193-L203`)
 
 Calls: ``registerLevel`` / ``onHierarchyChanged``
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L216-L252`),
-from ``initializeLevelData`` (:src:`src/amr/multiphysics_integrator.hpp#L348-L351`)
-and ``resetHierarchyConfiguration`` (:src:`src/amr/multiphysics_integrator.hpp#L414-L462`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L217-L253`),
+from ``initializeLevelData`` (:src:`src/amr/multiphysics_integrator.hpp#L349-L352`)
+and ``resetHierarchyConfiguration`` (:src:`src/amr/multiphysics_integrator.hpp#L415-L465`).
 
 
 The tricks
@@ -173,8 +173,8 @@ Rebuilt exactly when their levels change
 **Fix.** Each schedule set records the levels it was built on (weak
 pointers); ``onHierarchyChanged`` runs for every level and rebuilds only stale
 sets (``builtOnCurrentLevels_``,
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L781-L800`;
-:src:`src/amr/multiphysics_integrator.hpp#L450-L454`). :pr:`1419`
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L780-L799`;
+:src:`src/amr/multiphysics_integrator.hpp#L451-L455`). :pr:`1419`
 
 Level 0 ghost refiners are same-level
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -184,7 +184,7 @@ coarser level.
 
 **Fix.** On the root level they are registered as same-level schedules: copy
 plus boundary conditions
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L737-L743`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L736-L742`).
 
 Init schedules read only the coarser level
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

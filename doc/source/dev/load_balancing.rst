@@ -49,7 +49,7 @@ What the partitioner sees
   :src:`src/amr/load_balancing/concrete_load_balancer_strategy_nppc.hpp#L78-L82`) or 1 (``homogeneous``);
   MHD levels: always 1 (:src:`src/simulator/simulator.hpp#L281-L301`).
 * Refreshed after each ``advanceLevel``, each new level, each restart load
-  (:src:`src/amr/multiphysics_integrator.hpp#L359-L362`, :src:`src/amr/multiphysics_integrator.hpp#L716`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L360-L363`, :src:`src/amr/multiphysics_integrator.hpp#L719`).
 * One ``CascadePartitioner``, tolerance ``tol``, used by SAMRAI's ``GriddingAlgorithm`` for every level
   (:src:`src/simulator/simulator.hpp#L263-L269`, :src:`src/amr/wrappers/integrator.hpp#L205-L207`).
   A new finest level is shared by cell count (SAMRAI uses the workload only for levels that already exist).
@@ -117,7 +117,7 @@ Not with refinement boxes
 After a level 0 re-split, every level is stale
    **Problem.** SAMRAI reports levels (0, 0) changed, but finer levels read level 0.
 
-   **Fix.** Every messenger is notified (:src:`src/amr/multiphysics_integrator.hpp#L449-L454`), see
+   **Fix.** Every messenger is notified (:src:`src/amr/multiphysics_integrator.hpp#L450-L455`), see
    :doc:`/dev/messengers`.
 
 Go deeper

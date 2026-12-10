@@ -87,7 +87,7 @@ Push 1 works on copies
 **Problem.** Moving the real particles in push 1 would start push 2 from the
 wrong place.
 **Fix.** ``updateAndDepositDomain_`` pushes a copy in ``tmp_particles_``
-(:src:`src/core/numerics/ion_updater/ion_updater.hpp#L184-L237`); its memory is
+(:src:`src/core/numerics/ion_updater/ion_updater.hpp#L184-L236`); its memory is
 released at regrid (``onRegrid``, :src:`src/amr/solvers/solver_ppc.hpp#L115-L119`).
 
 Every particle gets both half pushes
@@ -111,7 +111,7 @@ Level ghost entrants of push 1
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Copies of level ghost particles entering the domain in push 1 are deposited,
-not kept (comment at :src:`src/core/numerics/ion_updater/ion_updater.hpp#L224-L232`).
+not kept (comment at :src:`src/core/numerics/ion_updater/ion_updater.hpp#L223-L231`).
 
 Go deeper
 ---------

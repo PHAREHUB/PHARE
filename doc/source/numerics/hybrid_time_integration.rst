@@ -63,8 +63,8 @@ Ohm's law (:doc:`/theory/hybridpic`):
    \end{aligned}
 
 Here :math:`n` is the ion charge density and :math:`\mathbf{F}` the ion charge flux; Ohm's law
-uses the version of it deposited on the positions of E, so that it conserves energy
-(:doc:`hybrid_ohm`). The
+uses it averaged to the positions of E, which the particles read E through, so that it
+conserves energy (:doc:`hybrid_ohm`). The
 first push only serves to predict the moments; its particles are thrown away. The second
 push is the real one.
 

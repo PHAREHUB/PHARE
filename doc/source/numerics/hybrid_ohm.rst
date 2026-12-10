@@ -26,8 +26,8 @@ noise (:issue:`1577` (Ohm energy leak)), and each has its own fix:
    * - fix
      - every product of the cross product is taken on the B node where the two components meet
        (`Fix 1: one B node per product`_)
-     - the ions deposit their current on the E edges with the weights that read E
-       (`Fix 2: deposit the current where E is read`_)
+     - Ohm's law is given the moment flux averaged to the E edges, and the particles read E
+       through the transpose of that average (`Fix 2: read E through the moment nodes`_)
 
 The two problems are independent: a scheme can be free of one and still have the other.
 
@@ -264,15 +264,16 @@ deposited with the weights that read :math:`E_c`. The first bracket of the budge
 :math:`\mathbf{J}_i = \mathbf{J}_E`.
 
 The older form gave Ohm's law the moment flux :math:`\mathbf{F}`, deposited on the nodes with
-the density's weights. Brought to the E edges by an average, it is not :math:`\mathbf{J}_E`:
+the density's weights, while the particles read :math:`E_x` with its own, dual, weights. Brought
+to the E edges by an average, the moment flux is not the :math:`\mathbf{J}_E` of that gather:
 
 .. plot::
    :include-source: False
    :caption: One particle at x = i + 0.3, order 1, 1D: its weights on the E_x positions (dual,
-      half-integer). Green: the weights that read E_x at the particle, so the current it
-      feels. Red: the flux deposited on the integer nodes, then averaged to the E_x positions:
-      spread over three positions. Same total, different place by place; they agree only for a
-      particle exactly on a node.
+      half-integer). Green: the dual weights, with which the older code read E_x at the
+      particle. Red: the flux deposited on the integer nodes, then averaged to the E_x
+      positions: spread over three positions. Same total, different place by place; they agree
+      only for a particle exactly on a node.
 
    import numpy as np
    from phare_draw import *
@@ -282,7 +283,7 @@ the density's weights. Brought to the E edges by an average, it is not :math:`\m
    smeared = [(1 - d) / 2, 0.5, d / 2]
    fig, (a,) = strip(1, aspect=False, height=2.4)
    xs = np.array([-0.5, 0.5, 1.5])
-   a.bar(xs - 0.12, gather, width=0.22, color=C["ok"], label="gather weights (J_E)")
+   a.bar(xs - 0.12, gather, width=0.22, color=C["ok"], label="dual weights")
    a.bar(xs + 0.12, smeared, width=0.22, color=C["bad"], label="moment flux averaged to E_x")
    for x, g, s in zip(xs, gather, smeared):
        text(a, x - 0.12, g + 0.06, f"{g:.2f}", color=C["ok"], fs=10)
@@ -294,7 +295,7 @@ the density's weights. Brought to the E edges by an average, it is not :math:`\m
    particles(a, [(d, -0.12)], color=C["ion"], size=40)
    text(a, d, -0.38, "particle", color=C["ion"], fs=10)
    a.plot([-1, 2], [0, 0], color=C["grey"], lw=0.8)
-   legend(a, [("gather weights (J_E)", C["ok"], "primal"), ("moment flux averaged to E_x", C["bad"], "primal")],
+   legend(a, [("dual weights", C["ok"], "primal"), ("moment flux averaged to E_x", C["bad"], "primal")],
           loc="upper right", bbox=(1.0, 1.05))
    a.set_xlim(-1, 2.2); a.set_ylim(-0.5, 1.0)
    finish(fig, [a], align=False)
@@ -370,7 +371,7 @@ a staggered grid (Sadourny, *J. Atmos. Sci.* 32, 680–689, 1975), with :math:`\
 role of the mass flux and :math:`B/n` in that of the potential vorticity.
 
 Code: ``Ohm::ideal_`` and ``throughB_``, one B-node term each
-(:src:`src/core/numerics/ohm/ohm.hpp#L138-L186`). The intermediate
+(:src:`src/core/numerics/ohm/ohm.hpp#L171-L222`). The intermediate
 :math:`\hat{\mathbf{E}}` is never stored: each E value sums its two B-node terms directly.
 
 The zero is a sum, not a local property
@@ -427,25 +428,68 @@ gives it back: nothing is created, but nothing is zero on its own either. The sa
 the curl step of the budget, which is exact only summed over the grid; that one is in every Yee
 scheme.
 
-Fix 2: deposit the current where E is read
-------------------------------------------
+Fix 2: read E through the moment nodes
+--------------------------------------
 
-Each population deposits, besides its density, a current on the E edges, ``fluxE``, with the
-weights that read E: the deposit is the transpose of the gather, and the total
-:math:`\mathbf{J}_i = \sum_s q_s\,\mathbf{fluxE}_s` is the :math:`\mathbf{J}_E` of problem 2. The
+The gather and the current must be each other's transpose, and that leaves a choice: keep the
+gather and deposit with its dual weights (the green bars above), or keep the moment flux
+averaged to the E edges (the red bars) and change the gather so that it is its transpose.
+PHARE does the second: **along each direction where an E component is dual, the particles read
+E as if it were first averaged to the moment nodes**. The dual position between nodes
+:math:`j` and :math:`j+1` gets the mean of their weights, and the particle reads :math:`E_x`
+with the red weights. B is still read with its own weights: it does no work.
+
+Why not the first choice: Ohm's law divides the current by :math:`\hat n`, the density averaged
+from the nodes to the B nodes (fix 1). A current deposited with the dual weights has a narrower
+shape than :math:`\hat n`. Where n is flat they agree, but where it is curved over two or three
+cells, behind a shock, their ratio is not the electron velocity: with the narrow current, the
+density behind a strong shock (B jump 0.125 → 4) empties until E becomes infinite (:pr:`1610`
+(energy-conserving Ohm) crashed so at order 1). Read through the moment nodes, the current and :math:`\hat n` are built from the same
+deposit with the same average, so their ratio is a velocity wherever n varies.
+
+.. plot::
+   :include-source: False
+   :caption: 1D, order 1: the shapes, seen from the E_x position at x = 0.5, of what Ohm's law
+      divides. Grey: the density on the nodes 0 and 1, averaged to x = 0.5 (n̂). Red: the
+      current read through the moment nodes, the same shape. Green, dashed: the current
+      deposited with the dual weights, narrower.
+
+   import numpy as np
+   from phare_draw import *
+
+   x = np.linspace(-1.2, 2.2, 681)
+   hat = lambda u: np.clip(1 - np.abs(u), 0, None)
+   averaged = 0.5 * (hat(x) + hat(x - 1))
+   fig, (a,) = strip(1, aspect=False, height=2.4)
+   a.plot(x, averaged, color=C["grey"], lw=6, alpha=0.5)
+   a.plot(x, averaged, color=C["bad"], lw=2)
+   a.plot(x, hat(x - 0.5), color=C["ok"], lw=2, ls="--")
+   for v in (0, 1):
+       mark(a, "primal", v, -0.08, color=C["rho"], size=7); text(a, v, -0.2, ["0", "1"][v], color=C["rho"], fs=10)
+   mark(a, "dual", 0.5, -0.08, color=C["E"], size=8); text(a, 0.5, -0.2, "E_x", color=C["E"], fs=10)
+   legend(a, [("n̂ (density averaged to E_x)", C["grey"], "primal"),
+              ("current, E read through the nodes", C["bad"], "primal"),
+              ("current, E read with dual weights", C["ok"], "primal")],
+          loc="upper right", bbox=(1.0, 1.05))
+   a.set_xlim(-1.2, 2.6); a.set_ylim(-0.3, 1.25)
+   finish(fig, [a], align=False)
+
+In practice nothing new is deposited: the particles deposit their density and flux on the
+nodes, as before :issue:`1577`, and Ohm's law is given that flux averaged to the E edges,
+:math:`\mathbf{J}_i = P_{\text{nodes}\to E}\,\mathbf{F}`. Since the particles read E with the
+transpose of this average, :math:`\mathbf{J}_i` is the :math:`\mathbf{J}_E` of problem 2. The
 electrons then form :math:`\mathbf{G} = \mathbf{J}_i - \mathbf{J}` directly on the edges, where
 fix 1 needs it. Both brackets of the budget vanish.
 
-* The E components that sit on the nodes (:math:`E_z` in 2D, :math:`E_y` and :math:`E_z` in 1D)
-  have the density's weights, so their current is the moment flux itself, deposited together
-  with the density. The others need their own deposit: two of three components in 2D, all three
-  in 3D. Code: ``Interpolator::depositDensityAndFluxE``
-  (:src:`src/core/numerics/interpolator/interpolator.hpp#L729-L752`).
-* The electrons: :math:`\mathbf{G} = \sum_s q_s\,\mathbf{fluxE}_s - \mathbf{J}` on the E edges
+* The weights: ``Interpolator::computeGatherWeightsOfE_`` averages the node weights to the dual
+  positions (:src:`src/core/numerics/interpolator/interpolator.hpp#L725-L762`); the E gather
+  uses them, the B gather keeps the dual weights. Along a direction where E is on the nodes
+  (:math:`E_z` in 2D, :math:`E_y` and :math:`E_z` in 1D) they are the node weights themselves.
+* The ion current: ``Ions::computeChargeFluxOnENodes`` averages the charge flux
+  :math:`\sum_s q_s\mathbf{F}_s` to the E edges, up to one node beyond the patch
+  (:src:`src/core/data/ions/ions.hpp#L198-L209`, :src:`src/core/data/ions/ions.hpp#L324-L335`).
+* The electrons: :math:`\mathbf{G} = \mathbf{J}_i - \mathbf{J}` on the E edges
   (:src:`src/core/data/electrons/electrons.hpp#L80-L98`).
-* The moment flux :math:`\mathbf{F}` on the nodes is no longer deposited at every step. It is
-  what the ``flux`` and ``bulkVelocity`` diagnostics write, and it is computed when they are
-  written (:doc:`/user_guide/diagnostics`, :doc:`/dev/output_moments`).
 
 One more ghost layer of moments
 -------------------------------
@@ -504,7 +548,7 @@ there:
   are one cell wide at order 1, so the first ghost node gets only part of its density (half of
   it at order 1). ``fillIonMomentGhosts`` refills the ghost nodes of the charge density and of
   ``chargeFluxE`` from the coarser level, in space and time, like E
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L430-L461`; drawing on
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L429-L460`; drawing on
   :doc:`/dev/moments`). Without it, the Hall field on the edge row of a refined level would be
   computed from a partial density and flux.
 
@@ -581,15 +625,18 @@ Unit tests on the production code:
   periodic patch; :math:`|\sum\mathbf{G}\cdot\mathbf{E}| < 10^{-13}` relative to
   :math:`\sum|G_iE_i|`, 1D to 3D, orders 1 to 3; the older form fails the same test
   (:src:`tests/core/numerics/ohm/test_main.cpp#L746-L775`).
-* **The deposit is the transpose of the gather**: random particles, including some in the ghost
-  cells, with random E and B; the particle work read by the production gather equals
-  :math:`\sum \mathbf{fluxE}\cdot\mathbf{E}` from the production deposit to :math:`10^{-13}`,
-  for particles that hit both start-index branches in every direction; the moment flux averaged
-  to the E edges fails it (:src:`tests/core/numerics/interpolator/test_main.cpp#L877-L949`).
-* **The electrons**: :math:`\mathbf{G} = \sum_s q_s\,\mathbf{fluxE}_s - \mathbf{J}` up to one
-  node beyond the patch, and with two ion species the electron velocity is charge weighted
-  (``ThatElectronFluxIsChargeFluxEMinusJ``, ``ThatElectronVelocityIsChargeWeighted`` in
-  ``tests/core/data/electrons/test_electrons.cpp``).
+* **The gather is the transpose of the average**: random particles, including some in the
+  ghost cells, with random E and B, 1D to 3D, orders 1 to 3; the particle work read by the
+  production gather equals :math:`\sum (P_{\text{nodes}\to E}\mathbf{F})\cdot\mathbf{E}`, with
+  :math:`\mathbf{F}` from the production deposit, to :math:`10^{-13}`, for particles that hit
+  both start-index branches in every direction
+  (:src:`tests/core/numerics/interpolator/test_main.cpp#L768-L901`).
+* **The ion current is the charge flux averaged to the E edges**, node by node, up to one node
+  beyond the patch (``ThatChargeFluxEIsTheChargeFluxAveragedToTheEnodes``).
+* **The electrons**: :math:`\mathbf{G} = \mathbf{J}_i - \mathbf{J}` up to one node beyond the
+  patch, and with two ion species the electron velocity is charge weighted
+  (``ThatElectronFluxIsChargeFluxEMinusJ``, ``ThatElectronVelocityIsChargeWeighted``). These
+  and the previous one are in ``tests/core/data/electrons/test_electrons.cpp``.
 
 Simulation tests:
 
@@ -600,6 +647,9 @@ Simulation tests:
   hold a partial deposit and the test fails.
 * **The energy budget** is this page's own run (`What it gives`_), re-run by
   ``run_doc_runs.py`` when the validation data are regenerated.
+* **A strong shock** (``tests/functional/shock/shock.py``, orders 1 to 3, B jump 0.125 → 4):
+  the density behind each piston edge, averaged over :math:`1\,d_i`, must stay above 0.35 until
+  t = 30. With E gathered with the dual weights (:pr:`1610`) it emptied and the run crashed.
 
 Related
 -------
@@ -608,4 +658,4 @@ Related
 * :doc:`particles` — shapes, gather and deposit.
 * :doc:`/theory/hybridpic` — Ohm's law and the electron model.
 * :doc:`/dev/electromagnetic` — the code of Ohm's law and the electrons.
-* :doc:`/dev/moments` — the E-edge deposit, the border sums and the moment ghosts.
+* :doc:`/dev/moments` — the deposit, the border sums, the ion current and the moment ghosts.

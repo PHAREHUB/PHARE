@@ -46,9 +46,8 @@ Physics and models
 
    moments
       Density and flux (density times velocity) computed from the particles
-      of a population, on the grid. The time loop keeps the density, on the
-      moment nodes, and the flux, on the E edges; the flux on the moment nodes
-      and the momentum tensor are computed for outputs only. See :doc:`/dev/moments`.
+      of a population, on the grid. The momentum tensor is computed too, for
+      diagnostics only. See :doc:`/dev/moments`.
 
    normalization
       PHARE works in dimensionless units built from a reference magnetic field

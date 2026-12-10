@@ -30,7 +30,7 @@ The 1D rule, on the running example
 The example used on the sub-cycling pages: level 0 has 8 cells of size 1, level 1
 covers coarse cells 2 to 5, so its fine cells are 4 to 11, of size 1/2. Its
 left level-ghost cells are the fine cells 2 and 3 (hybrid, interpolation order 1:
-two ghost cells, :src:`src/core/models/options/hybrid_options.hpp#L24`).
+two ghost cells, :src:`src/core/models/options/hybrid_options.hpp#L27`).
 
 .. plot::
    :include-source: false
@@ -177,7 +177,7 @@ Who is refined, with which operator
 * Hybrid operators: ``fieldRefineOp_`` and ``EfieldRefineOp_`` use the composite
   fill, ``BInitRefineOp_`` and ``BRefineOp_`` the magnetic one
   (``makeRefineOperators_``,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L834-L853`);
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L833-L852`);
   MHD: :src:`src/amr/messengers/mhd_messenger.hpp#L503-L524`.
 
 B is refined in two stages to keep div B = 0

@@ -33,7 +33,7 @@ Add a boundary condition
   :term:`ghost cells <ghost cell>`.
 * MHD only at this commit: Python refuses physical boundaries for hybrid
   (:src:`pyphare/pyphare/pharein/boundary.py#L187-L192`); the hybrid model's ``BoundaryManager`` has no field
-  quantities (:src:`src/amr/physical_models/hybrid_model.hpp#L109-L118`); no particle boundary yet.
+  quantities (:src:`src/amr/physical_models/hybrid_model.hpp#L108-L117`); no particle boundary yet.
 
 New boundary type:
 

@@ -54,12 +54,12 @@ The mechanism
 * **Push 2 only** (the real push): leavers in a neighbour's cells go to the
   patch ghost array, all leavers leave the domain array
   (``IonUpdater::updateAndDepositAll_``,
-  :src:`src/core/numerics/ion_updater/ion_updater.hpp#L260-L291`).
+  :src:`src/core/numerics/ion_updater/ion_updater.hpp#L259-L290`).
 * Domain and patch ghost particles are deposited
-  (:src:`src/core/numerics/ion_updater/ion_updater.hpp#L308-L311`); density and
-  E-edge flux are then summed over patch borders (:doc:`/dev/moments`).
+  (:src:`src/core/numerics/ion_updater/ion_updater.hpp#L307-L310`); density and
+  flux are then summed over patch borders (:doc:`/dev/moments`).
 * ``fillIonGhostParticles`` runs the grab schedule, then clears every patch
-  ghost array (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L397-L405`).
+  ghost array (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L398-L406`).
 * Push 1 also exchanges moments (border sums, level ghosts) but **no particles**
   (:src:`src/amr/solvers/solver_ppc.hpp#L621-L666`).
 * The receiving patch does not deposit the particle in this step: A already did.
@@ -72,7 +72,7 @@ Deposit before handing over
 
 **Problem.** A crossing particle must be counted once, though it changes owner.
 **Fix.** A deposits it from its patch ghost array; the border sum adds that to
-B's copy of the shared nodes (:src:`src/core/numerics/ion_updater/ion_updater.hpp#L308-L311`).
+B's copy of the shared nodes (:src:`src/core/numerics/ion_updater/ion_updater.hpp#L307-L310`).
 
 The exchange region
 ^^^^^^^^^^^^^^^^^^^

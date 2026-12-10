@@ -46,14 +46,14 @@ The two coarse values
   density and the ion current on the E edges (``chargeDensityOld_``, ``chargeFluxEOld_``: Ohm reads
   these moments one node beyond a refined level, see :doc:`moments`); MHD saves
   :math:`\rho`, :math:`\rho \mathbf v`, :math:`E_\text{tot}` and B
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L612-L632`,
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L611-L631`,
   :src:`src/amr/messengers/mhd_messenger.hpp#L329-L347`).
 
 .. claim C-ti-01
 
 * **New** is the coarse model array itself, already advanced to the end of the
   coarse step when the fine level steps
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L863-L916`,
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L862-L915`,
   :src:`src/amr/messengers/mhd_messenger.hpp#L559-L595`).
 
 .. claim C-ti-02
@@ -160,7 +160,7 @@ Which fields, and when they are filled
 .. claim C-ti-04
 
 * The hybrid current J is never communicated: each level computes it from its
-  time-interpolated B (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L924-L925`).
+  time-interpolated B (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L923-L924`).
 
 .. claim C-ti-09
 

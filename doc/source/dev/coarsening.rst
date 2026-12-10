@@ -8,7 +8,7 @@ Coarsening
 
    You are here: :doc:`/dev/index` › :doc:`/dev/refluxing` › Coarsening
 
-**Applies to:** hybrid ✓ (E, charge density, charge flux on the E edges) | MHD ✓ (only the fine flux sums, inside the reflux; its state is never coarsened)
+**Applies to:** hybrid ✓ (E, charge density, charge flux on the nodes and on the E edges) | MHD ✓ (only the fine flux sums, inside the reflux; its state is never coarsened)
 
 **In one sentence:** :term:`coarsening` hands some fine quantities, averaged or
 copied, to the coarse level underneath when the two meet in time
@@ -107,7 +107,7 @@ chosen for the drawing):
      - hybrid (synchronize, reflux); MHD (reflux, E)
    * - ``MomentsCoarsener``
      - copy of the fine node on the coarse node (primal everywhere)
-     - charge density
+     - charge density, charge flux on the nodes
      - hybrid
    * - ``MHDFluxCoarsener``
      - 1D: copy of the fine face; 2D: mean of the 2 fine faces; 3D: mean of the 4
@@ -127,12 +127,10 @@ What is coarsened
 -----------------
 
 * **Hybrid** (``synchronize``,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L673-L684`;
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L995-L1010`):
-  E, total charge density, and the total charge flux on the E edges
-  (``chargeFluxE``, the one Ohm reads), coarsened like E. The charge flux on the
-  moment nodes is not synchronized: the time loop does not compute it, outputs
-  compute it on each level (:doc:`output_moments`). Then :term:`reflux`
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L672-L683`;
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L994-L1011`):
+  E; the total charge density and charge flux on the nodes, copied; and the total
+  charge flux on the E edges (``chargeFluxE``, the one Ohm reads), coarsened like E. Then :term:`reflux`
   (:doc:`refluxing`): the time-averaged fine E replaces the coarse
   :math:`E_\text{avg}` and coarse B is recomputed. After the coarsening, the
   patch ghost cells of E, of the charge density and of ``chargeFluxE`` are refilled.
@@ -161,13 +159,13 @@ primal in every direction), so the flux
 through a coarse face changes by the sum of its fine faces' changes. And div B
 is unchanged whatever E is, because the divergence of a discrete curl is zero.
 
-Density copied, E-edge flux averaged
+Moments copied, E-edge flux averaged
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Problem.** Which fine value should a coarse node get?
 
-**Fix.** The charge density is primal, so every coarse node is a fine node: its
-value is copied (asserted in debug builds in
+**Fix.** The charge density and the charge flux on the nodes are primal, so every
+coarse node is a fine node: their value is copied (asserted in debug builds in
 :src:`src/amr/data/field/coarsening/moments_coarsener.hpp#L60-L77`). The charge
 flux on the E edges lives where E lives, so it takes E's rule.
 
@@ -180,9 +178,10 @@ box it computes E on, so stale ghosts would enter the coarse E.
 
 **Fix.** ``postSynchronize`` refills the ghosts of E, and the patch ghosts of
 the charge density and of ``chargeFluxE`` from the neighbours' domain nodes;
-domain nodes are not touched
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1003-L1006`,
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L699-L712`).
+domain nodes are not touched. The charge flux on the nodes is not refilled: only
+outputs read it, on the domain
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1004-L1007`,
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L698-L711`).
 
 
 This is the last page of the chain: back to :doc:`subcycling`.

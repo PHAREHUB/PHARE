@@ -82,7 +82,7 @@ One stage, on the grid
 #. **Faraday**: :math:`B_z \mathrel{-}= \Delta t\,(\partial_x E_y - \partial_y E_x)`, domain values only.
 #. **Ampère**: :math:`J_z = \partial_x B_y - \partial_y B_x`, on the domain plus one layer, never exchanged.
 #. **Electrons**: electron flux :math:`\mathbf{G} = N\mathbf{V}_e = \mathbf{J}_i - \mathbf{J}`
-   on the E edges, :math:`\mathbf{J}_i` the ion current deposited there (:doc:`/dev/moments`);
+   on the E edges, :math:`\mathbf{J}_i` the ion charge flux averaged there (:doc:`/dev/moments`);
    pressure term :math:`-\nabla P_e/N = -T_e\nabla \ln N` (isothermal), on the E edges too.
 #. **Ohm**: :math:`\mathbf{E} = -\mathbf{G}\times\mathbf{B}/N - \nabla P_e/N + \eta\mathbf{J}
    - \nu\nabla^2\mathbf{J}`; the ideal term is built on the B nodes (next section).
@@ -136,7 +136,7 @@ The ideal term, built on the B nodes
   to the E edge:
   :math:`E_x = -P_{B_z\to E_x}(w_z P_{E_y\to B_z} G_y) + P_{B_y\to E_x}(w_y P_{E_z\to B_y} G_z)`,
   :math:`\mathbf{w} = \mathbf{B}/N`, cyclic for :math:`E_y, E_z`
-  (``Ohm::ideal_`` and its helper ``throughB_``, :src:`src/core/numerics/ohm/ohm.hpp#L138-L186`).
+  (``Ohm::ideal_`` and its helper ``throughB_``, :src:`src/core/numerics/ohm/ohm.hpp#L171-L222`).
 * :math:`P_{a\to b}` is ``GridLayout::project``: a 2-point average along each direction where
   a and b differ in centering. It also averages a product computed on the fly, which no field
   stores (``core::project``, :src:`src/core/data/grid/gridlayoutdefs.hpp#L57-L67`). N goes to the
@@ -160,11 +160,11 @@ Where each operator is
   :math:`\mathbf{V}_e = \mathbf{G}/N` into a field the caller owns
   (:src:`src/core/data/electrons/electrons.hpp#L100-L111`).
 * **Pressure term** — ``IsothermalPressureTerm``, called by the electron pressure closure
-  (:src:`src/core/numerics/pressure_term/pressure_term.hpp#L24-L66`).
+  (:src:`src/core/numerics/pressure_term/pressure_term.hpp#L24-L65`).
 * **Ohm** — ``Ohm::operator()(n, Ge, pressureTerm, B, J, E)`` refuses a G or pressure term
-  that is not E-centred (:src:`src/core/numerics/ohm/ohm.hpp#L62-L81`); one function per
+  that is not E-centred (:src:`src/core/numerics/ohm/ohm.hpp#L95-L114`); one function per
   term, ``ideal_``, ``resistive_``, ``hyperresistive_``
-  (:src:`src/core/numerics/ohm/ohm.hpp#L138-L263`). ``OhmLevelTransformer`` passes it the
+  (:src:`src/core/numerics/ohm/ohm.hpp#L171-L299`). ``OhmLevelTransformer`` passes it the
   ion charge density and ``electrons.flux()``
   (:src:`src/amr/solvers/solver_hybrid_field_evolvers.hpp#L29-L41`).
 
@@ -175,15 +175,17 @@ An ideal term that does no work on the electrons
    **Problem.** Averaging :math:`\mathbf{V}_e` and B separately to the E edge and multiplying
    there gives :math:`\sum\mathbf{G}\cdot\mathbf{E}\neq 0`: particle noise heats the plasma.
    **Fix.** Products on the B nodes, averaged back with the transposed average
-   (:src:`src/core/numerics/ohm/ohm.hpp#L138-L150`). :issue:`1577` (energy-conserving Ohm).
+   (:src:`src/core/numerics/ohm/ohm.hpp#L171-L186`). :issue:`1577` (energy-conserving Ohm).
 
 The ion current E works on
    **Problem.** The ions + B energy closes only if :math:`\mathbf{J}_i\cdot\mathbf{E}` is the
-   work E does on the particles. :math:`E_x` is gathered with its own weights (dual along x),
-   so the flux on the moment nodes, averaged to the edges, is not that current.
-   **Fix.** Each population deposits its flux on the E edges with the gather weights
-   (``fluxE``, :doc:`/dev/moments`); :math:`\mathbf{G} = \sum_s q_s\mathbf{F}_{E,s} - \mathbf{J}`,
-   charge-weighted, not mass-weighted
+   work E does on the particles, and Ohm's law divides that current by the density averaged
+   from the nodes: the two must have the same shape, or the density behind a strong shock
+   empties.
+   **Fix.** :math:`\mathbf{J}_i` is the charge flux averaged from the nodes to the E edges
+   (``chargeFluxE``, :doc:`/dev/moments`), and E is gathered with the transpose of that
+   average: the node weights averaged to the E edges.
+   :math:`\mathbf{G} = \mathbf{J}_i - \mathbf{J}`, charge-weighted, not mass-weighted
    (:src:`src/core/data/electrons/electrons.hpp#L80-L98`). :issue:`1466` (electron velocity
    from charge).
 
@@ -205,20 +207,20 @@ A pressure term whose curl is zero
 Dropping η or ν at no cost
    **Problem.** Testing ``eta > 0`` / ``nu > 0`` in every cell costs time.
    **Fix.** ``Constexprifier`` turns the two flags into template arguments once per call,
-   so the compiler builds one loop per combination (:src:`src/core/numerics/ohm/ohm.hpp#L74-L80`).
+   so the compiler builds one loop per combination (:src:`src/core/numerics/ohm/ohm.hpp#L110-L113`).
 
 Hyper-resistivity that follows the mesh
    **Problem.** Constant ν damps grid noise four times more on each finer level; the
    older law ν|B|/n vanished at X points.
    **Fix.** ``hyper_mode="spatial"``: :math:`\nu\,(|\mathbf{B}|/(n+0.1)+1)/4^{\ell}`
-   (:src:`src/core/numerics/ohm/ohm.hpp#L233-L263`). :pr:`911` (safer hyper-resistivity).
+   (:src:`src/core/numerics/ohm/ohm.hpp#L269-L299`). :pr:`911` (safer hyper-resistivity).
    MHD has its own law, :math:`\nu\,\Delta x^2(|\mathbf{B}|/\rho+1)` (:doc:`/dev/mhd_solver`).
 
 Go deeper
 ---------
 
 * :doc:`/numerics/hybrid_ohm` — the discrete Ohm's law, its energy budget.
-* :doc:`/dev/moments` — how the ion current on the E edges is deposited.
+* :doc:`/dev/moments` — how the ion current on the E edges is formed.
 * :doc:`/dev/gridlayout` — centerings, ``project``, loop boxes.
 * :doc:`/dev/fields` — what ``Field`` and ``VecField`` are.
 

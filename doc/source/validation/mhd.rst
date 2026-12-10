@@ -34,7 +34,7 @@ its accuracy.
 The repository has a CI script that configures levels 11 to 100 with ``PHARE_DRY_RUN=1``
 (:src:`res/ci/jobs/pull_request/dry_run_functional_tests.sh#L11-L12`). In a dry run the
 simulation is built and validated but neither initialised nor advanced
-(:src:`pyphare/pyphare/pharein/simulation.py#L1165`).
+(:src:`pyphare/pyphare/pharein/simulation.py#L1166`).
 
 Tests that check something
 --------------------------
@@ -99,7 +99,7 @@ Not tested
 ----------
 
 * The result of ``HLL``, ``HLLD`` and of the ``MinMod`` limiter. They are compiled
-  (:src:`res/sim/all.txt#L63-L66`, "coverage-only") and no test checks their output; all
+  (:src:`res/sim/all.txt#L56-L59`, "coverage-only") and no test checks their output; all
   the test decks use ``Rusanov``.
 * There is no unit test of a reconstruction, a limiter, a Riemann solver or a time
   integrator.

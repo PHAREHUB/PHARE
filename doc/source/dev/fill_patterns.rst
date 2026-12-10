@@ -68,9 +68,9 @@ may write. Look at node 8: only the init/regrid and moment-sum patterns touch it
   compile-time setting instead
   (:src:`src/amr/data/field/field_variable_fill_pattern.hpp#L140-L153`).
 * Registrations: hybrid
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L167-L209`,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L855-L935`,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L935-L980`;
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L168-L210`,
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L854-L934`,
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L939-L990`;
   MHD E :src:`src/amr/messengers/mhd_messenger.hpp#L528-L541`.
 
 
@@ -122,8 +122,8 @@ in ``calculateOverlap`` via the field geometry for copies
 ``computeFillBoxesOverlap`` for refined values
 (:src:`src/amr/data/field/field_variable_fill_pattern.hpp#L155-L194`). New
 levels use ``true``, since they have no values yet
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L943-L944`,
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L188-L189`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L942-L943`,
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L189-L190`).
 
 The setting is a type, not a value
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

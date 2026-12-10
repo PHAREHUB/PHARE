@@ -63,9 +63,8 @@ When a dump happens
   (:src:`src/restarts/restarts_manager.hpp#L144-L161`).
 * A diagnostic is computed before it is written, whatever made the write due
   (``DiagnosticsManager::dump``,
-  :src:`src/diagnostic/diagnostic_manager.hpp#L260-L287`): population fluxes, bulk
-  velocity, charge flux and momentum tensors are computed only there
-  (:doc:`/dev/output_moments`).
+  :src:`src/diagnostic/diagnostic_manager.hpp#L260-L287`): the momentum tensors are
+  computed only there (:doc:`/dev/output_moments`).
 
 Writing in parallel (``phareh5``)
 ---------------------------------
@@ -157,7 +156,7 @@ Restart files that lack data are refused
    allocated on every patch, else the run stops with an error naming the missing data. The
    decision is shared by all ranks
    (``mpi::any``), so none is left waiting for one that stopped (``checkRestartRestoredAllData_``,
-   :src:`src/amr/multiphysics_integrator.hpp#L370-L411`). Files written before :issue:`1577`
+   :src:`src/amr/multiphysics_integrator.hpp#L371-L412`). Files written before :issue:`1577`
    (no ion current on the E edges) cannot be loaded.
 
 A restarted run takes the times of the run it continues
@@ -184,13 +183,14 @@ Fine-level and emergency dumps
    **Problem.** Normal dumps happen only at level 0 step ends; a crash loses the state that caused it.
 
    **Fix.** ``fine_dump_lvl_max``: a refined level dumps its diagnostics at its own sub-step ends,
-   ignoring write timestamps (:src:`src/amr/multiphysics_integrator.hpp#L595-L611`,
+   ignoring write timestamps (:src:`src/amr/multiphysics_integrator.hpp#L598-L614`,
    :src:`src/diagnostic/diagnostic_manager.hpp#L241-L257`). ``allow_emergency_dumps``: some errors
    dump all levels first (:src:`src/simulator/simulator.hpp#L636-L647`), only in builds where errors
    are exceptions (``devMode``, :doc:`/dev/hpc_internals`). Both write one level at a time
-   (``dump_level``), when levels may be at different times: they skip the quantities computed on
-   demand (``isLazyFluidQuantity``, :src:`src/diagnostic/diagnostic_props.hpp#L60-L84`) and say
-   so once in the log, so these files have no data at that time rather than stale data.
+   (``dump_level``), when levels may be at different times: they skip the momentum tensors,
+   computed only when written (``isLazyFluidQuantity``,
+   :src:`src/diagnostic/diagnostic_props.hpp#L60-L65`), and say so once in the log, so these
+   files have no data at that time rather than stale data.
 
 .. note:: Known issues
 
@@ -202,7 +202,7 @@ Fine-level and emergency dumps
 Go deeper
 ---------
 
-* :doc:`/dev/output_moments` — the ion moments computed only when a diagnostic writes them.
+* :doc:`/dev/output_moments` — the momentum tensors, computed only when a diagnostic writes them.
 * :doc:`/dev/hpc_internals` — what is collective, errors across ranks.
 
 Related

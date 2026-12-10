@@ -37,7 +37,7 @@ What is reconstructed
   (:src:`src/core/numerics/reconstructions/reconstructor.hpp#L72-L73`).
 * **Magnetic field, the two other components.** They live on other faces. They are first
   averaged to the cell centre (in 1D they already sit there), then reconstructed like a cell
-  value (:src:`src/core/numerics/reconstructions/reconstructor.hpp#L64-L69`, ``center_reconstruct``).
+  value (:src:`src/core/numerics/reconstructions/reconstructor.hpp#L47-L80`, ``center_reconstruct``).
 * **Current.** Not reconstructed: the Hall, resistive and hyper-resistive fields are computed
   on the cell edges, outside the Riemann solver (:doc:`mhd_riemann_solvers`).
 
