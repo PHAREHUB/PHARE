@@ -54,7 +54,7 @@ namespace solver
         virtual void initialize(hierarchy_ptr const& hierarchy, int levelNumber,
                                 level_ptr const& oldLevel, IPhysicalModelT& model,
                                 amr::IMessenger<IPhysicalModelT>& messenger, double initDataTime,
-                                bool isRegridding) override
+                                bool isRegridding, bool) override
         {
             PHARE_LOG_SCOPE(1, "HybridLevelInitializer::initialize_level");
             auto& hybridModel  = static_cast<HybridModel&>(model);

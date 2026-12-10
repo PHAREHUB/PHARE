@@ -14,6 +14,7 @@
 #include <SAMRAI/pdat/CellOverlap.h>
 #include "SAMRAI/xfer/VariableFillPattern.h"
 
+#include <array>
 #include <cassert>
 #include <cstddef>
 
@@ -244,6 +245,57 @@ public:
 
 private:
     static inline std::string const s_name_id = "NO_OVERLAP_FILL_PATTERN";
+};
+
+template<std::size_t rank_ = 1>
+class TensorFieldComponentsFillPattern : public SAMRAI::xfer::VariableFillPattern
+{
+    static constexpr auto N = core::detail::tensor_field_dim_from_rank<rank_>();
+
+public:
+    explicit TensorFieldComponentsFillPattern(std::array<bool, N> const& components)
+        : components_{components}
+    {
+    }
+
+    std::shared_ptr<SAMRAI::hier::BoxOverlap>
+    calculateOverlap(SAMRAI::hier::BoxGeometry const& dst_geometry,
+                     SAMRAI::hier::BoxGeometry const& src_geometry, SAMRAI::hier::Box const&,
+                     SAMRAI::hier::Box const& src_mask, SAMRAI::hier::Box const& fill_box,
+                     bool const overwrite_interior,
+                     SAMRAI::hier::Transformation const& transformation) const override
+    {
+        auto const overlap        = dst_geometry.calculateOverlap(src_geometry, src_mask, fill_box,
+                                                                  overwrite_interior, transformation);
+        auto const& tensorOverlap = dynamic_cast<TensorFieldOverlap<rank_> const&>(*overlap);
+
+        auto overlaps = core::for_N_make_array<N>([&](auto i) {
+            if (components_[i])
+                return tensorOverlap[i];
+            return std::make_shared<FieldOverlap>(SAMRAI::hier::BoxContainer{}, transformation);
+        });
+        return std::make_shared<TensorFieldOverlap<rank_>>(std::move(overlaps));
+    }
+
+    std::string const& getPatternName() const override { return s_name_id; }
+
+private:
+    static inline std::string const s_name_id = "TENSOR_FIELD_COMPONENTS_FILL_PATTERN";
+
+    SAMRAI::hier::IntVector const& getStencilWidth() override
+    {
+        throw std::runtime_error("never called");
+    }
+
+    std::shared_ptr<SAMRAI::hier::BoxOverlap>
+    computeFillBoxesOverlap(SAMRAI::hier::BoxContainer const&, SAMRAI::hier::BoxContainer const&,
+                            SAMRAI::hier::Box const&, SAMRAI::hier::Box const&,
+                            SAMRAI::hier::PatchDataFactory const&) const override
+    {
+        throw std::runtime_error("no refinement supported or expected");
+    }
+
+    std::array<bool, N> components_;
 };
 
 /** @brief True if both geometries are built on the same patch, not on a periodic image of it.

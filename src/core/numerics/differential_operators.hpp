@@ -197,6 +197,19 @@ auto curl(GridLayout const& layout, VecField const& v)
     return Curl<GridLayout::dimension>{{layout, v}, {layout, v}, {layout, v}};
 }
 
+template<typename GridLayout, typename VecFieldIn, typename VecFieldOut>
+void curlOnGhostBox(GridLayout const& layout, VecFieldIn const& in, VecFieldOut& out)
+{
+    auto const curlIn = curl(layout, in);
+    auto& outX        = out[0];
+    auto& outY        = out[1];
+    auto& outZ        = out[2];
+
+    layout.evalOnGhostBox(outX, [&](auto const&... ijk) { outX(ijk...) = curlIn.x({ijk...}); });
+    layout.evalOnGhostBox(outY, [&](auto const&... ijk) { outY(ijk...) = curlIn.y({ijk...}); });
+    layout.evalOnGhostBox(outZ, [&](auto const&... ijk) { outZ(ijk...) = curlIn.z({ijk...}); });
+}
+
 template<typename GridLayout, typename Src>
 auto grad(GridLayout const& layout, Src const& src)
 {

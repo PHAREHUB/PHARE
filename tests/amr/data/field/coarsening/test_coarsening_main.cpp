@@ -12,6 +12,7 @@
 
 
 #include "test_weighter_coarsen.hpp"
+#include "test_mean_coarsen.hpp"
 
 
 
