@@ -13,6 +13,7 @@
 #include "amr/tagging/tagger.hpp"
 
 #include "core/logger.hpp"
+#include "core/utilities/scratch.hpp"
 #include "core/utilities/algorithm.hpp"
 #include "core/utilities/timestamps.hpp"
 
@@ -406,6 +407,8 @@ namespace solver
             // schedules, whatever removed the level.
             for (auto ilvl = hierarchy->getFinestLevelNumber() + 1; ilvl < nbrOfLevels_; ++ilvl)
                 getMessengerWithCoarser_(ilvl).removeLevel(ilvl);
+
+            core::clean_scratch<double>();
         }
 
 
@@ -637,7 +640,11 @@ namespace solver
                 solver.resetFluxSum(model, *level);
             }
 
-            solver.prepareStep(model, *level, currentTime);
+            // the solver's prepareStep only saves what its reflux reads, and a level is refluxed
+            // only from a finer one; finer levels are created after a step's synchronization,
+            // never during the step
+            if (iLevel < hierarchy->getFinestLevelNumber())
+                solver.prepareStep(model, *level, currentTime);
             fromCoarser.prepareStep(model, *level, currentTime);
 
             solver.advanceLevel(*hierarchy, iLevel, model, fromCoarser, currentTime, newTime);

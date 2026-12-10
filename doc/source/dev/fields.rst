@@ -75,11 +75,12 @@ Derivatives are views too
    where read, at the right centering (:src:`src/core/numerics/differential_operators.hpp`).
    :pr:`1468` (shared curl, grad, div).
 
-One scratch buffer
+One scratch pool
    **Problem.** Temporary arrays per class waste memory.
-   **Fix.** One shared buffer per linked ``phare_core``; ``ScratchWrite`` throws if anyone
-   else holds it, ``ScratchRead`` does not check for a writer
-   (:src:`src/core/data/field/field_scratch.hpp#L11-L55`).
+   **Fix.** One pool of buffers per thread and value type; a ``Scratch<T>`` handle takes the
+   first free buffer and gives it back when destroyed, nested handles get distinct buffers,
+   ``clean_scratch<Ts...>()`` frees the free buffers of the types given
+   (:src:`src/core/utilities/scratch.hpp#L28-L75`).
 
 Go deeper
 ---------

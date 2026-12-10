@@ -38,14 +38,12 @@ public:
     // delegated to the solver.
     void operator()(MHDModel& model, Super::MHDStateT& state, Super::FluxT& fluxes,
                     Super::Messenger& bc, Super::level_t& level, double const currentTime,
-                    double const newTime) override
+                    double const newTime, bool const keepFluxes) override
     {
         auto& state1 = this->extra_states_[0];
         auto& state2 = this->extra_states_[1];
         auto& state3 = this->extra_states_[2];
         auto& state4 = this->extra_states_[3];
-
-        this->resetButcherFluxes_(model, level);
 
         auto const dt = newTime - currentTime;
 
@@ -53,7 +51,7 @@ public:
         euler_(model, state, state1, fluxes, bc, level, currentTime, currentTime + c1_ * dt,
                w0_ * dt);
 
-        this->accumulateButcherFluxes_(
+        this->setButcherFluxes_(
             model, state.E, fluxes, level,
             (w0_ * w11_ * w21_ * w31_ * w43_ + w0_ * w11_ * w21_ * w41_ + w0_ * w11_ * w40_));
 
@@ -103,10 +101,8 @@ public:
 
         compute_fluxes_(model, state4, fluxes, bc, level, newTime);
 
-        this->accumulateButcherFluxes_(model, state4.E, fluxes, level, w44_);
-
-        euler_using_butcher_fluxes_(model, state, state, this->butcherE_, this->butcherFluxes_, bc,
-                                    level, newTime, dt);
+        this->finalUpdate_(model, state, state4.E, fluxes, w44_, bc, level, newTime, dt,
+                           keepFluxes);
     }
 
     void registerResources(MHDModel& model) override

@@ -1,8 +1,8 @@
 #ifndef CORE_NUMERICS_RECONSTRUCTION_WENO3_HPP
 #define CORE_NUMERICS_RECONSTRUCTION_WENO3_HPP
 
-#include "core/data/vecfield/vecfield_component.hpp"
-#include "core/utilities/index/index.hpp"
+#include "core/numerics/reconstructions/stencil.hpp"
+#include <tuple>
 #include <utility>
 
 namespace PHARE::core
@@ -13,33 +13,10 @@ class WENO3Reconstruction
 public:
     static constexpr auto nghosts = 2;
 
-    using GridLayout_t = GridLayout;
-
-    template<auto direction, typename Field>
-    static auto reconstruct(Field const& F, MeshIndex<Field::dimension> index)
+    // lower and upper face values of the centre cell of a 2 * (nghosts - 1) + 1 stencil
+    static auto faces_of(auto const& u)
     {
-        auto u_2 = F(GridLayout::template previous<direction>(
-            GridLayout::template previous<direction>(index)));
-        auto u_1 = F(GridLayout::template previous<direction>(index));
-        auto u   = F(index);
-        auto u1  = F(GridLayout::template next<direction>(index));
-
-        return std::make_pair(recons_weno3_L_(u_2, u_1, u), recons_weno3_R_(u_1, u, u1));
-    }
-
-    template<auto direction, auto src, auto dst, typename Field>
-    static auto center_reconstruct(Field const& U, MeshIndex<Field::dimension> index)
-    {
-        auto u_2 = GridLayout::template project<src, dst>(
-            U, GridLayout::template previous<direction>(
-                   GridLayout::template previous<direction>(index)));
-        auto u_1 = GridLayout::template project<src, dst>(
-            U, GridLayout::template previous<direction>(index));
-        auto u  = GridLayout::template project<src, dst>(U, index);
-        auto u1 = GridLayout::template project<src, dst>(
-            U, GridLayout::template next<direction>(index));
-
-        return std::make_pair(recons_weno3_L_(u_2, u_1, u), recons_weno3_R_(u_1, u, u1));
+        return std::make_pair(recons_weno3_R_(u[0], u[1], u[2]), recons_weno3_L_(u[0], u[1], u[2]));
     }
 
 private:
