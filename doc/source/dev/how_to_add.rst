@@ -33,12 +33,12 @@ Add a boundary condition
   :term:`ghost cells <ghost cell>`.
 * MHD only at this commit: Python refuses physical boundaries for hybrid
   (:src:`pyphare/pyphare/pharein/boundary.py#L187-L192`); the hybrid model's ``BoundaryManager`` has no field
-  quantities (:src:`src/amr/physical_models/hybrid_model.hpp#L94-L103`); no particle boundary yet.
+  quantities (:src:`src/amr/physical_models/hybrid_model.hpp#L98-L107`); no particle boundary yet.
 
 New boundary type:
 
 #. Add it at the end of ``enum class BoundaryType`` (:src:`src/core/boundary/boundary_defs.hpp#L16`).
-#. Expose it to Python: ``.value("my_name", ...)`` in :src:`src/python3/cpp_etc.cpp#L229-L233`.
+#. Expose it to Python: ``.value("my_name", ...)`` in :src:`src/python3/cpp_etc.cpp#L234-L238`.
 #. A ``Boundary`` dataclass with ``type = "my-name"`` in ``pharein/boundary.py``, declared *above*
    ``_type_to_class`` (built from the classes defined before it,
    :src:`pyphare/pyphare/pharein/boundary.py#L150-L156`).
@@ -69,7 +69,7 @@ Add a diagnostic
    pharesee reader | field_qties, run.py | /data_analysis/reading_data
 
 * The quantity string, e.g. ``/ions/pop/protons/density``, links everything; it becomes the file name
-  ``ions_pop_protons_density.h5`` (:src:`src/diagnostic/detail/h5writer.hpp#L112-L118`).
+  ``ions_pop_protons_density.h5`` (:src:`src/diagnostic/detail/h5writer.hpp#L113-L119`).
 
 New quantity in an existing type (e.g. ``fluid``):
 
@@ -83,8 +83,8 @@ New quantity in an existing type (e.g. ``fluid``):
 #. Test: add it to ``dump_all_diags`` in ``tests/diagnostic/__init__.py``.
 
 New type ``foo``: a ``FooDiagnostics`` class naming blocks ``"foo" + count`` (C++ reads ``foo0``,
-``foo1``..., :src:`src/diagnostic/diagnostic_manager.hpp#L51-L58`); the type name in ``registerDiagnostics``
-(:src:`src/diagnostic/diagnostic_manager.hpp#L31-L44`), otherwise silently ignored; a writer in
+``foo1``..., :src:`src/diagnostic/diagnostic_manager.hpp#L53-L60`); the type name in ``registerDiagnostics``
+(:src:`src/diagnostic/diagnostic_manager.hpp#L33-L46`), otherwise silently ignored; a writer in
 ``detail/types/foo.hpp``; a ``typeWriters_`` entry in ``h5writer.hpp`` *and* ``vtkh5_writer.hpp`` for each
 model (``NullTypeWriter`` if unsupported).
 
@@ -102,7 +102,7 @@ Add a hybrid field
 #. **Use:** ``auto _ = resourcesManager->setOnPatch(*patch, myField);``.
 #. **Ghosts:** a list in ``HybridMessengerInfo``, filled in ``fillMessengerInfo``, a refiner in
    ``registerQuantities``, and the fill called by the solver (e.g. ``fillFluxBorders``,
-   :src:`src/amr/solvers/solver_ppc.hpp#L624-L627`). See :doc:`messengers`.
+   :src:`src/amr/solvers/solver_ppc.hpp#L626-L629`). See :doc:`messengers`.
 #. **Restarts:** nothing to do, every registered resource is saved
    (:src:`src/amr/resources_manager/resources_manager.hpp#L349-L355`).
 

@@ -42,13 +42,13 @@ Three phases
   belongs to (:math:`1/\text{ratio}^2 = 1/4` with a fixed time step;
   ``substepWeight_``, :pr:`1570`)
   (hybrid: :math:`E_\text{avg}`, MHD: the step's fluxes and E)
-  (:src:`src/amr/multiphysics_integrator.hpp#L626-L632`,
-  :src:`src/amr/multiphysics_integrator.hpp#L650-L654`,
+  (:src:`src/amr/multiphysics_integrator.hpp#L641-L647`,
+  :src:`src/amr/multiphysics_integrator.hpp#L665-L669`,
   :src:`src/amr/solvers/solver_ppc.hpp#L277-L298`,
   :src:`src/amr/solvers/solver_mhd.hpp#L312-L344`).
 * A level that has finer levels adds, once, after its own reflux, so that the
   contribution of all finer levels travels up the chain
-  (:src:`src/amr/multiphysics_integrator.hpp#L698-L706`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L713-L721`).
 
 .. claim C-rx-04
 
@@ -68,7 +68,7 @@ When it runs
    postSynchronize | refill patch ghosts (hybrid)
 
 This is one pass of ``standardLevelSynchronization``, finest pair first
-(:src:`src/amr/multiphysics_integrator.hpp#L682-L713`); when the levels meet is
+(:src:`src/amr/multiphysics_integrator.hpp#L697-L728`); when the levels meet is
 on :doc:`subcycling`.
 
 .. claim C-rx-01
@@ -118,7 +118,7 @@ field redone with it.
    of the coincident fine node otherwise), then the coarse patch ghosts are
    refilled
    (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L191-L201`,
-   :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L631-L636`).
+   :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L641-L646`).
 
 .. claim C-rx-05
 
@@ -134,13 +134,13 @@ field redone with it.
 * Away from the fine level the redo gives the same B as the coarse corrector
   did: the same starting B (the predictors write another array) and the same
   :math:`E_\text{avg}` (:src:`src/amr/solvers/solver_ppc.hpp#L389-L402`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L497-L502`).
+  :src:`src/amr/solvers/solver_ppc.hpp#L499-L504`).
 
 .. claim C-rf-08
 
 * The coarse B is never coarsened from the fine B: B is not in any
   synchronizer, only E, charge density and charge flux are
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L908-L920`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L933-L945`).
   The coarse edge E is an average of fine edges or a copy, so the change of the
   flux through a coarse face is the sum of the changes of its fine faces
   (:src:`src/amr/data/field/coarsening/electric_field_coarsener.hpp#L45-L145`).
@@ -190,8 +190,8 @@ through :math:`x = 2` is the mass the fine cells received.
    :math:`E_\text{tot}` fluxes are coarsened onto the coarse step fluxes (1D
    copy, 2D mean of 2 fine faces, 3D mean of 4), and the summed E onto the
    coarse E; then the patch ghosts of the fluxes are refilled
-   (:src:`src/amr/messengers/mhd_messenger.hpp#L357-L362`,
-   :src:`src/amr/messengers/mhd_messenger.hpp#L596-L610`,
+   (:src:`src/amr/messengers/mhd_messenger.hpp#L367-L372`,
+   :src:`src/amr/messengers/mhd_messenger.hpp#L606-L620`,
    :src:`src/amr/data/field/coarsening/mhd_flux_coarsener.hpp#L46-L149`).
 
 .. claim C-rx-05 C-rf-03
@@ -207,7 +207,7 @@ through :math:`x = 2` is the mass the fine cells received.
 .. claim C-rx-07
 
 * MHD ``synchronize`` is empty: no fine state is averaged onto the coarse state
-  (:src:`src/amr/messengers/mhd_messenger.hpp#L355`). The coarse cells under the
+  (:src:`src/amr/messengers/mhd_messenger.hpp#L365`). The coarse cells under the
   fine level are *recomputed* by the redo, from the coarsened fine fluxes on
   every covered face; they equal the mean of their fine cells only because the
   fine level started from a refinement that keeps the coarse average

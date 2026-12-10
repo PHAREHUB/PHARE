@@ -40,7 +40,7 @@ Where they live
   :src:`src/core/models/options/hybrid_options.hpp#L25`).
 * Filled with SAMRAI's ``PatchLevelBorderFillPattern``: patch box grown by the
   ghost width, minus the whole level (``RefinerType::LevelBorderParticles``,
-  :src:`src/amr/messengers/refiner.hpp#L161-L166`).
+  :src:`src/amr/messengers/refiner.hpp#L162-L167`).
 * Root level (level 0) has none: its border is the physical boundary.
 
 Why they are needed
@@ -113,19 +113,19 @@ One coarse step, three arrays
    finish(fig, [a1, a2, a3])
 
 * ``firstStep``: New is split from the coarse level, which has already
-  advanced (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L486-L510`).
+  advanced (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L496-L520`).
 * Every fine substep pushes the copy; entrants become domain particles, leavers
   are erased (``IonUpdater::updateAndDepositAll_``,
   :src:`src/core/numerics/ion_updater/ion_updater.hpp#L294-L307`).
 * ``fillIonPopMomentGhosts`` deposits Old × (1−α) and New × α, with
   α = (t_fine − t_start)/(t_end − t_start); each patch deposits only those it owns,
   the border sums add them to the others
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L422-L459`,
-  ``timeInterpCoef_`` :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L945-L949`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L432-L469`,
+  ``timeInterpCoef_`` :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L970-L974`).
 * ``lastStep``: swap, empty New, reset the copy
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L520-L543`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L530-L553`).
 * 4 substeps: the fine dt is the coarse dt / 2² (``getMaxFinerLevelDt``,
-  :src:`src/amr/multiphysics_integrator.hpp#L507-L514`).
+  :src:`src/amr/multiphysics_integrator.hpp#L522-L529`).
 
 The tricks
 ----------
@@ -136,15 +136,15 @@ Three arrays, not one
 **Problem.** The pushed copy empties during the substeps: nothing refills the
 layer from outside, so it cannot give the border moments.
 **Fix.** Old and New give the moments (time interpolation); the copy gives
-the entrants (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L446-L456`).
+the entrants (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L456-L466`).
 
 New is split once per coarse step
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Problem.** Splitting is a SAMRAI refine :term:`schedule` across levels and
 :term:`MPI` ranks: too costly at every substep.
-**Fix.** Split once at ``firstStep`` (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L501`), then interpolate in time; α outside
-[0, 1] throws (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L427-L435`).
+**Fix.** Split once at ``firstStep`` (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L511`), then interpolate in time; α outside
+[0, 1] throws (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L437-L445`).
 
 Domain particles that leave the level are dropped
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -166,20 +166,20 @@ Regrid fills Old by splitting only
 
 **Problem.** A SAMRAI regrid schedule for Old caused occasional MPI failures.
 **Fix.** ``regrid`` uses a plain fill (``fillTransient``)
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L274-L288`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L284-L298`).
 :issue:`604` (levelGhostOld regrid failures).
 
 Restarts keep them
 ^^^^^^^^^^^^^^^^^^
 
 Old, New and the copy are written to restart files; patch ghosts are not
-(:src:`src/amr/data/particles/particles_data.hpp#L137-L140`).
+(:src:`src/amr/data/particles/particles_data.hpp#L138-L141`).
 
 A limit: fast particles
 ^^^^^^^^^^^^^^^^^^^^^^^
 
 The copy is filled once per coarse step
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L538-L540`), so
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L548-L550`), so
 a particle farther out than the layer cannot enter during that coarse step.
 Entry is complete only if particles move less than the layer width over 4 fine
 steps. Border moments are not affected (they come from Old and New).

@@ -63,18 +63,18 @@ The picture
 
 * **One layout per patch**, built on demand by ``layoutFromPatch`` from the SAMRAI patch
   box, mesh size and origin (dl = 1, origin = 0 for SAMRAI's temporary patches that have no
-  geometry) (:src:`src/amr/resources_manager/amr_utils.hpp#L177-L217`).
+  geometry) (:src:`src/amr/resources_manager/amr_utils.hpp#L178-L218`).
 * **Centering table per model**, a compile-time array indexed by the quantity's enum
   (``initLayoutCentering_``, :src:`src/core/data/grid/impl/yee/gridlayout_hybrid_yee.hpp#L52-L98`).
   MHD differs: ρ, ρv, P, Etot at cell centres
   (:src:`src/core/data/grid/impl/yee/gridlayout_mhd_yee.hpp#L60-L80`).
 * **Index tables** per centering and direction: first/last domain index, last ghost index;
-  the first ghost index is 0 (:src:`src/core/data/grid/gridlayout.hpp#L1131-L1238`).
+  the first ghost index is 0 (:src:`src/core/data/grid/gridlayout.hpp#L1123-L1230`).
 * **Loop boxes**: ``evalOnBox`` (domain), ``evalOnGhostBox``, ``evalOnShrinkedGhostBox``,
-  ``evalOnBiggerBox`` (:src:`src/core/data/grid/gridlayout.hpp#L973-L997`).
+  ``evalOnBiggerBox`` (:src:`src/core/data/grid/gridlayout.hpp#L964-L988`).
 * **Two index spaces**: local (array position, 0 = first ghost) and AMR (cell index on the
   level, shared by all its patches), ``localToAMR`` / ``AMRToLocal``
-  (:src:`src/core/data/grid/gridlayout.hpp#L582-L660`). Patch exchanges speak AMR,
+  (:src:`src/core/data/grid/gridlayout.hpp#L571-L649`). Patch exchanges speak AMR,
   numerical loops speak local.
 
 The tricks
@@ -85,24 +85,24 @@ Same number of ghosts for primal and dual
    offsets in every loop.
    **Fix.** Both get ``field_ghost_width`` ghosts, so they start at the same local index; only
    the end differs, ``start + N`` vs ``start + N − 1``
-   (``nDNbrGhosts``, :src:`src/core/data/grid/gridlayout.hpp#L533-L537`; ``dualOffset_``,
-   :src:`src/core/data/grid/gridlayout.hpp#L1087`).
+   (``nDNbrGhosts``, :src:`src/core/data/grid/gridlayout.hpp#L522-L526`; ``dualOffset_``,
+   :src:`src/core/data/grid/gridlayout.hpp#L1078`).
 
 Dual index i is half a cell after primal index i
    **Problem.** Derivatives and averages need a fixed neighbour convention.
    **Fix.** Position :math:`i\,\Delta x` (primal), :math:`(i+\tfrac12)\Delta x` (dual), from
-   the AMR index (``fieldNodeCoordinates``, :src:`src/core/data/grid/gridlayout.hpp#L450-L476`).
+   the AMR index (``fieldNodeCoordinates``, :src:`src/core/data/grid/gridlayout.hpp#L439-L465`).
    So primal → dual uses :math:`i, i+1`; dual → primal uses :math:`i-1, i`
-   (``Partial``, :src:`src/core/numerics/differential_operators.hpp#L47-L82`).
+   (``Partial``, :src:`src/core/numerics/differential_operators.hpp#L48-L83`).
 
 Averaging stencils derived from centerings
    **Problem.** 58 hand-written averaging tables, one per pair of quantities.
    **Fix.** ``GridLayout::project<Source, Destination>`` builds the stencil at compile time:
    two-point average in each direction where the centerings differ, product across
    directions (default order 2; the machinery also has orders 4 and 6)
-   (``recenteringStencil``, :src:`src/core/data/grid/gridlayoutdefs.hpp#L259-L275`).
+   (``recenteringStencil``, :src:`src/core/data/grid/gridlayoutdefs.hpp#L260-L276`).
    Debug builds check the field's centering
-   (:src:`src/core/data/grid/gridlayout.hpp#L662-L672`). :pr:`1499` (stencils derived from
+   (:src:`src/core/data/grid/gridlayout.hpp#L651-L664`). :pr:`1499` (stencils derived from
    centerings), :pr:`1495` (centering lookup table).
 
 Ghost width from the numerics
@@ -110,7 +110,7 @@ Ghost width from the numerics
    **Fix.** Hybrid: 2, 4, 4 for interpolation order 1, 2, 3
    (:src:`src/core/models/options/hybrid_options.hpp#L24-L25`). MHD: reconstruction width
    + 1, rounded up to even, i.e. 2 (``Constant``) or 4
-   (:src:`src/core/utilities/ghost_width_calculator.hpp#L47-L68`).
+   (:src:`src/core/utilities/ghost_width_calculator.hpp#L48-L68`).
 
 Reading a field at another centering, outside solvers
    **Problem.** Diagnostics and tagging want every field at one place, without a copy.

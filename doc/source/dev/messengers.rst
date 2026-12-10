@@ -37,9 +37,9 @@ Which messenger
 
 * One object per model pair, shared by all levels using it; level 0 uses
   (its model, its model) (``registerMessengers_``,
-  :src:`src/amr/multiphysics_integrator.hpp#L985-L1026`).
+  :src:`src/amr/multiphysics_integrator.hpp#L1000-L1041`).
 * Created once at setup by the ``Simulator`` (``registerAndSetupMessengers``,
-  :src:`src/simulator/simulator.hpp#L332`).
+  :src:`src/simulator/simulator.hpp#L341`).
 
 
 What a schedule is
@@ -82,9 +82,9 @@ patches, on every MPI :term:`rank`.
 The kinds of transfer
 ---------------------
 
-``RefinerType`` (:src:`src/amr/messengers/refiner.hpp#L20-L32`) decides how a
-schedule is built (``makeSchedule_``, :src:`src/amr/messengers/refiner.hpp#L71-L178`; the
-border sums in ``BorderSumRefiner``, :src:`src/amr/messengers/refiner.hpp#L380-L462`):
+``RefinerType`` (:src:`src/amr/messengers/refiner.hpp#L21-L33`) decides how a
+schedule is built (``makeSchedule_``, :src:`src/amr/messengers/refiner.hpp#L72-L179`; the
+border sums in ``BorderSumRefiner``, :src:`src/amr/messengers/refiner.hpp#L381-L463`):
 
 .. list-table::
    :header-rows: 1
@@ -143,20 +143,20 @@ When schedules are built
    * - same-level
      - patch ghosts, moment sums, particle exchange
      - when level L is created; rebuilt if L was replaced
-       (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L657-L700`)
+       (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L667-L710`)
    * - inter-level
      - B and E ghosts, level ghost particles (New), coarsening, reflux
      - in ``onHierarchyChanged``; rebuilt if any level 0..L was replaced
-       (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L704-L723`)
+       (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L714-L733`)
    * - init-only
      - filling a new level
      - at fill time, then dropped (``fillTransient``,
-       :src:`src/amr/messengers/refiner.hpp#L192-L202`)
+       :src:`src/amr/messengers/refiner.hpp#L193-L203`)
 
 Calls: ``registerLevel`` / ``onHierarchyChanged``
 (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L210-L246`),
 from ``initializeLevelData`` (:src:`src/amr/multiphysics_integrator.hpp#L350-L353`)
-and ``resetHierarchyConfiguration`` (:src:`src/amr/multiphysics_integrator.hpp#L369-L399`).
+and ``resetHierarchyConfiguration`` (:src:`src/amr/multiphysics_integrator.hpp#L369-L414`).
 
 
 The tricks
@@ -171,8 +171,8 @@ Rebuilt exactly when their levels change
 **Fix.** Each schedule set records the levels it was built on (weak
 pointers); ``onHierarchyChanged`` runs for every level and rebuilds only stale
 sets (``builtOnCurrentLevels_``,
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L726-L745`;
-:src:`src/amr/multiphysics_integrator.hpp#L392-L397`). :pr:`1419`
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L736-L755`;
+:src:`src/amr/multiphysics_integrator.hpp#L399-L404`). :pr:`1419`
 
 Level 0 ghost refiners are same-level
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -182,7 +182,7 @@ coarser level.
 
 **Fix.** On the root level they are registered as same-level schedules: copy
 plus boundary conditions
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L685-L690`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L695-L700`).
 
 Init schedules read only the coarser level
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -190,9 +190,9 @@ Init schedules read only the coarser level
 **Problem.** A new level has no data to copy from its neighbours.
 
 **Fix.** ``InitField`` uses no same-level source (``nullptr``)
-(:src:`src/amr/messengers/refiner.hpp#L117-L126`); new particles go in cells
+(:src:`src/amr/messengers/refiner.hpp#L118-L127`); new particles go in cells
 only, never in ghosts, so ghosts stay exact copies of neighbours
-(:src:`src/amr/messengers/refiner.hpp#L130-L143`).
+(:src:`src/amr/messengers/refiner.hpp#L131-L144`).
 
 Ghosts after init and regrid
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -202,7 +202,7 @@ which can be ahead of a level created mid-step.
 
 **Fix (MHD only).** ``fillGhostsAtInitTime_`` / ``refillGhostsAtInitTime_``
 refill them with time interpolation
-(:src:`src/amr/messengers/mhd_messenger.hpp#L462-L489`). The hybrid messenger
+(:src:`src/amr/messengers/mhd_messenger.hpp#L472-L499`). The hybrid messenger
 has no such refill; its ghosts are next filled in the first sub-step. :pr:`1494`
 
 

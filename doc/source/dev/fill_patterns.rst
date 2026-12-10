@@ -67,8 +67,8 @@ may write. Look at node 8: only the init/regrid and moment-sum patterns touch it
   (:src:`src/amr/data/field/field_variable_fill_pattern.hpp#L140-L153`).
 * Registrations: hybrid
   :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L161-L203`,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L853-L904`;
-  MHD E :src:`src/amr/messengers/mhd_messenger.hpp#L518-L531`.
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L878-L929`;
+  MHD E :src:`src/amr/messengers/mhd_messenger.hpp#L528-L541`.
 
 
 Overlapping patches: one owner per cell
@@ -93,10 +93,10 @@ Look at the hatched cells: both patches hold them; only id 1 keeps particles the
 
 * Overlaps come from SAMRAI growing tiny boxes along periodic directions
   (PHARE turns the growth off elsewhere,
-  :src:`src/amr/wrappers/hierarchy.hpp#L356-L361`).
+  :src:`src/amr/wrappers/hierarchy.hpp#L357-L362`).
 * Owner = smallest ``GlobalId``; each patch finds its non-owned cells locally,
   no communication; periodic copies carry their patch's id
-  (``makeNonOwnedBoxes``, :src:`src/amr/resources_manager/amr_utils.hpp#L252-L288`).
+  (``makeNonOwnedBoxes``, :src:`src/amr/resources_manager/amr_utils.hpp#L253-L289`).
 * The hybrid solver builds these boxes once per level
   (``SolverPPC::make_boxes``, :src:`src/amr/solvers/solver_ppc.hpp#L158-L171`)
   and keeps domain particles only in owned cells (:doc:`/dev/grabbing_particles`).
@@ -119,7 +119,7 @@ in ``calculateOverlap`` via the field geometry for copies
 ``computeFillBoxesOverlap`` for refined values
 (:src:`src/amr/data/field/field_variable_fill_pattern.hpp#L155-L194`). New
 levels use ``true``, since they have no values yet
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L856-L857`,
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L881-L882`,
 :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L182-L183`).
 
 The setting is a type, not a value

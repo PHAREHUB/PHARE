@@ -62,12 +62,12 @@ Deposit, then sum over patch borders
   (``ParticleToMesh``, :src:`src/core/numerics/interpolator/interpolator.hpp#L284-L509`).
 * **Level ghosts**: near a refined level's border, each patch adds Old × (1−α) and
   New × α of the level ghost particles it owns
-  (:src:`src/amr/solvers/solver_ppc.hpp#L619-L623`, :doc:`/dev/level_ghost_particles`).
+  (:src:`src/amr/solvers/solver_ppc.hpp#L621-L625`, :doc:`/dev/level_ghost_particles`).
 * **Sum** over patch borders, per population: add the neighbours' values on the
   overlap of the two ghost boxes, in place, in the same order on every patch
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L396-L409`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L406-L419`).
 * **Totals**: ρ = Σ q·n, V = Σ m·F / Σ m·n, charge flux Σ q·F
-  (:src:`src/core/data/ions/ions.hpp#L85-L179`).
+  (:src:`src/core/data/ions/ions.hpp#L86-L180`).
 
 This runs after each of the two pushes of a step (:doc:`/dev/ppc_order`).
 
@@ -80,11 +80,11 @@ Store the contributions, then add them
 **Problem.** Adding in place, B would add A's value that already holds B's part.
 **Fix.** The schedule's transactions store each neighbour's contribution instead
 of adding it; once it has run, they are added in place, in the same order on
-every patch (comment at :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L394-L395`,
+every patch (comment at :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L404-L405`,
 ``field_border_sum.hpp``).
 Overlap = the two ghost boxes' intersection: ``FieldGhostInterpOverlapFillPattern``
 for density, ``TensorFieldGhostInterpOverlapFillPattern`` for flux
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L892-L903`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L917-L928`).
 
 Leavers are deposited by the patch they leave
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -105,7 +105,7 @@ Time weights only for Old and New
 
 Only the Old and New level ghost arrays are deposited with 1−α and α
 (``fillIonPopMomentGhosts``,
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L422-L459`);
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L432-L469`);
 every other deposit uses weight 1, including pushable level ghosts that enter
 the domain in push 1.
 
@@ -116,7 +116,7 @@ Level ghosts before the sum
 two copies of a border node different.
 **Fix.** Each patch deposits only the level ghosts it owns, before the sum; the sum then
 gives every copy the same total
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L412-L421`). :pr:`1583`.
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L422-L431`). :pr:`1583`.
 
 Go deeper
 ---------
