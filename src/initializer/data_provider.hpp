@@ -28,6 +28,16 @@ Enum get_value(Dict<Types...> const& dict, std::string const& path, Enum const d
     return static_cast<Enum>(
         get_value(dict, detail::split_string(path, delimiter), static_cast<int>(default_value)));
 }
+
+//! the value at `path`, or nullopt when a node of the path is absent
+template<typename T, typename... Types>
+std::optional<T> get_optional(Dict<Types...> const& dict, std::string const& path,
+                              char delimiter = '/')
+{
+    if (auto leaf = get(detail::split_string(path, delimiter), 0, dict))
+        return leaf->template to<T>();
+    return std::nullopt;
+}
 } // namespace cppdict
 
 

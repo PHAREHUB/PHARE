@@ -37,6 +37,15 @@ refinement_boxes = {"L0": {"B0": Box2D(10, 29)}, "L1": {"B0": Box2D(21, 58)}}
 y_boundaries = {"ylower": {"type": "reflective"}, "yupper": {"type": "open"}}
 
 
+# the periodic domain and the one closed along y without limiter, and the periodic one with the
+# refinement limiter
+CASES = [
+    {},
+    {"domain_boundaries": y_boundaries},
+    {"refinement_limiter": "mc_gate"},
+]
+
+
 def config(simulation, **kwargs):
     sim = simulation(
         time_step=time_step,
@@ -103,7 +112,7 @@ class MHDSharedFacesTest(SimulatorTest):
         super().tearDown()
         ph.global_vars.sim = None
 
-    @data({}, {"domain_boundaries": y_boundaries})
+    @data(*CASES)
     def test_shared_B_values_agree(self, kwargs):
         sim = config(self.simulation, **kwargs)
         diag_dir = sim.diag_options["options"]["dir"]
@@ -128,6 +137,10 @@ class MHDSharedFacesTest(SimulatorTest):
                         )
                         for pd, offset in zip((pd0, pd1), offsets)
                     ]
+                    # matching NaNs would compare equal
+                    self.assertTrue(
+                        np.isfinite(values[0]).all(), f"level {ilvl} at t={time} on {box}"
+                    )
                     np.testing.assert_array_equal(
                         *values, err_msg=f"level {ilvl} at t={time} on {box}"
                     )
