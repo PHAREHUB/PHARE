@@ -113,7 +113,8 @@ domain_boundaries = {
   foot of the ghost cell and $\vb{v}^*$ the velocity of the mirror cell: half way, on the wall, the
   plasma moves with the wall;
 - the magnetic field in the ghost cells is extrapolated by the divergence-free transverse Neumann
-  condition;
+  condition, its tangential components reflected oddly about their value on the wall (extrapolated
+  from the first two interior cells) instead of copied;
 - the tangential electric field on the wall is the ideal one,
 
 $$

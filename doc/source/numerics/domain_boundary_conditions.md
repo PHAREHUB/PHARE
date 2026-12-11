@@ -208,6 +208,18 @@ Eq. {eq}`eq:numerics_bc_divergence_free_normal_b` cell by cell from the boundary
 ghost value of $B_n$ is computed from the one just set closer to the domain, so that the discrete
 divergence of $\vb{B}$ vanishes in every ghost cell. The value of $B_n$ on $\Gamma$ is left unchanged.
 
+On a line-tied wall the tangential ghosts are not copied but reflected oddly about the wall value
+extrapolated from the first two interior cells, $\vb{B}_{t,\Gamma} = (3 \vb{B}_{t,0} - \vb{B}_{t,1}) / 2$:
+
+$$
+\vb{B}_t(\vb{x}_G) = 2 \vb{B}_{t,\Gamma} - \vb{B}_t(\vb{x}_G^*)
+$$
+
+The reconstructed tangential field is then continuous across the wall and equal to
+$\vb{B}_{t,\Gamma}$ there, as the no-slip velocity ghost reconstructs to the wall velocity. A copied
+ghost would put the tangential field of the first cell centre on the wall and hide the magnetic
+tension built between the wall and that centre, which is what holds the twisted field lines.
+
 #### With an external field
 
 In MHD the magnetic field is split into an external field $\vb{B}_\text{ext}$ and the evolved
