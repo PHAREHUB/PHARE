@@ -6,6 +6,7 @@
 #include "core/numerics/riemann_solvers/mhd_speeds.hpp"
 
 #include <cstdlib>
+#include <stdexcept>
 #include <type_traits>
 
 namespace PHARE::core
@@ -15,13 +16,19 @@ namespace PHARE::core
 class HLLD
 {
 public:
-    HLLD(double const gamma)
+    // HLLD resolves the wave fan exactly: it cannot widen it to the whistler speed, which
+    // fourth-order Hall runs need (see Godunov)
+    HLLD(double const gamma, bool const upwindWhistler)
         : gamma_{gamma}
     {
+        if (upwindWhistler)
+            throw std::runtime_error(
+                "HLLD cannot carry the upwind whistler speed: use Rusanov or HLL for "
+                "fourth-order Hall runs");
     }
 
     template<auto direction>
-    auto solve(auto& uL, auto& uR, auto const& fL, auto const& fR)
+    auto solve(auto& uL, auto& uR, auto const& fL, auto const& fR, double const /*invMesh*/)
     {
         auto hlld_speeds = hlld_speeds_<direction>(uL, uR);
 

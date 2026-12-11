@@ -55,9 +55,12 @@ struct GodunovInfo
 {
     double const gamma;
 
+    bool const hall;
+
     GodunovInfo static FROM(initializer::PHAREDict const& dict)
     {
-        return {dict["heat_capacity_ratio"].template to<double>()};
+        return {dict["heat_capacity_ratio"].template to<double>(),
+                cppdict::get_value(dict, "hall", false)};
     }
 };
 
@@ -83,10 +86,14 @@ public:
     static_assert(GridLayout::options.field_ghost_width >= Reconstruction_t::nghosts,
                   "MHD ghost width too small for the reconstruction stencil");
 
+    // Fourth-order Hall runs damp the dispersive branch with the upwind whistler speed in the
+    // wave fan: they accept no hyper-resistivity, a second-order term. Its dissipation scales
+    // with the interface jump, so it follows the scheme's order. Second order keeps
+    // hyper-resistivity as the Hall damping and runs without the fan.
     explicit Godunov(GodunovInfo const& info, GridLayout const& layout)
         : layout_{layout}
         , equations_{info.gamma}
-        , riemann_{info.gamma}
+        , riemann_{info.gamma, info.hall && Reconstructor_t::pointValues}
     {
     }
 
@@ -113,7 +120,8 @@ public:
                     });
 
                     fluxes.template get_dir<direction>({indices...})
-                        = riemann_.template solve<direction>(uL, uR, fL, fR);
+                        = riemann_.template solve<direction>(uL, uR, fL, fR,
+                                                             layout_.inverseMeshSize(direction));
 
                     ct_state.template save<direction>(riemann_.vt, riemann_.uct_coefs,
                                                       {indices...});
