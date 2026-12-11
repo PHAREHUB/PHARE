@@ -29,6 +29,13 @@ environment variables so the same script serves the baseline, the tests and the 
   QSL_NDUMPS       number of outputs (default 5)
   QSL_DIAG_ETOT    1: also write the evolved energy Etot1 (default 0)
   QSL_DIR          output directory
+  QSL_RESTART_EVERY     write a restart file every this much simulated time (default 0: never)
+  QSL_RESTART_WALLCLOCK also write one after this many wall-clock hours (default 0: never), to
+                        end a job that will hit its time limit on a restart file
+  QSL_RESTART_KEEP      keep only the latest restart files, this many (default 0: keep all)
+  QSL_RESTART_DIR       restart directory (default restarts). When restarting is on and it holds
+                        a restart file, the run resumes from the latest one and writes its outputs
+                        to QSL_DIR_from<time>, so that the outputs already written are left untouched
 """
 
 import os
@@ -40,6 +47,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pyphare.pharein as ph
+from pyphare.pharein import restarts
 from pyphare.simulator.simulator import Simulator, startMPI
 
 import qsl_field as qf
@@ -69,6 +77,10 @@ tag_b_threshold = float(os.environ.get("QSL_TAG_B_THRESHOLD", 0.12))
 eta = float(os.environ.get("QSL_ETA", 0.0))
 floor_fraction = float(os.environ.get("QSL_PRESSURE_FLOOR", 0.0))
 use_potential = os.environ.get("QSL_POTENTIAL", "1") == "1"
+restart_every = float(os.environ.get("QSL_RESTART_EVERY", 0.0))
+restart_wallclock_hours = float(os.environ.get("QSL_RESTART_WALLCLOCK", 0.0))
+restart_keep = int(os.environ.get("QSL_RESTART_KEEP", 0))
+restart_dir = os.environ.get("QSL_RESTART_DIR", "restarts")
 
 sources = qf.SOURCES[angle]
 gamma = float(os.environ.get("QSL_GAMMA", 5.0 / 3.0))
@@ -174,7 +186,40 @@ def refinement():
     )
 
 
-def config():
+def writes_restarts():
+    return restart_every > 0 or restart_wallclock_hours > 0
+
+
+def resume_time():
+    """Time of the latest restart file to resume from, None for a fresh start."""
+    if not writes_restarts():
+        return None
+    return restarts.find_latest_time_from_restarts({"dir": restart_dir})
+
+
+def restart_options(resumed_at):
+    if not writes_restarts():
+        return None
+    options = {"dir": restart_dir, "mode": "overwrite"}
+    if restart_every > 0:
+        start = resumed_at or 0.0
+        times = np.arange(restart_every, final_time + 0.5 * restart_every, restart_every)
+        options["timestamps"] = times[(times > start) & (times <= final_time)]
+    if restart_wallclock_hours > 0:
+        options["elapsed_timestamps"] = [restart_wallclock_hours * 3600.0]
+    if restart_keep > 0:
+        options["keep_last"] = restart_keep
+    if resumed_at is not None:
+        options["restart_time"] = resumed_at
+    return options
+
+
+def output_dir(resumed_at):
+    """A resumed run writes beside the first outputs, never into them."""
+    return diag_dir if resumed_at is None else f"{diag_dir}_from{resumed_at:g}"
+
+
+def config(resumed_at=None):
     timestamps = np.linspace(0, final_time, ndumps + 1)
     sim = ph.Simulation(
         time_step={"mode": "adaptive", "cfl_wave": cfl},
@@ -187,8 +232,9 @@ def config():
         resistivity=0.0,
         diag_options={
             "format": "phareh5",
-            "options": {"dir": diag_dir, "mode": "overwrite"},
+            "options": {"dir": output_dir(resumed_at), "mode": "overwrite"},
         },
+        restart_options=restart_options(resumed_at),
         strict=True,
         eta=eta,
         nu=0.0,
@@ -237,4 +283,7 @@ if __name__ == "__main__":
         f"QSL {angle} deg: cells {cells}, dl {dl0}, beta_HFT {beta_hft}, p0 {p0:.4g}, "
         f"|b|_HFT {b_hft:.3f}, walls {walls}, final time {final_time}"
     )
-    Simulator(config()).run().reset()
+    resumed_at = resume_time()
+    if resumed_at is not None:
+        print(f"resuming from the restart file at t = {resumed_at:g}, outputs in {output_dir(resumed_at)}")
+    Simulator(config(resumed_at)).run().reset()
