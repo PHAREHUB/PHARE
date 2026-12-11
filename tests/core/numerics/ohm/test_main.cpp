@@ -3,6 +3,7 @@
 #include "simulator/simulator_def.hpp"
 
 #include "core/numerics/ohm/ohm.hpp"
+#include "core/numerics/interpolator/interpolator.hpp"
 #include "core/numerics/pressure_term/pressure_term.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
 
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <random>
 #include <variant>
 
 using namespace PHARE::core;
@@ -605,6 +607,8 @@ struct OhmWorkTest : public ::testing::Test
     using Grid_t  = Grid<NdArrayVector<dim>, HybridQuantity::Scalar>;
     using Ohm_t   = Ohm<GridYee>;
     using Scalar  = HybridQuantity::Scalar;
+    using Electromag_t
+        = PHARE::core::PHARE_Types<PHARE::SimOpts{dim, interp}>::Hybrid::Electromag_t;
 
     GridYee layout = NDlayout<dim, interp>::create();
     std::array<int, dim> const period
@@ -617,9 +621,10 @@ struct OhmWorkTest : public ::testing::Test
     UsableVecField<dim> F{"F", layout, HybridQuantity::Vector::V};
     UsableVecField<dim> Ji{"Ji", layout, HybridQuantity::Vector::J};
     UsableVecField<dim> Ge{"Ge", layout, HybridQuantity::Vector::J}; // Ji - J, Ohm's input
-    UsableVecField<dim> B{"B", layout, HybridQuantity::Vector::B};
+    // named as Electromag_t{"EM"} names its own, so they can be set on one for the gather
+    UsableVecField<dim> B{"EM_B", layout, HybridQuantity::Vector::B};
     UsableVecField<dim> J{"J", layout, HybridQuantity::Vector::J};
-    UsableVecField<dim> E{"E", layout, HybridQuantity::Vector::E};
+    UsableVecField<dim> E{"EM_E", layout, HybridQuantity::Vector::E};
     UsableVecField<dim> pressureTerm{"pressureTerm", layout, HybridQuantity::Vector::E};
 
     // uniform in [-1, 1), periodic in the AMR index (splitmix64 of the wrapped index)
@@ -694,6 +699,73 @@ struct OhmWorkTest : public ::testing::Test
         return {sum, scale};
     }
 
+    // E from Ohm's law with its ideal term only: no resistivity, zero pressure term
+    void computeIdealE()
+    {
+        PHARE::initializer::PHAREDict dict;
+        dict["resistivity"]       = 0.0;
+        dict["hyper_resistivity"] = 0.0;
+        Ohm_t{OhmInfo::FROM(dict), layout}(n, Ge, pressureTerm, B, J, E);
+    }
+
+    // a cold plasma drifting at v, with no total current: Ohm's electron flux is then the ion
+    // flux, v n averaged to each E node, as Ions::computeChargeFluxOnENodes builds it from the
+    // moment-node flux n v
+    void setElectronFluxOfAUniformDrift(std::array<double, 3> const& v)
+    {
+        auto onEnode = [&]<auto Ec>(std::uint8_t const c, auto const& i) {
+            Ge[c](i) = v[c] * GridYee::template project<Scalar::rho, Ec>(n, i);
+        };
+        // a dual node j averages the primal nodes j and j + 1, which exist for every j
+        layout.evalOnGhostBox(Ge[0], [&](auto const&... ijk) {
+            onEnode.template operator()<Scalar::Ex>(0, MeshIndex<dim>{ijk...});
+        });
+        layout.evalOnGhostBox(Ge[1], [&](auto const&... ijk) {
+            onEnode.template operator()<Scalar::Ey>(1, MeshIndex<dim>{ijk...});
+        });
+        layout.evalOnGhostBox(Ge[2], [&](auto const&... ijk) {
+            onEnode.template operator()<Scalar::Ez>(2, MeshIndex<dim>{ijk...});
+        });
+    }
+
+    // the largest |E + v x B| on particles moving at v, E and B gathered by the production
+    // interpolator, over |v| |B| at that particle. Particles stay `margin` cells inside the
+    // domain, where Ohm's law has set E
+    double largestForceOnDriftingParticles(std::array<double, 3> const& v)
+    {
+        Electromag_t em{"EM"};
+        E.set_on(em.E);
+        B.set_on(em.B);
+        Interpolator<dim, interp> gather;
+
+        int constexpr margin = 4;
+        std::mt19937_64 rng{2024};
+        std::uniform_real_distribution<double> unit{0., 1.};
+        double largest = 0.;
+        for (int count = 0; count < 2000; ++count)
+        {
+            Particle<dim> part;
+            part.v = v;
+            for (std::size_t d = 0; d < dim; ++d)
+            {
+                std::uniform_int_distribution<int> cell{margin, period[d] - 1 - margin};
+                part.iCell[d] = cell(rng);
+                part.delta[d] = unit(rng);
+            }
+            auto const [pE, pB] = gather(part, em, layout);
+            auto const vxB = std::array{v[1] * pB[2] - v[2] * pB[1], v[2] * pB[0] - v[0] * pB[2],
+                                        v[0] * pB[1] - v[1] * pB[0]};
+            largest        = std::max(largest, norm(pE[0] + vxB[0], pE[1] + vxB[1], pE[2] + vxB[2])
+                                                   / (norm(v[0], v[1], v[2]) * norm(pB[0], pB[1], pB[2])));
+        }
+        return largest;
+    }
+
+    static double norm(double const x, double const y, double const z)
+    {
+        return std::sqrt(x * x + y * y + z * z);
+    }
+
     // the former ideal term: Ve = (F - Proj(J)) / n on the moment nodes, then Ve and B averaged
     // separately to each E node and multiplied there
     void formerIdealTerm()
@@ -745,20 +817,11 @@ TYPED_TEST_SUITE(OhmWorkTest, OhmWorkTupleInfos);
 
 TYPED_TEST(OhmWorkTest, ThatTheIdealTermDoesNoWorkOnTheElectrons)
 {
-    using Ohm_t     = TestFixture::Ohm_t;
-    auto const dict = [] {
-        PHARE::initializer::PHAREDict dict;
-        dict["resistivity"]       = 0.0;
-        dict["hyper_resistivity"] = 0.0;
-        return dict;
-    }();
-
     for (auto const c : {Component::X, Component::Y, Component::Z})
         this->layout.evalOnGhostBox(this->Ge(c), [&](auto const&... ijk) {
             this->Ge(c)(ijk...) = this->Ji(c)(ijk...) - this->J(c)(ijk...);
         });
-    Ohm_t{OhmInfo::FROM(dict), this->layout}(this->n, this->Ge, this->pressureTerm, this->B,
-                                             this->J, this->E);
+    this->computeIdealE();
     auto const [sum, scale] = this->work();
     EXPECT_GT(scale, 0.);
     EXPECT_LT(std::abs(sum), 1e-13 * scale) << "relative work " << sum / scale;
@@ -772,6 +835,22 @@ TYPED_TEST(OhmWorkTest, ThatTheFormerIdealTermDoesWork)
     auto const [sum, scale] = this->work();
     EXPECT_GT(std::abs(sum), 1e-6 * scale) << "relative work " << sum / scale;
     std::cout << "former ideal term, relative work " << sum / scale << "\n";
+}
+
+
+// A cold plasma drifting at a uniform v, in any B and any n > 0: Ohm's ideal term makes E = -v x B
+// on the grid, and every particle moving at v must then feel no force, E + v x B = 0, with E and
+// B read by the production gather. It holds only if B is gathered with E's weights (both
+// averaged to the moment nodes): with B's own dual weights the force is (k dx)^2/8 to (k dx)^2/4 of
+// v x B wherever B curves.
+TYPED_TEST(OhmWorkTest, ThatAUniformDriftFeelsNoForceAtTheParticles)
+{
+    std::array<double, 3> const v{0.7, -0.4, 0.5};
+    this->setElectronFluxOfAUniformDrift(v);
+    this->computeIdealE();
+    auto const largestForce = this->largestForceOnDriftingParticles(v);
+    EXPECT_LT(largestForce, 1e-12) << "largest |E + v x B| / |v||B| " << largestForce;
+    std::cout << "uniform drift, largest |E + v x B| / |v||B| " << largestForce << "\n";
 }
 
 
