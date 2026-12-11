@@ -10,12 +10,13 @@
 
 // frozen copy of the MeshToParticle/ParticleToMesh field access before stride based access
 //  and the fused __restrict deposit, as a baseline for the production Interpolator
-//  index and weight computation is the production one (Interpolator::indexAndWeights_)
+//  index and weight computation is the production one (Interpolator::computeGatherWeights_)
 
 namespace PHARE::core::bench::previous
 {
 
-// a field index computed per stencil point
+// a field index computed per stencil point; each direction has its own stencil size (the
+// gather's averaged directions have one more node than its primal ones)
 
 template<std::size_t dim>
 class MeshToParticle
@@ -34,14 +35,12 @@ public:
         auto const& [yStartIndex, yWeights]
             = start_index_and_weights_for_qty<1, GridLayout, quantity>(indexWeights);
 
-        auto const& order_size = xWeights.size();
-
         double fieldAtParticle = 0.;
 
-        for (auto ix = 0u; ix < order_size; ++ix)
+        for (auto ix = 0u; ix < xWeights.size(); ++ix)
         {
             double Yinterp = 0.;
-            for (auto iy = 0u; iy < order_size; ++iy)
+            for (auto iy = 0u; iy < yWeights.size(); ++iy)
             {
                 Yinterp += field(xStartIndex + ix, yStartIndex + iy) * yWeights[iy];
             }
@@ -66,16 +65,14 @@ public:
         auto const& [zStartIndex, zWeights]
             = start_index_and_weights_for_qty<2, GridLayout, quantity>(indexWeights);
 
-        auto const& order_size = xWeights.size();
-
         double fieldAtParticle = 0.;
-        for (auto ix = 0u; ix < order_size; ++ix)
+        for (auto ix = 0u; ix < xWeights.size(); ++ix)
         {
             double Yinterp = 0.;
-            for (auto iy = 0u; iy < order_size; ++iy)
+            for (auto iy = 0u; iy < yWeights.size(); ++iy)
             {
                 double Zinterp = 0.;
-                for (auto iz = 0u; iz < order_size; ++iz)
+                for (auto iz = 0u; iz < zWeights.size(); ++iz)
                 {
                     Zinterp += field(xStartIndex + ix, yStartIndex + iy, zStartIndex + iz)
                                * zWeights[iz];
@@ -162,8 +159,6 @@ template<std::size_t dim, std::size_t interpOrder>
 class Interpolator : public core::Interpolator<dim, interpOrder>
 {
     using Super = core::Interpolator<dim, interpOrder>;
-    using Super::dual_startIndex_;
-    using Super::dual_weights_;
     using Super::primal_startIndex_;
     using Super::primal_weights_;
 
@@ -174,13 +169,8 @@ public:
         using E_B_tuple = std::tuple<std::array<double, 3>, std::array<double, 3>>;
         using Scalar    = HybridQuantity::Scalar;
 
-        auto& iCell = currPart.iCell;
-        auto& delta = currPart.delta;
-        this->template indexAndWeights_<QtyCentering, QtyCentering::dual>(layout, iCell, delta);
-        this->template indexAndWeights_<QtyCentering, QtyCentering::primal>(layout, iCell, delta);
-
-        auto indexWeights = std::forward_as_tuple(dual_startIndex_, dual_weights_,
-                                                  primal_startIndex_, primal_weights_);
+        this->computeGatherWeights_(layout, currPart.iCell, currPart.delta);
+        auto const indexWeights = this->gatherIndexWeights_();
 
         E_B_tuple particle_EB;
         auto& [pE, pB]        = particle_EB;
@@ -210,8 +200,7 @@ public:
 
         for (auto currPart = particleRange.begin(); currPart != particleRange.end(); ++currPart)
         {
-            this->template indexAndWeights_<QtyCentering, QtyCentering::primal>(
-                layout, currPart->iCell, currPart->delta);
+            this->primalIndexAndWeights_(layout, currPart->iCell, currPart->delta);
 
             particleToMesh_(
                 particleDensity, *currPart, [](auto const& part) { return 1.; }, startIndex_,
