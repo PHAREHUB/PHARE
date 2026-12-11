@@ -428,9 +428,6 @@ void Simulator<opts>::setup(PHARE::initializer::PHAREDict const& dict)
         // hyper-resistivity is a second-order term that caps the scheme at second order
         if (cppdict::get_value(dict, "simulation/algo/fv_method/hyper_resistivity", 0.) > 0.)
             throw std::runtime_error("fourth-order MHD does not accept hyper-resistivity (nu > 0)");
-        // the Hall field on the Yee edges is a second-order term
-        if (cppdict::get_value(dict, "simulation/algo/fv_method/hall", false))
-            throw std::runtime_error("fourth-order MHD does not support the Hall term yet");
     }
 
     // we would need a different restart manager for mhd and hybrid if both models are used

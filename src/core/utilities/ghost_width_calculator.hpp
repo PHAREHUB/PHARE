@@ -50,10 +50,12 @@ constexpr std::uint32_t nbrGhostsFromInterpOrder()
  *
  * Ghost cells are needed for:
  * - Reconstruction stencil width
- * - At fourth order, three more layers: point-value conversion (1), split Ampere (1), and the
- *   current (1), which the point-value fluxes and EMF read beyond the domain. The edge averaging
- *   of the EMF needs none: it averages each component along its own edge direction only, and CT
- *   evaluates the EMF one layer further along that axis alone
+ * - At fourth order, three more layers: point-value conversion (1) and two for the current,
+ *   which the point-value fluxes and EMF read beyond the domain. The split Ampere current (eta J)
+ *   needs them, and so does the Hall field (HallFacePairO4): its J~ = Yee curl(M B) reads the face
+ *   averages of B down to the last ghost layer, with no slack. The edge averaging of the EMF
+ *   needs none: it averages each component along its own edge direction only, and CT evaluates
+ *   the EMF one layer further along that axis alone
  * - Rounded to even so the ghost box stays a whole-coarse-cell union (lower even / upper odd) at
  *   refinement ratio 2 — the invariant the magnetic touch-up's fill-box round-out clips
  *   against (see coarse_cell_round_out.hpp and

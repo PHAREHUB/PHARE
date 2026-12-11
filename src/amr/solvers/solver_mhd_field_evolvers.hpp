@@ -166,6 +166,18 @@ public:
         }
     }
 
+    // fourth order: mhd_state holds point values, average_state the averages (see core_type)
+    void operator()(auto& non_ideal_electric_state, auto& mhd_state, auto& average_state)
+    {
+        auto& rm = *model.resourcesManager;
+        for (auto& patch : rm.enumerate(level, non_ideal_electric_state, mhd_state, average_state))
+        {
+            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+            core_type{info, layout, pointValues}(non_ideal_electric_state, mhd_state,
+                                                 average_state);
+        }
+    }
+
     level_t& level;
     Model& model;
     info_type const& info;

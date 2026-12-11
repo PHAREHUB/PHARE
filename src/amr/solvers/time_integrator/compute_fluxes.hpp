@@ -58,8 +58,13 @@ public:
             model, state, level, newTime, gamma_, nonIdealInfo_.isNonIdeal);
 
         if (nonIdealInfo_.isNonIdeal)
-            NonIdealElectricField_t{level, model, nonIdealInfo_,
-                                    pointValues}(non_ideal_electric_state_, numericalState);
+        {
+            NonIdealElectricField_t nonIdeal{level, model, nonIdealInfo_, pointValues};
+            if constexpr (pointValues)
+                nonIdeal(non_ideal_electric_state_, numericalState, state);
+            else
+                nonIdeal(non_ideal_electric_state_, numericalState);
+        }
 
         FVMethod_t{level, model, fVMethodInfo_}(ct_, non_ideal_electric_state_, numericalState,
                                                 fluxes);
@@ -93,7 +98,8 @@ private:
 
     PointValueApproximation approximation_{};
     core::UpwindConstrainedTransportState<VecField> ct_{};
-    core::NonIdealElectricFieldState<VecField> non_ideal_electric_state_{nonIdealInfo_.isNonIdeal};
+    core::NonIdealElectricFieldState<VecField> non_ideal_electric_state_{
+        nonIdealInfo_.isNonIdeal, pointValues&& nonIdealInfo_.isHall};
     double gamma_;
 };
 } // namespace PHARE::solver

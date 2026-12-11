@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 # imported as modules: a class imported by name is collected again from this module
-from tests.simulator.amr_convergence import test_alfven2d_amr
+from tests.simulator.amr_convergence import test_alfven2d_amr, test_whistler2d_amr
 
 
 class UniformSweepMixin:
@@ -38,7 +38,12 @@ class AlfvenUniformSpatial(UniformSweepMixin, test_alfven2d_amr.AlfvenConvergenc
         self._uniform_sweep()
 
 
-# no whistler case: fourth-order MHD does not support the Hall term yet
+class WhistlerUniformSpatial(UniformSweepMixin, test_whistler2d_amr.WhistlerConvergenceTest):
+    # the Hall time step scales as dx^2: the time error vanishes faster than the spatial one
+    UNIFORM_NS = (16, 32, 64)
+
+    def test_uniform_spatial(self):
+        self._uniform_sweep()
 
 
 if __name__ == "__main__":

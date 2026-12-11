@@ -5,6 +5,7 @@
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/numerics/differential_operators.hpp"
 #include "core/numerics/ampere/ampere.hpp"
+#include "core/numerics/constrained_transport/hall_face_pair.hpp"
 #include "core/utilities/point/point.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/utilities/index/index.hpp"
@@ -24,10 +25,21 @@ class NonIdealElectricFieldState
 {
 public:
     NonIdealElectricFieldState() = default;
-    explicit NonIdealElectricFieldState(bool const isNonIdeal)
+    // facePairHall: the fourth-order Hall field's scratch, M B on the faces and its curl, plain
+    // and sharpened, on the edges (see HallFacePairO4)
+    explicit NonIdealElectricFieldState(bool const isNonIdeal, bool const facePairHall = false)
+        : facePairHall_{facePairHall}
     {
+        if (facePairHall && !isNonIdeal)
+            throw std::logic_error{"the face-pair Hall field is a non-ideal field"};
         if (isNonIdeal)
             E_.emplace_back("E_nonideal", MHDQuantity::Vector::E);
+        if (facePairHall)
+        {
+            E_.emplace_back("E_nonideal_hall_MB", MHDQuantity::Vector::B);
+            E_.emplace_back("E_nonideal_hall_Jt", MHDQuantity::Vector::J);
+            E_.emplace_back("E_nonideal_hall_Js", MHDQuantity::Vector::J);
+        }
     }
 
     NO_DISCARD std::vector<VecField>& getRunTimeResourcesViewList() { return E_; }
@@ -38,7 +50,13 @@ public:
     NO_DISCARD auto& E() { return E_[0]; }
     NO_DISCARD auto const& E() const { return E_[0]; }
 
+    NO_DISCARD bool facePairHall() const { return facePairHall_; }
+    NO_DISCARD auto& hallMB() { return E_[1]; }
+    NO_DISCARD auto& hallJt() { return E_[2]; }
+    NO_DISCARD auto& hallJs() { return E_[3]; }
+
 private:
+    bool facePairHall_ = false;
     std::vector<VecField> E_;
 };
 
@@ -51,8 +69,9 @@ class NonIdealElectricField : NonIdealInfo // private: the kernel uses its setti
 public:
     using Info_t = NonIdealInfo;
 
-    // From point values (fourth order) the field is computed wherever the point-value current is
-    // valid: CT and the averaging of Godunov's point-value fluxes read it beyond the cell box.
+    // From point values (fourth order) the field is computed beyond the cell box, where CT and the
+    // averaging of Godunov's point-value fluxes read it: wherever the point-value current is
+    // valid, or, with the Hall term, wherever the face-pair Hall field is (HallFacePairO4).
     NonIdealElectricField(NonIdealInfo const& info, GridLayout const& layout,
                           bool const pointValues = false)
         : NonIdealInfo{info}
@@ -61,7 +80,43 @@ public:
     {
     }
 
+    // second order: the state holds the cell and face averages
     void operator()(auto& non_ideal_electric_state, auto const& mhd_state) const
+    {
+        if (facePairHall_())
+            throw std::runtime_error("NonIdealElectricField: the fourth-order Hall field needs the "
+                                     "average state");
+        compute_<false>(non_ideal_electric_state, mhd_state);
+    }
+
+    // At fourth order mhd_state holds point values. The Hall field is then the face-pair field
+    // F12, which also reads the face averages of B in average_state.
+    void operator()(auto& non_ideal_electric_state, auto const& mhd_state,
+                    auto const& average_state) const
+    {
+        if (!facePairHall_())
+        {
+            compute_<false>(non_ideal_electric_state, mhd_state);
+            return;
+        }
+
+        if (!non_ideal_electric_state.facePairHall())
+            throw std::runtime_error("NonIdealElectricField: no scratch for the Hall field");
+        HallFacePairO4<GridLayout>{layout_}(
+            non_ideal_electric_state.hallMB(), non_ideal_electric_state.hallJt(),
+            non_ideal_electric_state.hallJs(), average_state.B, mhd_state.B, mhd_state.rho,
+            non_ideal_electric_state.E());
+        compute_<true>(non_ideal_electric_state, mhd_state);
+    }
+
+private:
+    enum class Pass { assign, add };
+
+    bool facePairHall_() const { return isHall && pointValues_; }
+
+    // the terms on the Yee edges; facePairHall: E already holds the face-pair Hall field
+    template<bool facePairHall>
+    void compute_(auto& non_ideal_electric_state, auto const& mhd_state) const
     {
         auto& E         = non_ideal_electric_state.E();
         auto const& J   = mhd_state.J;
@@ -73,7 +128,7 @@ public:
             auto& Ec                 = E(component);
             auto const& Jc           = J(component);
 
-            bool first       = true;
+            bool first       = !facePairHall; // the other terms add to the face-pair Hall field
             auto const write = [&](auto const& term) {
                 if (first)
                     onBox_<Pass::assign>(Ec, term);
@@ -86,22 +141,21 @@ public:
                 write([&](auto const& idx) { return eta * Jc(idx); });
             if (isHyperResistive)
                 writeHyperResistive_<component>(write, Jc, B, rho);
-            if (isHall)
+            if (isHall && !facePairHall)
                 write([&](auto const& idx) { return hall_<component>(J, B, rho, idx); });
             if (first)
                 evalOnBox_(Ec, [&](auto&... args) { Ec(args...) = 0.; });
         });
     }
 
-private:
-    enum class Pass { assign, add };
-
     void evalOnBox_(auto& Ec, auto&& fn) const
     {
         if (pointValues_)
         {
-            layout_.evalOnShrinkedGhostBox(
-                Ec, Point{ConstArray<std::uint32_t, dimension>(point_value_current_shrink)}, fn);
+            auto const shrink = facePairHall_() ? HallFacePairO4<GridLayout>::field_shrink
+                                                : point_value_current_shrink;
+            layout_.evalOnShrinkedGhostBox(Ec, Point{ConstArray<std::uint32_t, dimension>(shrink)},
+                                           fn);
         }
         else
             layout_.evalOnBox(Ec, fn);
