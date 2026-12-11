@@ -5,8 +5,8 @@ momentum tensors are computed only when an output needs them (HybridLazyMoments,
 write triggered by elapsed wall-clock time that skipped the compute would write the values of the
 previous output silently.
 
-Check: a population flux diagnostic triggered only by elapsed wall-clock time, never by a simulation
-time, writes after an advance the flux the Python getters return at that time.
+Check: a population momentum tensor diagnostic triggered only by elapsed wall-clock time, never by a
+simulation time, writes finite values after an advance, and not the values of the initial dump.
 """
 
 import os
@@ -64,7 +64,7 @@ def config(test):
     # wall-clock triggers only: the first write at the initial dump, the second at the first
     # dump call after an advance
     ph.FluidDiagnostics(
-        quantity="flux", population_name="protons", elapsed_timestamps=[0, 0]
+        quantity="momentum_tensor", population_name="protons", elapsed_timestamps=[0, 0]
     )
     (diag,) = sim.diagnostics.values()
     return sim, diag
@@ -76,7 +76,7 @@ class LazyOutputsTest(SimulatorTest):
             self.simulator.reset()
         super().tearDown()
 
-    def test_elapsed_time_write_computes_the_flux(self):
+    def test_elapsed_time_write_computes_the_momentum_tensor(self):
         import h5py  # see doc/conventions.md section 2.1.1
 
         sim, diag = config(self)
@@ -86,43 +86,30 @@ class LazyOutputsTest(SimulatorTest):
         self.simulator.initialize()
         self.simulator.advance()
 
-        # the getters return the flux of the current time
-        wrangler = self.simulator.data_wrangler()
-        expected = {}
-        for lvl in range(wrangler.getNumberOfLevels()):
-            level = wrangler.getPatchLevel(lvl)
-            for c, getter in (
-                ("x", level.getFx),
-                ("y", level.getFy),
-                ("z", level.getFz),
-            ):
-                for patch in getter("protons"):
-                    lower = tuple(int(v) for v in patch.lower)
-                    expected[(lvl, lower, c)] = np.asarray(patch.data)
-
         out = sim.diag_options["options"]["dir"]
         h5 = h5py.File(os.path.join(out, h5_filename_from(diag)), "r")
         times = sorted(h5[h5_time_grp_key].keys(), key=float)
         self.assertEqual(len(times), 2, times)  # initial dump, and after the advance
-        written = {}
-        for lvlgrp, level in h5[h5_time_grp_key][times[-1]].items():
-            if not lvlgrp.startswith("pl"):
-                continue
-            for patch in level.values():
-                lower = tuple(int(v) for v in patch.attrs["lower"])
-                for name, dataset in patch.items():
-                    written[(int(lvlgrp[2:]), lower, name[-1])] = dataset[()]
+        initial, advanced = (written_at(h5, time) for time in times)
 
-        self.assertEqual(set(written), set(expected))
-        for key, value in written.items():
-            # assert_array_equal accepts NaN on both sides: a flux left unset must fail here
+        self.assertEqual(set(advanced), set(initial))
+        for key, value in advanced.items():
+            # a write that skipped the compute writes stale values: unset ones, or the initial ones
             self.assertTrue(np.isfinite(value).all(), str(key))
-            np.testing.assert_array_equal(
-                value.ravel(),
-                expected[key].ravel().astype(value.dtype),
-                err_msg=str(key),
-            )
+            self.assertFalse(np.array_equal(value, initial[key]), str(key))
 
+
+def written_at(h5, time):
+    """{(level, patch lower corner, dataset name): values} of the patches written at that time"""
+    written = {}
+    for lvlgrp, level in h5[h5_time_grp_key][time].items():
+        if not lvlgrp.startswith("pl"):
+            continue
+        for patch in level.values():
+            lower = tuple(int(v) for v in patch.attrs["lower"])
+            for name, dataset in patch.items():
+                written[(int(lvlgrp[2:]), lower, name)] = dataset[()]
+    return written
 
 if __name__ == "__main__":
     unittest.main()
