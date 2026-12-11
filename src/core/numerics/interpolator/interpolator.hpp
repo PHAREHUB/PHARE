@@ -201,19 +201,17 @@ public:
         auto const& [yStartIndex, yWeights]
             = start_index_and_weights_for_qty<1, GridLayout, quantity>(indexWeights);
 
-        auto const& order_size = xWeights.size();
-
         // one field index for the stencil's lower corner, the rest via the C ordered stride
         std::size_t const xStride = field.shape()[1];
         auto const* corner        = &field(xStartIndex, yStartIndex);
 
         double fieldAtParticle = 0.;
 
-        for (auto ix = 0u; ix < order_size; ++ix)
+        for (auto ix = 0u; ix < xWeights.size(); ++ix)
         {
             auto const* yLine = corner + ix * xStride;
             double Yinterp    = 0.;
-            for (auto iy = 0u; iy < order_size; ++iy)
+            for (auto iy = 0u; iy < yWeights.size(); ++iy)
             {
                 Yinterp += yLine[iy] * yWeights[iy];
             }
@@ -250,8 +248,6 @@ public:
         auto const& [zStartIndex, zWeights]
             = start_index_and_weights_for_qty<2, GridLayout, quantity>(indexWeights);
 
-        auto const& order_size = xWeights.size();
-
         // one field index for the stencil's lower corner, the rest via the C ordered strides
         auto const& shape         = field.shape();
         std::size_t const yStride = shape[2];
@@ -259,14 +255,14 @@ public:
         auto const* corner        = &field(xStartIndex, yStartIndex, zStartIndex);
 
         double fieldAtParticle = 0.;
-        for (auto ix = 0u; ix < order_size; ++ix)
+        for (auto ix = 0u; ix < xWeights.size(); ++ix)
         {
             double Yinterp = 0.;
-            for (auto iy = 0u; iy < order_size; ++iy)
+            for (auto iy = 0u; iy < yWeights.size(); ++iy)
             {
                 auto const* zLine = corner + ix * xStride + iy * yStride;
                 double Zinterp    = 0.;
-                for (auto iz = 0u; iz < order_size; ++iz)
+                for (auto iz = 0u; iz < zWeights.size(); ++iz)
                 {
                     Zinterp += zLine[iz] * zWeights[iz];
                 }
@@ -585,18 +581,19 @@ public:
         using Scalar    = HybridQuantity::Scalar;
 
         // for each particle, first calculate the startIndex and weights for dual and
-        // primal quantities. then, knowing the centering (primal or dual) of each
-        // electromagnetic component, we use Interpol to actually perform the
-        // interpolation. the trick here is that the StartIndex and weights have only been
-        // calculated twice, and not for each E,B component.
+        // primal quantities, and those of E's dual directions (the primal ones averaged to the
+        // dual nodes, see computeGatherWeightsOfE_). then, knowing the centering (primal or
+        // dual) of each electromagnetic component, we use Interpol to actually perform the
+        // interpolation, without recomputing weights for each E,B component.
 
         auto& iCell = currPart.iCell;
         auto& delta = currPart.delta;
         indexAndWeights_<QtyCentering, QtyCentering::dual>(layout, iCell, delta);
-        indexAndWeights_<QtyCentering, QtyCentering::primal>(layout, iCell, delta);
+        computeGatherWeightsOfE_(layout, iCell, delta);
 
-        auto indexWeights = std::forward_as_tuple(dual_startIndex_, dual_weights_,
-                                                  primal_startIndex_, primal_weights_);
+        auto const eIndexWeights = gatherIndexWeightsOfE_();
+        auto const bIndexWeights = std::forward_as_tuple(dual_startIndex_, dual_weights_,
+                                                         primal_startIndex_, primal_weights_);
 
         E_B_tuple particle_EB;
         auto& [pE, pB]        = particle_EB;
@@ -606,12 +603,12 @@ public:
         auto const& [Ex, Ey, Ez] = Em.E();
         auto const& [Bx, By, Bz] = Em.B();
 
-        pEx = meshToParticle<Scalar::Ex>(Ex, layout, indexWeights);
-        pEy = meshToParticle<Scalar::Ey>(Ey, layout, indexWeights);
-        pEz = meshToParticle<Scalar::Ez>(Ez, layout, indexWeights);
-        pBx = meshToParticle<Scalar::Bx>(Bx, layout, indexWeights);
-        pBy = meshToParticle<Scalar::By>(By, layout, indexWeights);
-        pBz = meshToParticle<Scalar::Bz>(Bz, layout, indexWeights);
+        pEx = meshToParticle<Scalar::Ex>(Ex, layout, eIndexWeights);
+        pEy = meshToParticle<Scalar::Ey>(Ey, layout, eIndexWeights);
+        pEz = meshToParticle<Scalar::Ez>(Ez, layout, eIndexWeights);
+        pBx = meshToParticle<Scalar::Bx>(Bx, layout, bIndexWeights);
+        pBy = meshToParticle<Scalar::By>(By, layout, bIndexWeights);
+        pBz = meshToParticle<Scalar::Bz>(Bz, layout, bIndexWeights);
 
         return particle_EB;
     }
@@ -701,6 +698,9 @@ protected:
 
     using Starts  = std::array<std::uint32_t, dimension>;
     using Weights = std::array<std::array<double, nbrPointsSupport(interpOrder)>, dimension>;
+    // one more node than the primal stencil: its weights averaged to the dual nodes around it
+    using AveragedWeights
+        = std::array<std::array<double, nbrPointsSupport(interpOrder) + 1>, dimension>;
 
     Weighter<interpOrder> weightComputer_;
     MeshToParticle<dimension> meshToParticle_;
@@ -712,11 +712,53 @@ protected:
     Starts primal_startIndex_;
     Weights primal_weights_;
 
+    Starts averagedToDual_startIndex_;
+    AveragedWeights averagedToDual_weights_;
+
 private:
     template<auto quantity, typename GridLayout>
     NO_DISCARD auto meshToParticle(auto const& field, GridLayout const&, auto const& indexWeights)
     {
         return meshToParticle_.template operator()<GridLayout, quantity>(field, indexWeights);
+    }
+
+    // E is gathered as if first averaged to the moment (primal) nodes along its dual directions:
+    // the dual node between primal nodes j and j+1 weighs the mean of their weights. These are
+    // the transpose of averaging the moment-node flux to the E nodes, so the work of E on the
+    // particles is exactly the grid product of E and the ion current Ohm's law reads
+    // (Ions::computeChargeFluxOnENodes), and that current has the density's shape. Gathering E
+    // with the dual weights would need a current deposited with them, narrower than the density
+    // Ohm's law divides it by: the density behind a strong shock then empties (#1577).
+    template<typename GridLayout, typename ICell, typename Delta>
+    PHARE_ALWAYS_INLINE void computeGatherWeightsOfE_(GridLayout const& layout, ICell const& iCell,
+                                                      Delta const& delta)
+    {
+        indexAndWeights_<QtyCentering, QtyCentering::primal>(layout, iCell, delta);
+        for (auto iDim = 0u; iDim < dimension; ++iDim)
+            averagePrimalWeightsToDual_(iDim);
+    }
+
+    // primal and dual have the same ghost width, so dual node j sits between primal nodes j and
+    // j+1: the averaged stencil starts one dual node left of the primal one
+    PHARE_ALWAYS_INLINE void averagePrimalWeightsToDual_(std::size_t const iDim)
+    {
+        auto const& primalWeights = primal_weights_[iDim];
+        auto& averaged            = averagedToDual_weights_[iDim];
+
+        // the averaged stencil starts one dual node left of the primal one: for a particle at the
+        // particle ghost width outside the patch, that node is E's last ghost node, at every order
+        assert(primal_startIndex_[iDim] > 0 && "the averaged E stencil starts left of the field");
+        averagedToDual_startIndex_[iDim] = primal_startIndex_[iDim] - 1;
+        averaged.front()                 = .5 * primalWeights.front();
+        for (auto node = 1u; node < primalWeights.size(); ++node)
+            averaged[node] = .5 * (primalWeights[node - 1] + primalWeights[node]);
+        averaged.back() = .5 * primalWeights.back();
+    }
+
+    NO_DISCARD auto gatherIndexWeightsOfE_() const
+    {
+        return std::forward_as_tuple(averagedToDual_startIndex_, averagedToDual_weights_,
+                                     primal_startIndex_, primal_weights_);
     }
 };
 

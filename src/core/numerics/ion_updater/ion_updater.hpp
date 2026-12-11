@@ -60,7 +60,7 @@ public:
                            UpdaterMode = UpdaterMode::all);
 
 
-    void updateIons(Ions& ions);
+    void updateIons(Ions& ions, GridLayout const& layout);
 
 
     void reset()
@@ -109,11 +109,9 @@ void IonUpdater<Ions, Electromag, GridLayout>::updatePopulations(Ions& ions, Ele
 
 
 template<typename Ions, typename Electromag, typename GridLayout>
-void IonUpdater<Ions, Electromag, GridLayout>::updateIons(Ions& ions)
+void IonUpdater<Ions, Electromag, GridLayout>::updateIons(Ions& ions, GridLayout const& layout)
 {
-    ions.computeChargeDensity();
-    ions.computeBulkVelocity();
-    ions.computeChargeFlux();
+    ions.computeDensitiesAndFluxes(layout);
 }
 
 // this is to detach how we partition particles from the updater directly

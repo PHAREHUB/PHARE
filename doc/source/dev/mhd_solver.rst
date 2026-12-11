@@ -74,13 +74,13 @@ One Euler stage
   on the edges (``NonIdealElectricField``) if Hall, η or ν; ``Godunov`` per direction, then
   the non-ideal E added to the face fluxes of B and energy; back to conservative;
   ``UpwindConstrainedTransport``, which adds the non-ideal E to the edge E;
-  fill E ghosts (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L63-L90`).
+  fill E ghosts (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L56-L80`).
 * ``EulerUsingComputedFlux`` does panel 5 and fills the new state's ghosts
   (:src:`src/amr/solvers/time_integrator/euler_using_computed_flux.hpp#L24-L35`).
 * Panel 2: the normal B is not reconstructed, only the transverse ones
-  (:src:`src/core/numerics/reconstructions/reconstructor.hpp#L64-L95`).
+  (:src:`src/core/numerics/reconstructions/reconstructor.hpp#L47-L80`).
 * Panel 4: edge E from the saved weights; B (and, in 3D, the velocity) reconstructed again
-  at the edge (:src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L34-L53`).
+  at the edge (:src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L56-L226`).
   B changes only by a discrete curl, so its discrete divergence does not change.
 
 The integrator around the stages
@@ -113,15 +113,15 @@ The integrator around the stages
 * Each multi-stage integrator accumulates stage fluxes and E with its weights
   (``accumulateButcherFluxes_``, :src:`src/amr/solvers/time_integrator/base_mhd_timestepper.hpp#L113-L122`).
 * ``SolverMHD::prepareStep`` copies the state to ``stateOld_``; ``reflux`` redoes the Euler
-  update from it with the corrected fluxes (:src:`src/amr/solvers/solver_mhd.hpp#L276-L357`).
+  update from it with the corrected fluxes (:src:`src/amr/solvers/solver_mhd.hpp#L278-L359`).
 
 The tricks
 ----------
 
 Compile-time scheme, run-time integrator
    **Problem.** Reconstruction, limiter and Riemann solver sit in the per-face loop.
-   **Fix.** Template parameters (:src:`src/amr/solvers/mhd_resolver.hpp#L35-L131`); Python
-   loads the compiled module for that combination (:src:`pyphare/pyphare/cpp/__init__.py#L8-L35`).
+   **Fix.** Template parameters (:src:`src/amr/solvers/mhd_resolver.hpp#L26-L163`); Python
+   loads the compiled module for that combination (:src:`pyphare/pyphare/cpp/__init__.py#L8-L75`).
    Integrator, η, ν and Hall stay run-time: the Hall, resistive and hyper-resistive fields
    are computed outside the per-face loop, on the edges, by ``NonIdealElectricField``, which
    runs one loop per active term and tests the flags outside the loops. :pr:`1233` (runtime
@@ -147,8 +147,8 @@ Ghost width follows the reconstruction
 What the solver does not do
    No density or pressure floor (clamp commented out,
    :src:`src/core/numerics/primite_conservative_converter/to_primitive_converter.hpp#L24-L32`);
-   no whistler speed in the Riemann solvers (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L123-L130`);
-   ``nu > 0`` needs ``hall=True`` (:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L56-L60`).
+   no whistler speed in the Riemann solvers (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L55-L64`);
+   ``nu > 0`` needs ``hall=True`` (:src:`src/core/numerics/ohm/ohm.hpp#L60-L63`).
 
 Go deeper
 ---------

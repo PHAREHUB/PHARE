@@ -340,6 +340,11 @@ diagnostics blocks themselves.
   the schedule, at the current time, when the run stops on an error in the
   particle update, in the initialisation of the hybrid levels, or in the MHD
   solver. Use it to look at the state just before a crash.
+* The momentum tensors are computed from the particles when they are written, with all
+  levels at the same time. The extra times of ``fine_dump_lvl_max`` and the emergency dumps
+  write one level while the others are at another time, so they do not write the momentum
+  tensors: their files have no data at those times (the log says so once). All other
+  quantities are written.
 * An invalid ``format`` or ``mode``, or a non-boolean ``allow_emergency_dumps``,
   raises ``ValueError`` (checked only when ``format`` is given: always give it).
 

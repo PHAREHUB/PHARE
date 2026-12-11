@@ -56,6 +56,7 @@ namespace core
                   dict["nbrPopulations"].template to<std::size_t>())}
             , momentumTensor_{"momentumTensor", HybridQuantity::Tensor::M}
             , chargeFlux_{"chargeFlux", HybridQuantity::Vector::V}
+            , chargeFluxE_{"chargeFluxE", HybridQuantity::Vector::J}
         {
         }
 
@@ -74,6 +75,10 @@ namespace core
 
         NO_DISCARD vecfield_type const& chargeFlux() const { return chargeFlux_; }
         NO_DISCARD vecfield_type& chargeFlux() { return chargeFlux_; }
+
+        // the charge flux averaged to the E nodes: the ion current Ohm's law reads (#1577)
+        NO_DISCARD vecfield_type const& chargeFluxE() const { return chargeFluxE_; }
+        NO_DISCARD vecfield_type& chargeFluxE() { return chargeFluxE_; }
 
         NO_DISCARD std::string static chargeDensityName() { return "chargeDensity"; }
         NO_DISCARD std::string static massDensityName() { return "massDensity"; }
@@ -159,7 +164,18 @@ namespace core
         }
 
 
-        // sum_s q_s F_s, the charge flux entering the electron velocity
+        // the totals the time loop keeps up to date: the charge density and the ion current on
+        // the E nodes, which Ohm reads, and the moments outputs write. Only the momentum tensors
+        // wait for an output (HybridLazyMoments)
+        void computeDensitiesAndFluxes(GridLayout const& layout)
+        {
+            computeChargeDensity();
+            computeBulkVelocity();
+            computeChargeFlux();
+            computeChargeFluxOnENodes(layout);
+        }
+
+        // sum_s q_s F_s, the charge flux on the moment nodes
         void computeChargeFlux()
         {
             chargeFlux_.zero();
@@ -179,6 +195,18 @@ namespace core
             }
         }
 
+        // the charge flux averaged from the moment nodes to the E nodes: the ion current Ohm's
+        // law reads. The particles gather E with the transpose of this average (Interpolator), so
+        // the work of E on the ions is exactly the grid sum of chargeFluxE.E (#1577). Computed one
+        // node beyond the domain, where Ohm reads it: the charge flux is complete there after the
+        // border sums, and the messenger refills the level ghosts of refined levels afterwards
+        void computeChargeFluxOnENodes(GridLayout const& layout)
+        {
+            using enum HybridQuantity::Scalar;
+            averageChargeFluxToENodes_<Vx, Jx>(layout, Component::X);
+            averageChargeFluxToENodes_<Vy, Jy>(layout, Component::Y);
+            averageChargeFluxToENodes_<Vz, Jz>(layout, Component::Z);
+        }
 
         void computeFullMomentumTensor()
         {
@@ -238,7 +266,7 @@ namespace core
         NO_DISCARD bool isUsable() const
         {
             return core::isUsable(chargeDensity_, bulkVelocity_, momentumTensor_, massDensity_,
-                                  chargeFlux_)
+                                  chargeFlux_, chargeFluxE_)
                    and core::all(populations_, [](auto const& pop) { return pop.isUsable(); });
         }
 
@@ -247,7 +275,7 @@ namespace core
         NO_DISCARD bool isSettable() const
         {
             return core::isSettable(chargeDensity_, bulkVelocity_, momentumTensor_, massDensity_,
-                                    chargeFlux_)
+                                    chargeFlux_, chargeFluxE_)
                    and core::all(populations_, [](auto const& pop) { return pop.isSettable(); });
         }
 
@@ -267,7 +295,7 @@ namespace core
         NO_DISCARD auto getCompileTimeResourcesViewList()
         {
             return std::forward_as_tuple(bulkVelocity_, momentumTensor_, chargeDensity_,
-                                         massDensity_, chargeFlux_);
+                                         massDensity_, chargeFlux_, chargeFluxE_);
         }
 
 
@@ -293,12 +321,26 @@ namespace core
         auto& operator[](std::size_t const i) { return population(i); }
 
     private:
+        template<auto fluxQty, auto ionCurrentQty>
+        void averageChargeFluxToENodes_(GridLayout const& layout, Component const component)
+        {
+            auto const& chargeFluxComp = chargeFlux_(component);
+            auto& ionCurrentComp       = chargeFluxE_(component);
+            auto const oneNodeBeyond
+                = Point<std::uint32_t, dimension>{ConstArray<std::uint32_t, dimension>(1)};
+            layout.evalOnBiggerBox(ionCurrentComp, oneNodeBeyond, [&](auto const&... node) {
+                ionCurrentComp(node...) = GridLayout::template project<fluxQty, ionCurrentQty>(
+                    chargeFluxComp, std::array{node...});
+            });
+        }
+
         field_type massDensity_;
         field_type chargeDensity_;
         vecfield_type bulkVelocity_;
         std::vector<IonPopulation> populations_;
         tensorfield_type momentumTensor_;
         vecfield_type chargeFlux_;
+        vecfield_type chargeFluxE_;
     };
 
 } // namespace core

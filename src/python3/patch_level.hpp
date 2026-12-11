@@ -271,6 +271,25 @@ public:
     auto getFy(std::string pop) { return getPopFluxCompo("y", pop); }
     auto getFz(std::string pop) { return getPopFluxCompo("z", pop); }
 
+    // total ion charge flux on the E nodes, the one Ohm reads (kept up to date by the time loop)
+    auto getChargeFluxE(std::string component)
+    {
+        std::vector<PatchData<std::vector<double>, dimension>> patchDatas;
+
+        auto& fluxE = model_.state.ions.chargeFluxE();
+
+        auto visit = [&](GridLayout& grid, std::string patchID, std::size_t /*iLevel*/) {
+            auto compo = PHARE::core::Components::componentMap().at(component);
+            setPatchDataFromField(patchDatas.emplace_back(), fluxE.getComponent(compo), grid,
+                                  patchID);
+        };
+
+        PHARE::amr::visitLevel<GridLayout>(*hierarchy_.getPatchLevel(lvl_),
+                                           *model_.resourcesManager, visit, fluxE);
+
+        return patchDatas;
+    }
+
 
 
 
