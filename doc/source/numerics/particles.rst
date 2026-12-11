@@ -79,11 +79,12 @@ The same shape is used both ways (the usual particle-in-cell choice):
   averaged to the positions of each electric-field component (:doc:`hybrid_ohm`).
 * **grid → particles** (*interpolation*): E and B at the particle are the
   shape-weighted average of nearby values, each component at its place on the
-  staggered grid (:doc:`/numerics/grid`). Along a direction where an E component is
-  staggered, E is read as if first averaged to the nodes of the density: the transpose of the
-  average above, so the work of E on the particles is exactly the grid sum of that averaged
-  flux times E, and that current has the density's shape, which keeps the density right behind
-  shocks (:doc:`hybrid_ohm`).
+  staggered grid (:doc:`/numerics/grid`). Along a direction where an E or B component is
+  staggered, it is read as if first averaged to the nodes of the density: for E, the transpose
+  of the average above, so the work of E on the particles is exactly the grid sum of that
+  averaged flux times E, and that current has the density's shape, which keeps the density right
+  behind shocks; for B, the same weights, so a plasma drifting at v feels no force where
+  E = −v × B (:doc:`hybrid_ohm`).
 
 The pusher: modified Boris
 --------------------------
