@@ -740,9 +740,9 @@ coupled_boundary_fluxes = ["moments", "crossings_mass", "crossings"]
 
 def check_coupled_boundary_flux(**kwargs):
     """What the ion part of the fluxes the first hybrid level hands back to the last MHD level
-    is built from, on the border of the hybrid level: the deposited moments, or the particles
-    crossing it (for the mass only, or for the mass, momentum and energy)."""
-    boundary_flux = kwargs.get("coupled_boundary_flux", "moments")
+    is built from, on the border of the hybrid level: the particles crossing it (for the mass,
+    momentum and energy, the default, or for the mass only), or the deposited moments."""
+    boundary_flux = kwargs.get("coupled_boundary_flux", "crossings")
     if boundary_flux not in coupled_boundary_fluxes:
         raise ValueError(
             f"Error: coupled_boundary_flux({boundary_flux!r}) must be one of "
@@ -1255,7 +1255,7 @@ class Simulation:
         * **eta** (``float``), default=0.0, MHD resistivity.
         * **nu** (``float``), default=0.0, MHD hyper-resistivity.
         * **hall** (``bool``), default=False, whether the Hall term is included in the MHD Ohm's law.
-        * **coupled_boundary_flux** (``str``), default="moments", with both models, what the ion part of the mass, momentum and energy fluxes the first hybrid level hands back to the last MHD level is built from on its border: "moments" (the deposited ion moments), "crossings_mass" (the mass flux from the particles crossing the border, momentum and energy from the moments) or "crossings" (mass, ion momentum and ion energy carried by the crossing particles).
+        * **coupled_boundary_flux** (``str``), default="crossings", with both models, what the ion part of the mass, momentum and energy fluxes the first hybrid level hands back to the last MHD level is built from on its border: "crossings" (mass, ion momentum and ion energy carried by the particles crossing the border), "crossings_mass" (the mass flux from the crossing particles, momentum and energy from the moments) or "moments" (the deposited ion moments).
         * **reconstruction** (``str``), spatial reconstruction scheme used by the MHD finite-volume solver (e.g. "WENOZ").
         * **limiter** (``str``), slope limiter used with the reconstruction scheme (e.g. "None").
         * **riemann** (``str``), Riemann solver used at cell interfaces (e.g. "Rusanov").

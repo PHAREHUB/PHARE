@@ -751,6 +751,30 @@ class TestCoupledSimulation(unittest.TestCase):
         self.simulation()
         ph.MHDModel(protons={})
 
+    def test_boundary_flux(self):
+        from pyphare.pharein.initialize import mhd
+
+        def in_dict(sim):
+            dp = FakeDictPopulator()
+            mhd._populate_algo(dp, sim)
+            return dp.calls["simulation/algo/coupling/boundary_flux"]
+
+        sim = self.simulation()
+        self.assertEqual(sim.coupled_boundary_flux, "crossings")
+        self.assertEqual(in_dict(sim), "crossings")
+        for boundary_flux in ("moments", "crossings_mass", "crossings"):
+            sim = self.simulation(coupled_boundary_flux=boundary_flux)
+            self.assertEqual(in_dict(sim), boundary_flux)
+
+        with self.assertRaisesRegex(ValueError, "coupled_boundary_flux"):
+            self.simulation(coupled_boundary_flux="particles")
+        with self.assertRaisesRegex(ValueError, "both models"):
+            self.simulation(
+                model_options=["MHDModel"],
+                max_mhd_level=2,
+                coupled_boundary_flux="crossings",
+            )
+
     def test_mhd_only_rejects_populations(self):
         self.simulation(model_options=["MHDModel"], max_mhd_level=2)
         with self.assertRaisesRegex(ValueError, "population"):

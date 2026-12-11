@@ -69,8 +69,8 @@ namespace amr
      * - moments: the ion moments deposited at the substep ends (core::fluidFluxFromMoments);
      * - crossingsMass: the mass flux from the particles crossing the border during the substeps
      *   (core::BoundaryCrossings), momentum and energy as with moments;
-     * - crossings: the mass, the ion momentum (bulk and pressure) and the ion kinetic energy
-     *   (bulk, enthalpy and heat flux) the crossing particles carry.
+     * - crossings, the default: the mass, the ion momentum (bulk and pressure) and the ion
+     *   kinetic energy (bulk, enthalpy and heat flux) the crossing particles carry.
      * The field parts (electron pressure, magnetic stress, electron enthalpy flux, Poynting
      * flux) are those of moments in every case, and so are the faces inside the level.
      */
@@ -83,7 +83,7 @@ namespace amr
     struct MHDHybridConfig
     {
         //! simulation/algo/coupling/boundary_flux: "moments", "crossings_mass" or "crossings"
-        BoundaryFlux boundaryFlux = BoundaryFlux::moments;
+        BoundaryFlux boundaryFlux = BoundaryFlux::crossings;
         //! simulation/algo/coupling/crossing_velocity: "held" or "centred"
         core::CrossingVelocity crossingVelocity = core::CrossingVelocity::held;
 
@@ -106,7 +106,7 @@ namespace amr
             auto const ohm    = hasOhm ? core::OhmInfo::FROM(simulation["algo"]["ohm"])
                                        : core::OhmInfo{0., 0., core::HyperMode::constant};
             auto const boundaryFlux = cppdict::get_value(
-                dict, "simulation/algo/coupling/boundary_flux", std::string{"moments"});
+                dict, "simulation/algo/coupling/boundary_flux", std::string{"crossings"});
             auto const crossingVelocity = cppdict::get_value(
                 dict, "simulation/algo/coupling/crossing_velocity", std::string{"held"});
             return {.boundaryFlux     = boundaryFluxFrom(boundaryFlux),

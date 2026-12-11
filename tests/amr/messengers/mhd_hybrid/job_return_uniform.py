@@ -24,6 +24,7 @@ ph.Simulation(
     mhd_timestepper="TVDRK3",
     gamma=PARTICLE_ADIABATIC_INDEX,
     hall=True,
+    coupled_boundary_flux="moments",
 )
 
 ph.MHDModel(

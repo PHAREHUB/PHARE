@@ -68,7 +68,7 @@ auto& dict()
 }
 
 // the next simulation's boundary flux and crossing velocity; the first one reads the job, whose
-// boundary flux is the default one
+// boundary flux is "moments"
 void setCoupling(std::string const& boundaryFlux, std::string const& velocity = "held")
 {
     if (!dict().contains("simulation"))
