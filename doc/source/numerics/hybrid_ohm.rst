@@ -437,7 +437,7 @@ averaged to the E edges (the red bars) and change the gather so that it is its t
 PHARE does the second: **along each direction where an E component is dual, the particles read
 E as if it were first averaged to the moment nodes**. The dual position between nodes
 :math:`j` and :math:`j+1` gets the mean of their weights, and the particle reads :math:`E_x`
-with the red weights. B is still read with its own weights: it does no work.
+with the red weights. B is read with the same weights (`B is read like E`_).
 
 Why not the first choice: Ohm's law divides the current by :math:`\hat n`, the density averaged
 from the nodes to the B nodes (fix 1). A current deposited with the dual weights has a narrower
@@ -481,15 +481,91 @@ transpose of this average, :math:`\mathbf{J}_i` is the :math:`\mathbf{J}_E` of p
 electrons then form :math:`\mathbf{G} = \mathbf{J}_i - \mathbf{J}` directly on the edges, where
 fix 1 needs it. Both brackets of the budget vanish.
 
-* The weights: ``Interpolator::computeGatherWeightsOfE_`` averages the node weights to the dual
-  positions (:src:`src/core/numerics/interpolator/interpolator.hpp#L725-L762`); the E gather
-  uses them, the B gather keeps the dual weights. Along a direction where E is on the nodes
-  (:math:`E_z` in 2D, :math:`E_y` and :math:`E_z` in 1D) they are the node weights themselves.
+* The weights: ``Interpolator::computeGatherWeights_`` averages the node weights to the dual
+  positions (:src:`src/core/numerics/interpolator/interpolator.hpp#L702-L740`); the E and B
+  gathers both use them. Along a direction where a component is on the nodes (:math:`E_z` in
+  2D, :math:`E_y` and :math:`E_z` in 1D, :math:`B_x` along x) they are the node weights
+  themselves.
 * The ion current: ``Ions::computeChargeFluxOnENodes`` averages the charge flux
   :math:`\sum_s q_s\mathbf{F}_s` to the E edges, up to one node beyond the patch
   (:src:`src/core/data/ions/ions.hpp#L198-L209`, :src:`src/core/data/ions/ions.hpp#L324-L335`).
 * The electrons: :math:`\mathbf{G} = \mathbf{J}_i - \mathbf{J}` on the E edges
   (:src:`src/core/data/electrons/electrons.hpp#L80-L98`).
+
+B is read like E
+----------------
+
+B never enters the energy budget: the Boris rotation turns the velocity without changing its
+length, so only the E kicks do work, whatever weights read B. It enters the balance of forces.
+Take a cold plasma drifting at a uniform :math:`\mathbf{v}`, with no current. The ion current on
+each E edge is then :math:`\mathbf{v}` times the density averaged to that edge, and fix 1 gives,
+edge by edge,
+
+.. math::
+
+   \mathbf{E} = -\mathbf{v}\times\bar{\mathbf{B}},
+
+where :math:`\bar{\mathbf{B}}` is B averaged from its own positions to that edge. A particle
+moving at :math:`\mathbf{v}` must feel no force,
+:math:`\mathbf{E}(\mathbf{x}_p) + \mathbf{v}\times\mathbf{B}(\mathbf{x}_p) = 0`. Since E is
+read through the moment nodes, the E the particle reads is
+:math:`-\mathbf{v}\times\bar{\mathbf{B}}` read the same way, which is B averaged to the moment
+nodes along its dual directions, then read with the node weights. The balance holds at every
+particle exactly when B is read with E's weights. Read with its own dual weights, B is a
+narrower average than the one E carries: the particle feels a force of
+:math:`(k\Delta x)^2/8` (orders 2 and 3) to :math:`(k\Delta x)^2/4` (order 1) of
+:math:`\mathbf{v}\times\mathbf{B}` wherever B curves (k the wavenumber of B along the grid):
+small for smooth fields, a few percent across a ramp a few cells wide (figure), more across a
+sharper one.
+
+.. plot::
+   :include-source: False
+   :caption: 1D, order 1: a cold plasma drifting at v along y through a ramp of B_z (grey,
+      dashed: ×4, a tanh of half-width two cells), the density following B_z. The force left on
+      a particle moving at v, :math:`|E + v\times B|` over :math:`|v\times B|`, against its
+      position. Green: B read with its own dual weights, up to about 4 %. Red: B read with E's
+      weights, zero to round-off.
+
+   import numpy as np
+   import matplotlib.pyplot as plt
+   from phare_draw import C
+
+   nodes = np.arange(64.0)
+   hat = lambda u: np.clip(1 - np.abs(u), 0, None)
+   def read_dual(f, x):           # dual weights, f on the half-integer positions
+       return np.sum(hat(x - nodes - 0.5) * f)
+   def read_like_E(f, x):         # node weights averaged to the half-integer positions
+       return np.sum(0.5 * (hat(x - nodes) + hat(x - nodes - 1)) * f)
+   to_dual = lambda f: 0.5 * (f + np.roll(f, -1))
+
+   vy = 0.6
+   Bz = 2.5 + 1.5 * np.tanh((nodes + 0.5 - 32) / 2)       # dual positions
+   n = 2.5 + 1.5 * np.tanh((nodes - 32) / 2)              # nodes
+   Ex = -Bz * to_dual(vy * n) / to_dual(n)                # E_x = -(v x B)_x, on the dual positions
+   xs = np.linspace(27, 37, 401)
+   force = {}
+   for name, read_B in (("own", read_dual), ("like E", read_like_E)):
+       force[name] = [abs(read_like_E(Ex, x) + vy * read_B(Bz, x)) / abs(vy * read_B(Bz, x))
+                      for x in xs]
+   fig, ax = plt.subplots(figsize=(6.5, 2.6))
+   ax.plot(xs, 100 * np.array(force["own"]), color=C["ok"], lw=2, label="B read with its own dual weights")
+   ax.plot(xs, 100 * np.array(force["like E"]), color=C["bad"], lw=2, label="B read with E's weights")
+   ax.set_xlabel("particle position x (cells)", fontsize=10)
+   ax.set_ylabel("|E + v×B| / |v×B|, %", fontsize=10)
+   ramp = ax.twinx()
+   ramp.plot(nodes + 0.5, Bz, color=C["grey"], lw=1.2, ls="--", label="B_z")
+   ramp.set_xlim(xs[0], xs[-1]); ramp.set_ylabel("B_z", fontsize=10, color=C["grey"])
+   for s in ("top",):
+       ax.spines[s].set_visible(False); ramp.spines[s].set_visible(False)
+   h1, l1 = ax.get_legend_handles_labels(); h2, l2 = ramp.get_legend_handles_labels()
+   ax.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=9, frameon=False)
+   fig.tight_layout()
+
+In the code, ``Interpolator::operator()`` reads E and B with the one set of weights
+``computeGatherWeights_`` makes (:src:`src/core/numerics/interpolator/interpolator.hpp#L569-L602`).
+The stencil of B then reaches as far into the ghost cells as E's: the last field ghost node, at
+every order. B's ghost nodes are all filled before each push (``fillMagneticGhosts`` sets them
+to NaN, then fills them), so a missed node would show as NaN on the particles.
 
 One more ghost layer of moments
 -------------------------------
@@ -621,10 +697,16 @@ Tests
 
 Unit tests on the production code:
 
+* **A uniform drift feels no force**: a cold plasma drifting at v through random positive n and
+  random B, 1D to 3D, orders 1 to 3: Ohm's law makes E, the production gather reads E and B on
+  random particles moving at v, and :math:`|E + v\times B| < 10^{-12}\,|v||B|` on each (round-off,
+  about :math:`4\times10^{-16}`); with B read by its own dual weights, the same test gives 0.2 to
+  1.5 (:src:`tests/core/numerics/ohm/test_main.cpp#L846-L854`).
+
 * **No work on the electrons**: random positive n (from 0.05 to 20) and random B and G on a
   periodic patch; :math:`|\sum\mathbf{G}\cdot\mathbf{E}| < 10^{-13}` relative to
   :math:`\sum|G_iE_i|`, 1D to 3D, orders 1 to 3; the older form fails the same test
-  (:src:`tests/core/numerics/ohm/test_main.cpp#L746-L775`).
+  (:src:`tests/core/numerics/ohm/test_main.cpp#L818-L838`).
 * **The gather is the transpose of the average**: random particles, including some in the
   ghost cells, with random E and B, 1D to 3D, orders 1 to 3; the particle work read by the
   production gather equals :math:`\sum (P_{\text{nodes}\to E}\mathbf{F})\cdot\mathbf{E}`, with
