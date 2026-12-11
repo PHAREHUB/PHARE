@@ -34,12 +34,13 @@
 # --- MHD-only builds (dim,order,reconstruction,limiter,riemann) ---
 # hall is a runtime option: each line serves Hall and non-Hall runs
 # --- one line per single-run functional test ---
-# mhd_harris, hall_null_mode, amr_convergence alfven2d (ideal) and whistler2d (Hall), O2 half
+# mhd_harris_with_boundaries, hall_null_mode, amr_convergence alfven2d (ideal) and whistler2d
+# (Hall), O2 half
 2,O2,WENOZ,None,Rusanov
 # mhd_harris_3d (Hall)
 3,O2,WENOZ,None,Rusanov
 # O4 with WENOZ in every dimension: uniform advance profile checks, amr_convergence O4 checks,
-# and the Hall compute-flux gtest (3D)
+# mhd_harris_periodic and the Hall compute-flux gtest (3D)
 1,O4,WENOZ,None,Rusanov
 2,O4,WENOZ,None,Rusanov
 3,O4,WENOZ,None,Rusanov
