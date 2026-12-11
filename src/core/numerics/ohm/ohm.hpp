@@ -75,7 +75,8 @@ class Ohm : OhmInfo // private: Ohm uses its settings, it is not one
 {
     constexpr static auto dimension = GridLayout::dimension;
     using Scalar                    = GridLayout::Scalar;
-    // HybridQuantity or MHDQuantity: both models use Ohm
+    // the layout's quantities (HybridQuantity: only the hybrid model runs Ohm; MHD includes this
+    // header for OhmInfo and NonIdealInfo only)
     using Quantity = std::remove_cvref_t<decltype(GridLayout::options)>::FieldOptions::Quantity;
 
 public:
@@ -88,7 +89,7 @@ public:
     // The electron momentum equation without electron inertia, solved for E:
     // E = -(n Ve) x B / n + pressureTerm + resistive terms.
     // n: ion charge density. Ge: electron flux n Ve = Ji - J on the E nodes (Electrons::flux),
-    // with Ji the ion current deposited with the weights that gather E to the particles.
+    // with Ji the moment-node flux averaged to the E nodes (Ions::computeChargeFluxOnENodes).
     // pressureTerm: -grad(Pe)/n on the E edges, from the electron pressure closure
     // (see pressure_term.hpp). J: total current, for the resistive terms.
     template<typename VecField, typename Field>
