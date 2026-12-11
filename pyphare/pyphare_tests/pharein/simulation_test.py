@@ -706,10 +706,10 @@ class TestCoupledSimulation(unittest.TestCase):
         self.assertEqual(model.populations, ["protons"])
         self.assertEqual(model.model_dict["protons"]["fraction"], 1.0)
 
-        self.simulation(hall=False)  # charge per unit mass not 1, see the Hall test
+        self.simulation()
         model = ph.MHDModel(
             protons={"fraction": 0.75},
-            alphas={"charge": 2, "mass": 4, "fraction": 0.25},
+            heavy={"charge": 4, "mass": 4, "fraction": 0.25},
         )
         self.assertEqual(model.nbr_populations(), 2)
 
@@ -730,22 +730,26 @@ class TestCoupledSimulation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "population"):
             ph.MHDModel()
 
-    def test_hall_needs_one_charge_per_unit_mass(self):
+    def test_ideal_mhd_rejected(self):
+        with self.assertRaisesRegex(ValueError, "needs the Hall term in MHD"):
+            self.simulation(hall=False)
+        kwargs = self.kwargs()
+        del kwargs["hall"]  # the default: no Hall term
+        with self.assertRaisesRegex(ValueError, "needs the Hall term in MHD"):
+            simulation.Simulation(**kwargs)
+
+    def test_one_charge_per_unit_mass(self):
         # sum_s f_s q_s / sum_s f_s m_s = (0.75 + 0.25 * 2) / (0.75 + 0.25 * 4) != 1
         alphas = {"charge": 2, "mass": 4, "fraction": 0.25}
-        self.simulation(hall=True)
-        with self.assertRaisesRegex(ValueError, "Hall"):
+        self.simulation()
+        with self.assertRaisesRegex(ValueError, "charge per unit mass"):
             ph.MHDModel(protons={"fraction": 0.75}, alphas=alphas)
 
         # = 1: one charge per unit mass
-        self.simulation(hall=True)
+        self.simulation()
         ph.MHDModel(protons={"fraction": 0.75}, alphas={**alphas, "charge": 4})
-        self.simulation(hall=True)
+        self.simulation()
         ph.MHDModel(protons={})
-
-        # without the Hall term in MHD, any charge per unit mass
-        self.simulation(hall=False)
-        ph.MHDModel(protons={"fraction": 0.75}, alphas=alphas)
 
     def test_mhd_only_rejects_populations(self):
         self.simulation(model_options=["MHDModel"], max_mhd_level=2)
@@ -753,10 +757,10 @@ class TestCoupledSimulation(unittest.TestCase):
             ph.MHDModel(protons={})
 
     def test_populations_reach_the_dict(self):
-        self.simulation(hall=False)  # charge per unit mass not 1, see the Hall test
+        self.simulation()
         ph.MHDModel(
             protons={"fraction": 0.75, "nbr_part_per_cell": 50, "init": {"seed": 3}},
-            alphas={"charge": 2, "mass": 4, "fraction": 0.25},
+            heavy={"charge": 4, "mass": 4, "fraction": 0.25},
         )
         dp = FakeDictPopulator()
         hybrid._populate_populations(dp, global_vars.sim)
@@ -766,9 +770,9 @@ class TestCoupledSimulation(unittest.TestCase):
         self.assertEqual(dp.calls[pop0 + "name"], "protons")
         self.assertEqual(dp.calls[pop0 + "particle_initializer/fraction"], 0.75)
         self.assertEqual(dp.calls[pop0 + "particle_initializer/nbr_part_per_cell"], 50)
-        self.assertEqual(dp.calls[pop1 + "name"], "alphas")
+        self.assertEqual(dp.calls[pop1 + "name"], "heavy")
         self.assertEqual(dp.calls[pop1 + "mass"], 4)
-        self.assertEqual(dp.calls[pop1 + "particle_initializer/charge"], 2)
+        self.assertEqual(dp.calls[pop1 + "particle_initializer/charge"], 4)
         self.assertEqual(dp.calls[pop1 + "particle_initializer/fraction"], 0.25)
 
 

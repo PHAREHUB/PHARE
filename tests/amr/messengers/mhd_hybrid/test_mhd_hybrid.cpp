@@ -19,6 +19,8 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 /*
@@ -675,6 +677,26 @@ TEST(MHDHybridMessenger, LevelGhostMomentsWeighTheOldAndNewParticlesByTheElapsed
     EXPECT_GT(change, 1e-3); // other draws
 }
 
+
+// a run with both models needs Hall MHD; the Hall option of a run with one model is not looked at
+TEST(MHDHybridConfig, IdealMHDWithBothModelsIsRefused)
+{
+    using PHARE::amr::MHDHybridConfig;
+    using Models = std::vector<std::string>;
+
+    auto const dictOf = [](Models const& models, bool const hall) {
+        PHARE::initializer::PHAREDict dict;
+        dict["simulation"]["models"]                    = models;
+        dict["simulation"]["algo"]["fv_method"]["hall"] = hall;
+        return dict;
+    };
+
+    EXPECT_THROW(MHDHybridConfig::FROM(dictOf({"MHDModel", "HybridModel"}, false)),
+                 std::runtime_error);
+    EXPECT_NO_THROW(MHDHybridConfig::FROM(dictOf({"MHDModel", "HybridModel"}, true)));
+    EXPECT_NO_THROW(MHDHybridConfig::FROM(dictOf({"MHDModel"}, false)));
+    EXPECT_NO_THROW(MHDHybridConfig::FROM(dictOf({"HybridModel"}, false)));
+}
 
 
 int main(int argc, char** argv)

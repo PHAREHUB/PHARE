@@ -23,6 +23,7 @@ ph.Simulation(
     riemann="Rusanov",
     mhd_timestepper="TVDRK3",
     gamma=PARTICLE_ADIABATIC_INDEX,
+    hall=True,
 )
 
 ph.MHDModel(
@@ -43,7 +44,7 @@ ph.MHDModel(
     },
     alphas={
         "mass": 4.0,
-        "charge": 2.0,
+        "charge": 4.0,  # with the Hall term in MHD: one charge per unit mass (pharein)
         "fraction": 0.2,
         "nbr_part_per_cell": 25,
         "init": {"seed": 2027},

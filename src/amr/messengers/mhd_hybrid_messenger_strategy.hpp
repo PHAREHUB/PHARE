@@ -44,6 +44,7 @@
 
 #include "initializer/data_provider.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -54,6 +55,7 @@
 #include <memory>
 #include <random>
 #include <ranges>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -76,11 +78,10 @@ namespace amr
 
 
     //! what the messenger between the last MHD level and the first hybrid level needs to know of
-    //! the MHD solver and of the coupling
+    //! the coupling. The MHD levels of a run with both models solve Hall MHD: ideal MHD below a
+    //! hybrid level is not supported.
     struct MHDHybridConfig
     {
-        bool mhdHall = false; //!< the MHD levels solve Hall MHD
-
         //! simulation/algo/coupling/boundary_flux: "moments", "crossings_mass" or "crossings"
         BoundaryFlux boundaryFlux = BoundaryFlux::moments;
         //! simulation/algo/coupling/crossing_velocity: "held" or "centred"
@@ -96,6 +97,11 @@ namespace amr
         static MHDHybridConfig FROM(PHARE::initializer::PHAREDict const& dict)
         {
             auto const& simulation = dict["simulation"];
+            if (bothModels_(simulation)
+                and !cppdict::get_value(dict, "simulation/algo/fv_method/hall", false))
+                throw std::runtime_error(
+                    "MHD-hybrid coupling: the MHD levels of a run with both models must solve "
+                    "Hall MHD (hall = true), ideal MHD below a hybrid level is not supported");
             bool const hasOhm = simulation.contains("algo") and simulation["algo"].contains("ohm");
             auto const ohm    = hasOhm ? core::OhmInfo::FROM(simulation["algo"]["ohm"])
                                        : core::OhmInfo{0., 0., core::HyperMode::constant};
@@ -103,8 +109,7 @@ namespace amr
                 dict, "simulation/algo/coupling/boundary_flux", std::string{"moments"});
             auto const crossingVelocity = cppdict::get_value(
                 dict, "simulation/algo/coupling/crossing_velocity", std::string{"held"});
-            return {.mhdHall = cppdict::get_value(dict, "simulation/algo/fv_method/hall", false),
-                    .boundaryFlux     = boundaryFluxFrom(boundaryFlux),
+            return {.boundaryFlux     = boundaryFluxFrom(boundaryFlux),
                     .crossingVelocity = crossingVelocityFrom(crossingVelocity),
                     .hybridEta        = ohm.eta,
                     .hybridNu         = ohm.nu,
@@ -130,6 +135,18 @@ namespace amr
                 return core::CrossingVelocity::centred;
             throw std::runtime_error("MHD-hybrid coupling: unknown crossing_velocity " + name);
         }
+
+    private:
+        static bool bothModels_(PHARE::initializer::PHAREDict const& simulation)
+        {
+            if (!simulation.contains("models"))
+                return false;
+            auto const models = simulation["models"].template to<std::vector<std::string>>();
+            auto const has    = [&](std::string const& name) {
+                return std::find(models.begin(), models.end(), name) != models.end();
+            };
+            return has("MHDModel") and has("HybridModel");
+        }
     };
 
 
@@ -150,8 +167,8 @@ namespace amr
      * - the hybrid E is refined, as between two hybrid levels, from an E the last MHD level holds
      *   in the hybrid form (the "mirror"): the hybrid Ohm's law, with the resistive and
      *   hyper-resistive terms of the hybrid levels, evaluated on its state (OhmFromFluid), at the
-     *   start and at the end of its step. The Hall term is in it only if the MHD levels solve
-     *   Hall MHD. The level ghosts of E are interpolated linearly in time between the two, and
+     *   start and at the end of its step, with the Hall term: the MHD levels solve Hall
+     *   MHD. The level ghosts of E are interpolated linearly in time between the two, and
      *   the whole E of a new level, or where the level is new at regrid, is refined from the one
      *   at the time of the fill.
      * Same-level communications are those of two hybrid levels.
@@ -242,7 +259,6 @@ namespace amr
             , mhdBoundaryManager_{mhdModel.boundaryManager}
             , hybBoundaryManager_{hybridModel.boundaryManager}
             , firstLevel_{firstLevel}
-            , mhdHall_{config.mhdHall}
             , hybridOhm_{config.hybridOhm()}
             , boundaryFlux_{config.boundaryFlux}
             , crossingVelocity_{config.crossingVelocity}
@@ -1295,7 +1311,9 @@ namespace amr
                     auto const onPatch   = mhdRM_->setOnPatch(*patch, rho, rhoV, B);
                     auto const hybLayout = layoutFromPatch<GridLayoutT>(*patch);
                     auto const mhdLayout = layoutFromPatch<MHDLayout>(*patch);
-                    MHDLevelOhm{hybLayout, mhdLayout, spawn_->chargePerMass(), mhdHall_,
+                    // the MHD levels solve Hall MHD, see MHDHybridConfig
+                    constexpr bool hall = true;
+                    MHDLevelOhm{hybLayout, mhdLayout, spawn_->chargePerMass(), hall,
                                 hybridOhm_}(rho, rhoV, B, Bh, mirrorJ_, mirrorNe_, mirrorVe_,
                                             mirrorPressureTerm_, pressureTerm, E);
                     hybRM_->setTime(Bh, *patch, time);
@@ -2194,7 +2212,6 @@ namespace amr
         std::shared_ptr<MHDBoundaryMan> mhdBoundaryManager_;
         std::shared_ptr<HybBoundaryMan> hybBoundaryManager_;
         int const firstLevel_;
-        bool const mhdHall_;
         core::OhmInfo const hybridOhm_;
         BoundaryFlux const boundaryFlux_;
         core::CrossingVelocity const crossingVelocity_;

@@ -184,7 +184,7 @@ std::array<double, 3> const V0{0.3, -0.2, 0.25};
 std::array<double, 3> const B0{0.6, 0.4, -0.5};
 double const P0 = 1.2;
 double const Te = 0.2;
-std::array<double, 2> const fraction{0.8, 0.2}, mass{1., 4.}, charge{1., 2.};
+std::array<double, 2> const fraction{0.8, 0.2}, mass{1., 4.}, charge{1., 4.};
 double const n0  = rho0 / (fraction[0] * mass[0] + fraction[1] * mass[1]);
 double const ne0 = n0 * (fraction[0] * charge[0] + fraction[1] * charge[1]);
 double const Pi0 = P0 - ne0 * Te;

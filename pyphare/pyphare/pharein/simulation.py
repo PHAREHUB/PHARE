@@ -705,6 +705,13 @@ def check_coupled_run(**kwargs):
             f"index of the particles ({PARTICLE_ADIABATIC_INDEX})"
         )
 
+    # only Hall MHD is supported below a hybrid level
+    if not kwargs["hall"]:
+        raise ValueError(
+            "Error: a run with both models needs the Hall term in MHD (hall=True): "
+            "ideal MHD below a hybrid level is not supported"
+        )
+
     # the hybrid solver gives no stable time step
     if kwargs["time_stepper"].mode != "constant":
         raise ValueError("Error: a run with both models needs a fixed time_step")
@@ -747,18 +754,17 @@ def check_coupled_boundary_flux(**kwargs):
 
 
 def check_coupled_hall(sim, populations):
-    """A run with both models whose MHD has the Hall term: the ion charge per unit mass,
-    sum_s f_s q_s / sum_s f_s m_s over the populations of number fractions f_s, must be 1."""
+    """A run with both models, whose MHD has the Hall term (check_coupled_run): the ion charge
+    per unit mass, sum_s f_s q_s / sum_s f_s m_s over the populations of number fractions f_s,
+    must be 1."""
     # The MHD Hall term is J x B / rho (the MHD state is mass-normalised), the hybrid one
     # J x B / ne: they agree only at one unit of charge per unit mass. To be lifted when the
     # coarse MHD carries a continuity equation per population.
-    if not sim.hall:
-        return
     charge = sum(p["fraction"] * p["charge"] for p in populations)
     mass = sum(p["fraction"] * p["mass"] for p in populations)
     if not np.isclose(charge / mass, 1.0, rtol=1e-12, atol=0):
         raise ValueError(
-            f"Error: a run with both models and the Hall term in MHD needs the ion charge "
+            f"Error: a run with both models needs the ion charge "
             f"per unit mass, sum_s f_s q_s / sum_s f_s m_s ({charge / mass}), equal to 1: "
             f"the MHD Hall term is J x B / rho, the hybrid one J x B / ne"
         )
@@ -1243,7 +1249,7 @@ class Simulation:
         currently runs either a Hybrid (kinetic ions / fluid electrons) or an MHD
         simulation, never a mix of both in the same hierarchy.
 
-        * **model_options** (``str`` or ``list``), {"HybridModel" (default), "MHDModel"}, which physics this simulation evolves. ``["MHDModel", "HybridModel"]`` runs MHD on the coarse levels and hybrid on the finer ones (in development: the two models do not exchange data yet). Such a run needs `gamma` equal to the adiabatic index of the particles (5/3), a fixed `time_step`, a `smallest_patch_size` larger than the widest ghost layer of the two models, and no restarts; its ion populations are declared in :class:`~pyphare.pharein.MHDModel`.
+        * **model_options** (``str`` or ``list``), {"HybridModel" (default), "MHDModel"}, which physics this simulation evolves. ``["MHDModel", "HybridModel"]`` runs MHD on the coarse levels and hybrid on the finer ones (in development: the two models do not exchange data yet). Such a run needs the Hall term in MHD (`hall=True`; ideal MHD below a hybrid level is not supported), an ion charge per unit mass of 1 over its populations, `gamma` equal to the adiabatic index of the particles (5/3), a fixed `time_step`, a `smallest_patch_size` larger than the widest ghost layer of the two models, and no restarts; its ion populations are declared in :class:`~pyphare.pharein.MHDModel`.
         * **max_mhd_level** (``int``), default=0, number of AMR levels evolved with MHD. Must be <= `max_nbr_levels`; for an MHD simulation it is typically set equal to `max_nbr_levels` (every level is MHD). With both models, levels [0, max_mhd_level) are MHD and the levels above are hybrid, so 0 < max_mhd_level < max_nbr_levels.
         * **gamma** (``float``), default=5/3, adiabatic index (heat capacity ratio) of the MHD fluid.
         * **eta** (``float``), default=0.0, MHD resistivity.
