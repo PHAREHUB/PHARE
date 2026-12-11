@@ -38,7 +38,8 @@
 2,O2,WENOZ,None,Rusanov
 # mhd_harris_3d (Hall)
 3,O2,WENOZ,None,Rusanov
-# O4 with WENOZ in every dimension: uniform advance profile checks, amr_convergence O4 checks
+# O4 with WENOZ in every dimension: uniform advance profile checks, amr_convergence O4 checks,
+# and the Hall compute-flux gtest (3D)
 1,O4,WENOZ,None,Rusanov
 2,O4,WENOZ,None,Rusanov
 3,O4,WENOZ,None,Rusanov

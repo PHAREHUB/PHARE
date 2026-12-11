@@ -5,6 +5,7 @@
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/numerics/differential_operators.hpp"
 #include "core/numerics/ampere/ampere.hpp"
+#include "core/numerics/constrained_transport/hall_face_pair.hpp"
 #include "core/utilities/point/point.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/utilities/index/index.hpp"
@@ -51,8 +52,9 @@ class NonIdealElectricField : NonIdealInfo // private: the kernel uses its setti
 public:
     using Info_t = NonIdealInfo;
 
-    // From point values (fourth order) the field is computed wherever the point-value current is
-    // valid: CT and the averaging of Godunov's point-value fluxes read it beyond the cell box.
+    // From point values (fourth order) the field is computed beyond the cell box, where CT and the
+    // averaging of Godunov's point-value fluxes read it: wherever the point-value current is
+    // valid, or, with the Hall term, wherever the face-pair Hall field is (HallFacePairO4).
     NonIdealElectricField(NonIdealInfo const& info, GridLayout const& layout,
                           bool const pointValues = false)
         : NonIdealInfo{info}
@@ -68,12 +70,15 @@ public:
         auto const& B   = mhd_state.B;
         auto const& rho = mhd_state.rho;
 
+        if (facePairHall_())
+            HallFacePairO4<GridLayout>{layout_}(J, B, rho, E);
+
         for_N<3>([&](auto i) {
             constexpr auto component = static_cast<Component>(i());
             auto& Ec                 = E(component);
             auto const& Jc           = J(component);
 
-            bool first       = true;
+            bool first       = !facePairHall_(); // the other terms add to the face-pair Hall field
             auto const write = [&](auto const& term) {
                 if (first)
                     onBox_<Pass::assign>(Ec, term);
@@ -86,7 +91,7 @@ public:
                 write([&](auto const& idx) { return eta * Jc(idx); });
             if (isHyperResistive)
                 writeHyperResistive_<component>(write, Jc, B, rho);
-            if (isHall)
+            if (isHall && !facePairHall_())
                 write([&](auto const& idx) { return hall_<component>(J, B, rho, idx); });
             if (first)
                 evalOnBox_(Ec, [&](auto&... args) { Ec(args...) = 0.; });
@@ -96,12 +101,16 @@ public:
 private:
     enum class Pass { assign, add };
 
+    bool facePairHall_() const { return isHall && pointValues_; }
+
     void evalOnBox_(auto& Ec, auto&& fn) const
     {
         if (pointValues_)
         {
-            layout_.evalOnShrinkedGhostBox(
-                Ec, Point{ConstArray<std::uint32_t, dimension>(point_value_current_shrink)}, fn);
+            auto const shrink = facePairHall_() ? HallFacePairO4<GridLayout>::field_shrink
+                                                : point_value_current_shrink;
+            layout_.evalOnShrinkedGhostBox(Ec, Point{ConstArray<std::uint32_t, dimension>(shrink)},
+                                           fn);
         }
         else
             layout_.evalOnBox(Ec, fn);

@@ -15,7 +15,11 @@ set(HALL_COMMON_LIBS
 )
 
 
-# no Hall case: fourth-order MHD does not support the Hall term yet
+add_executable(test-hall-compute-flux-convergence test_hall_compute_flux_convergence.cpp)
+target_include_directories(test-hall-compute-flux-convergence PRIVATE ${HALL_COMMON_INCLUDES})
+target_link_libraries(test-hall-compute-flux-convergence PRIVATE ${HALL_COMMON_LIBS})
+add_no_mpi_phare_test(test-hall-compute-flux-convergence ${CMAKE_CURRENT_BINARY_DIR})
+
 add_executable(test-ideal-compute-flux-convergence test_ideal_compute_flux_convergence.cpp)
 target_include_directories(test-ideal-compute-flux-convergence PRIVATE ${HALL_COMMON_INCLUDES})
 target_link_libraries(test-ideal-compute-flux-convergence PRIVATE ${HALL_COMMON_LIBS})

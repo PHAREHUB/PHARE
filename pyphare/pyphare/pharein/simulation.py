@@ -703,10 +703,11 @@ def check_mhd_order(**kwargs):
                 "Error: fourth-order MHD does not accept hyper-resistivity (nu > 0): it adds a "
                 "second-order term that caps the scheme at second order"
             )
-        if kwargs.get("hall", False):
+        if kwargs.get("hall", False) and kwargs.get("riemann", "") == "HLLD":
+            # the dispersive branch is damped by the upwind whistler speed in the wave fan
             raise ValueError(
-                "Error: fourth-order MHD does not support the Hall term yet: its edge field is "
-                "second order"
+                "Error: fourth-order Hall MHD needs Rusanov or HLL: HLLD cannot carry the upwind "
+                "whistler speed"
             )
 
     return mhd_order

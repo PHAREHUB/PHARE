@@ -277,8 +277,18 @@ class TestSimulation(unittest.TestCase):
             "does not accept hyper-resistivity", mhd_order=4, hall=True, nu=0.01
         )
 
-    def test_fourth_order_rejects_hall(self):
-        self.assert_invalid("does not support the Hall term", mhd_order=4, hall=True)
+    def test_fourth_order_hall_rejects_hlld(self):
+        self.assert_invalid(
+            "HLLD cannot carry the upwind whistler speed", mhd_order=4, hall=True, riemann="HLLD"
+        )
+
+        global_vars.sim = None
+        sim = simulation.Simulation(**self.mhd_kwargs(mhd_order=4, hall=True))
+        self.assertEqual(sim.mhd_order, 4)
+
+        # second order damps Hall with hyper-resistivity and accepts HLLD
+        global_vars.sim = None
+        simulation.Simulation(**self.mhd_kwargs(hall=True, nu=0.01, riemann="HLLD"))
 
     def test_bad_o4_reconstruction_is_rejected(self):
         self.assert_invalid(
