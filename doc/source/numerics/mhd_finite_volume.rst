@@ -179,8 +179,8 @@ Order of the scheme
 **PHARE's MHD scheme is second order at best, in 1D, 2D and 3D.** The reason, in one line:
 the stored cell values are used as if they were point values, and each face gets one flux
 value, so the scheme cannot be better than second order whatever the reconstruction
-(:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L66`,
-:src:`src/core/numerics/godunov_fluxes/godunov_fluxes.hpp#L106-L146`). This is an argument from the
+(:src:`src/amr/solvers/time_integrator/compute_fluxes.hpp#L59`,
+:src:`src/core/numerics/godunov_fluxes/godunov_fluxes.hpp#L98-L130`). This is an argument from the
 code. The only measurement above one dimension is the 2D AMR convergence tests, which accept
 orders between 1.70 and 2.25 (:doc:`/validation/mhd`).
 

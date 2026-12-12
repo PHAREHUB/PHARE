@@ -30,7 +30,7 @@ The picture
    initialize(), advance() in a loop | | /dev/one_time_step
 
 Steps 1 to 4 happen in that order inside ``Simulator.setup()``
-(:src:`pyphare/pyphare/simulator/simulator.py#L105-L121`).
+(:src:`pyphare/pyphare/simulator/simulator.py#L104-L122`).
 
 
 How it works
@@ -40,10 +40,10 @@ How it works
    electrons and the diagnostics are plain Python objects. Nothing reaches
    C++ yet.
 #. **The parameters go to C++.** ``populateDict()``
-   (:src:`pyphare/pyphare/pharein/__init__.py#L75-L91`) walks these objects
+   (:src:`pyphare/pyphare/pharein/__init__.py#L83-L99`) walks these objects
    and writes every value into the ``PHAREDict`` under a path such as
    ``simulation/AMR/tag_buffer``. It writes through the small pybind module
-   ``dictator`` (:src:`src/initializer/dictator.cpp#L41-L61`), which has one
+   ``dictator`` (:src:`src/initializer/dictator.cpp#L41-L65`), which has one
    function per C++ type (``add_int``, ``add_double``, ``add_string``, ...).
    Initial profiles such as the density are Python functions: they are
    stored as callable objects (``addInitFunction1D/2D/3D``) and called later
@@ -52,14 +52,14 @@ How it works
    interpolation order, refined particle number, and the MHD scheme for MHD
    runs) give a module name such as ``pybindlibs.cpp_1_1_2``
    (``simulator_id`` and ``cpp_lib``,
-   :src:`pyphare/pyphare/cpp/__init__.py#L8-L81`). Python imports it.
+   :src:`pyphare/pyphare/cpp/__init__.py#L8-L75`). Python imports it.
 #. **C++ builds the mesh hierarchy.** ``cpp_etc.make_hierarchy()`` calls
    ``PHARE::make_hierarchy`` (:src:`src/simulator/simulator_runtime.hpp#L51-L63`),
    which reads the dimension and the grid from the dictionary and creates the
    SAMRAI hierarchy.
 #. **C++ builds the simulator.** The module's ``make_simulator`` creates
    ``Simulator<options>`` and calls its ``setup`` with the dictionary
-   (``makeSimulator``, :src:`src/simulator/simulator.hpp#L629-L635`).
+   (``makeSimulator``, :src:`src/simulator/simulator.hpp#L658-L664`).
    Every C++ object then reads its own part of the dictionary in its
    constructor (solvers, messengers, diagnostics, ...).
 
@@ -76,7 +76,7 @@ object, so the compiler can produce fast loops. They cannot be chosen at run
 time.
 
 **Fix.** Each line of :src:`res/sim/all.txt` is one :term:`build
-permutation`. At build time, :src:`src/python3/CMakeLists.txt#L9-L58` turns
+permutation`. At build time, :src:`src/python3/CMakeLists.txt#L9-L62` turns
 each line into its own module, compiled from the same source file with the
 line as a macro (``PHARE_SIM_STR``). In that module,
 ``resolve_simulator_options()`` turns the macro into the ``SimOpts`` of the
@@ -88,7 +88,7 @@ of the line: it is read at run time.
 **What you see when it is missing.** If the run needs a combination that was
 not built, ``cpp_lib`` raises ``ModuleNotFoundError`` with the exact line to
 add to ``res/sim/all.txt`` and the list of modules that exist
-(:src:`pyphare/pyphare/cpp/__init__.py#L55-L69`). Add the line, rebuild.
+(:src:`pyphare/pyphare/cpp/__init__.py#L49-L63`). Add the line, rebuild.
 
 The dictionary is a singleton
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -97,10 +97,10 @@ The dictionary is a singleton
 and many C++ objects, created at different times, need to read them.
 
 **Fix.** ``PHAREDictHandler::INSTANCE()`` holds one dictionary for the whole
-process (:src:`src/initializer/data_provider.hpp#L77-L96`). Python writes
+process (:src:`src/initializer/data_provider.hpp#L111-L130`). Python writes
 into it; C++ constructors read from it. ``stop()`` deletes it. The Python
 ``Simulator`` calls it (``clearDict``,
-:src:`pyphare/pyphare/pharein/__init__.py#L66-L72`) when it is reset, so a
+:src:`pyphare/pyphare/pharein/__init__.py#L74-L80`) when it is reset, so a
 second simulation in the same Python process does not see stale values.
 
 The stand-alone executable takes another road
@@ -115,7 +115,7 @@ hierarchy and finds the simulator with ``makeSimulatorAtRuntime``
 (:src:`src/simulator/simulator_runtime.hpp#L19-L32`). That function loops
 over a fixed, short list of combinations compiled into the executable,
 ``phare_exe_default_simulators()``
-(:src:`src/simulator/simulator_def.hpp#L169-L184`): 1D, 2D and 3D, orders 1
+(:src:`src/simulator/simulator_def.hpp#L168-L183`): 1D, 2D and 3D, orders 1
 to 3, the default refined particle number, hybrid only. Use the Python
 ``Simulator`` for any other combination: for a run outside this list,
 ``makeSimulatorAtRuntime`` finds no simulator and returns an empty pointer.

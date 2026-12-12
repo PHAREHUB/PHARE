@@ -658,8 +658,12 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
     }
 
     for (auto& patch : rm.enumerate(level, ions))
-        ionUpdater_.updateIons(ions);
+        ionUpdater_.updateIons(ions, amr::layoutFromPatch<GridLayout>(*patch));
 
+    {
+        PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::fillIonMomentGhosts");
+        fromCoarser.fillIonMomentGhosts(ions, level, newTime);
+    }
     // no need to update time, since it has been done before
 }
 

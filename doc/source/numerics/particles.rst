@@ -75,10 +75,16 @@ cost, wider ghost regions.
 The same shape is used both ways (the usual particle-in-cell choice):
 
 * **particles → grid** (*deposition*): density += weight × shape, flux +=
-  weight × velocity × shape, on the nodes the cloud covers.
+  weight × velocity × shape, on the nodes the cloud covers. Ohm's law is given that flux
+  averaged to the positions of each electric-field component (:doc:`hybrid_ohm`).
 * **grid → particles** (*interpolation*): E and B at the particle are the
   shape-weighted average of nearby values, each component at its place on the
-  staggered grid (:doc:`/numerics/grid`).
+  staggered grid (:doc:`/numerics/grid`). Along a direction where an E or B component is
+  staggered, it is read as if first averaged to the nodes of the density: for E, the transpose
+  of the average above, so the work of E on the particles is exactly the grid sum of that
+  averaged flux times E, and that current has the density's shape, which keeps the density right
+  behind shocks; for B, the same weights, so a plasma drifting at v feels no force where
+  E = −v × B (:doc:`hybrid_ohm`).
 
 The pusher: modified Boris
 --------------------------
