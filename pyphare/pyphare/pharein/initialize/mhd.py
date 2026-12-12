@@ -27,6 +27,7 @@ def _populate_algo(dp, sim):
     )
     dp.add_bool("simulation/algo/fv_method/hall", sim.hall)
     dp.add_double("simulation/algo/to_primitive/heat_capacity_ratio", sim.gamma)
+    dp.add_double("simulation/algo/to_primitive/pressure_floor", sim.pressure_floor)
     dp.add_double("simulation/algo/to_conservative/heat_capacity_ratio", sim.gamma)
     dp.add_double("simulation/algo/constrained_transport/resistivity", sim.eta)
     dp.add_double("simulation/algo/constrained_transport/hyper_resistivity", sim.nu)
@@ -56,6 +57,8 @@ def _populate_state(dp, sim):
         dp.add_init_function(
             sim.ndim, maginit_path + f"{k}_component", modelDict[f"b{k}"]
         )
+
+    dp.add_bool("simulation/mhd_state/magnetic/total", modelDict["b_is_total"])
 
     dp.add_init_function(
         sim.ndim, "simulation/mhd_state/pressure/initializer", modelDict["p"]

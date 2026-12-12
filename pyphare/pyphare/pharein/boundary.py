@@ -17,8 +17,10 @@ a dict[location] -> Boundary stored as Simulation.domain_boundaries.
 import math
 import numbers
 from abc import ABC
-from dataclasses import InitVar, dataclass, fields
+from dataclasses import MISSING, InitVar, dataclass, fields
 from inspect import signature
+
+import numpy as np
 
 from ..core import phare_utilities
 
@@ -145,6 +147,172 @@ class SuperMagnetofastInflowBoundary(Boundary):
         _add_inflow_vector(dp, bc_path, "B", self.B)
 
 
+def _as_space_time_function(component, ndim, location, axis):
+    """A wall velocity component as a function f(x[, y[, z]], t): a number becomes a constant."""
+    if component is None:
+        component = 0.0
+    if isinstance(component, numbers.Real):
+        value = float(component)
+        return lambda *args: args[0] * 0.0 + value
+    if not callable(component):
+        raise TypeError(
+            f"'velocity' component {axis} at line-tied boundary '{location}' must be a number "
+            f"or a function of ({', '.join('xyz'[:ndim])}, t), got {component!r}"
+        )
+    if not _takes(component, ndim + 1):
+        raise ValueError(
+            f"'velocity' component {axis} at line-tied boundary '{location}' must be callable "
+            f"with {ndim + 1} arguments ({', '.join('xyz'[:ndim])}, t)"
+        )
+    return component
+
+
+def _takes(function, nargs):
+    """Whether function can be called with nargs positional arguments."""
+    try:
+        signature(function).bind(*([0.0] * nargs))
+    except TypeError:
+        return False
+    except ValueError:  # no signature available (some builtins): let the call decide
+        return True
+    return True
+
+
+def check_line_tied_walls(domain_boundaries, periodicities, domain, dl, final_time):
+    """
+    A moving line-tied wall must be at rest where it meets another wall: there the other wall
+    holds the field lines too, and the two would disagree on the electric field of their common
+    edge. The velocity is sampled within 4 cells of each such edge, at a few times of the run.
+    """
+    ndim = len(domain)
+    margin = 4
+    for location, wall in domain_boundaries.items():
+        if not isinstance(wall, LineTiedBoundary) or wall.velocity is None:
+            continue
+        normal = _BOUNDARY_NORMAL_INDEX[location[0]]
+        tangents = [d for d in range(ndim) if d != normal and not periodicities[d]]
+        if not tangents:
+            continue
+        on_wall = 0.0 if location[1:] == "lower" else domain[normal]
+        times = np.linspace(0.0, final_time, 5)
+
+        def speed(points, t):
+            return np.sqrt(
+                sum(
+                    np.broadcast_to(np.asarray(u(*points, t), dtype=float), points[0].shape) ** 2
+                    for u in wall.velocity
+                )
+            )
+
+        # the speed scale of the wall: its largest value on a coarse sampling of the whole wall
+        axes = [
+            np.array([on_wall]) if d == normal else np.linspace(0.0, domain[d], 65)
+            for d in range(ndim)
+        ]
+        whole = [c.ravel() for c in np.meshgrid(*axes, indexing="ij")]
+        scale = max(speed(whole, t).max() for t in times)
+        if scale == 0.0:
+            continue
+
+        for d in tangents:
+            for side, edge in (("lower", 0.0), ("upper", domain[d])):
+                inward = 1.0 if side == "lower" else -1.0
+                axes = [
+                    np.array([on_wall])
+                    if k == normal
+                    else edge + inward * np.arange(margin + 1) * dl[d]
+                    if k == d
+                    else np.linspace(0.0, domain[k], 65)
+                    for k in range(ndim)
+                ]
+                strip = [c.ravel() for c in np.meshgrid(*axes, indexing="ij")]
+                worst = max(speed(strip, t).max() for t in times)
+                if worst > 1e-6 * scale:
+                    raise ValueError(
+                        f"the line-tied wall '{location}' moves where it meets the wall "
+                        f"'{'xyz'[d]}{side}' (speed {worst:.3g} within {margin} cells of their "
+                        f"common edge, {scale:.3g} at most on the wall): its 'velocity' must "
+                        f"vanish there"
+                    )
+
+
+@dataclass
+class LineTiedBoundary(Boundary):
+    """
+    A wall the plasma sticks to and in which the field lines are frozen (the solar surface seen
+    from the corona). It is at rest unless a `velocity` is given: three components, each a number
+    or a function of space and time, the one normal to the wall being zero.
+
+    A motion that follows the contours of the normal magnetic field B_n leaves it unchanged, and
+    its electric field on the wall, -u x B_n n, derives from a potential: E = -grad(potential).
+    Giving that `potential`, a function of space and time, next to the velocity keeps B_n on the
+    wall to round-off, where the velocity alone lets it drift at the order of the scheme.
+    """
+
+    type = "line-tied"
+    velocity: object = None
+    potential: object = None
+    location: InitVar[str] = None
+    ndim: InitVar[int] = None
+
+    def __post_init__(self, location, ndim):
+        if self.potential is not None:
+            if self.velocity is None:
+                raise ValueError(
+                    f"'potential' at line-tied boundary '{location}' comes with the 'velocity' "
+                    f"of the wall: the potential only replaces the electric field deduced from it"
+                )
+            if ndim != 3:
+                # in 1D and 2D part of the electric field of the motion lies along an
+                # invariant direction, where a potential has no gradient
+                raise ValueError(
+                    f"'potential' at line-tied boundary '{location}' is only available in 3D"
+                )
+            if not callable(self.potential) or not _takes(self.potential, ndim + 1):
+                raise ValueError(
+                    f"'potential' at line-tied boundary '{location}' must be a function of "
+                    f"({', '.join('xyz'[:ndim])}, t)"
+                )
+        if self.velocity is None:
+            return
+        try:
+            components = list(self.velocity)
+        except TypeError:
+            raise TypeError(
+                f"'velocity' at line-tied boundary '{location}' must have 3 components, "
+                f"got {self.velocity!r}"
+            )
+        if len(components) != 3:
+            raise ValueError(
+                f"'velocity' at line-tied boundary '{location}' must have 3 components, "
+                f"got {len(components)}"
+            )
+        normal = _BOUNDARY_NORMAL_INDEX[location[0]]
+        normal_component = components[normal]
+        if not (
+            normal_component is None
+            or (isinstance(normal_component, numbers.Real) and normal_component == 0)
+        ):
+            raise ValueError(
+                f"'velocity' at line-tied boundary '{location}' must be tangent to the wall: "
+                f"its {location[0]} component must be 0 or None, got {components[normal]!r}"
+            )
+        self.velocity = tuple(
+            _as_space_time_function(c, ndim, location, axis)
+            for c, axis in zip(components, "xyz")
+        )
+
+    def populate_dict(self, dp, bc_path, ndim):
+        super().populate_dict(dp, bc_path, ndim)
+        if self.velocity is not None:
+            for axis, component in zip("xyz", self.velocity):
+                dp.add_space_time_function(
+                    ndim, f"{bc_path}/velocity/{axis}", component
+                )
+        if self.potential is not None:
+            dp.add_space_time_function(ndim, f"{bc_path}/potential", self.potential)
+
+
 # ------------------------------------------------------------------------------
 
 # this dict fills itself automatically once a Boundary's subclass
@@ -224,7 +392,8 @@ def resolve_boundaries(ndim, **kwargs):
                 f"Boundary type '{boundary_type}' at '{location}' does not take "
                 f"{unexpected}; expected keys: {expected}"
             )
-        for key in expected:
+        required = [f.name for f in fields(ctor) if f.default is MISSING]
+        for key in required:
             if key not in params:
                 raise KeyError(
                     f"Boundary type '{boundary_type}' at '{location}' requires '{key}'"

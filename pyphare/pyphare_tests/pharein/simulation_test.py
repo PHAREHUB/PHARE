@@ -5,6 +5,7 @@ import numpy as np
 
 from pyphare.core import phare_utilities
 from pyphare.pharein import global_vars, simulation, tagging
+from pyphare.pharein.external_field import DipoleExternalField
 from pyphare.pharein.initialize import general, hybrid, mhd
 from pyphare.pharein.mhd_model import MHDModel
 
@@ -204,6 +205,27 @@ class TestSimulation(unittest.TestCase):
         with self.assertRaises(ValueError):
             MHDModel(bx=lambda x: np.where(x > 9.0, 0.6, 0.5), by=lambda x: 1.0)
 
+    def _inflow_sim_2d(self, with_external_field):
+        sim = self._inflow_sim(cells=(80, 40), domain_size=(10.0, 8.0))
+        if with_external_field:
+            DipoleExternalField(position=(5.0, 4.0), moment=(0.0, 1.0), radius=1.0)
+        return sim
+
+    def test_inflow_normal_b_skipped_for_b1_with_external_field(self):
+        s = self._inflow_sim_2d(with_external_field=True)
+        MHDModel(b1x=lambda x, y: 0.7 + 0 * x)
+        self.assertIsNotNone(s.model)
+
+    def test_inflow_normal_b_checked_for_b1_without_external_field(self):
+        self._inflow_sim_2d(with_external_field=False)
+        with self.assertRaises(ValueError):
+            MHDModel(b1x=lambda x, y: 0.7 + 0 * x)
+
+    def test_inflow_normal_b_checked_for_total_with_external_field(self):
+        self._inflow_sim_2d(with_external_field=True)
+        with self.assertRaises(ValueError):
+            MHDModel(bx=lambda x, y: 0.7 + 0 * x)
+
     def tagging_simulation(self, **kwargs):
         return simulation.Simulation(
             time_step_nbr=self.time_step_nbr,
@@ -214,6 +236,41 @@ class TestSimulation(unittest.TestCase):
             refinement="tagging",
             **kwargs,
         )
+
+    def _check_boxes(self, boxes, periodicities):
+        return simulation.check_refinement_boxes(
+            2,
+            refinement_boxes=boxes,
+            cells=(40, 40),
+            periodicities=periodicities,
+            refinement_ratio=2,
+            nesting_buffer=np.array([1, 1]),
+            smallest_patch_size=np.array([5, 5]),
+        )
+
+    def test_refinement_box_may_touch_a_wall(self):
+        # x is not periodic: a refined box may start on the lower wall and end on the upper one
+        for box in ([(0, 10), (19, 29)], [(20, 10), (39, 29)]):
+            boxes, nlevels = self._check_boxes({"L0": {"B0": box}}, [False, True])
+            self.assertEqual(2, nlevels)
+
+    def test_refinement_box_may_not_touch_a_periodic_border(self):
+        with self.assertRaises(ValueError):
+            self._check_boxes({"L0": {"B0": [(0, 10), (19, 29)]}}, [True, True])
+        with self.assertRaises(ValueError):
+            self._check_boxes({"L0": {"B0": [(10, 0), (29, 19)]}}, [False, True])
+
+    def test_second_refined_level_may_touch_the_wall_its_coarser_level_touches(self):
+        self._check_boxes(
+            {"L0": {"B0": [(0, 10), (19, 29)]}, "L1": {"B0": [(0, 24), (19, 43)]}},
+            [False, True],
+        )
+        # away from the wall the nesting buffer still applies
+        with self.assertRaises(ValueError):
+            self._check_boxes(
+                {"L0": {"B0": [(0, 10), (19, 29)]}, "L1": {"B0": [(0, 20), (19, 43)]}},
+                [False, True],
+            )
 
     def test_tagging_unknown_top_level_key_raises(self):
         with self.assertRaises(ValueError):
