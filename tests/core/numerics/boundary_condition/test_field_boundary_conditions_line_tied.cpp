@@ -355,8 +355,8 @@ void checkIdealFieldOnEveryWall(Layout const& layout)
     for (std::size_t iNormal = 0; iNormal < dim; ++iNormal)
         for (auto const side : {Side::Lower, Side::Upper})
         {
-            auto const location = static_cast<BoundaryLocation>(2 * iNormal
-                                                                + (side == Side::Upper ? 1 : 0));
+            auto const location
+                = static_cast<BoundaryLocation>(2 * iNormal + (side == Side::Upper ? 1 : 0));
             SCOPED_TRACE("wall " + std::to_string(static_cast<int>(location)));
 
             UsableVecFieldMHD<dim> Evec{"E", layout, MHDQuantity::Vector::E};
@@ -370,7 +370,8 @@ void checkIdealFieldOnEveryWall(Layout const& layout)
                 {
                     auto& b = (*vec)[c];
                     for_each_point(layout.ghostBoxFor(b), [&](auto const& index) {
-                        b(index) = formula(layout.fieldNodeCoordinates(b, layout.localToAMR(index)));
+                        b(index)
+                            = formula(layout.fieldNodeCoordinates(b, layout.localToAMR(index)));
                     });
                 }
             }
@@ -380,11 +381,11 @@ void checkIdealFieldOnEveryWall(Layout const& layout)
 
             Wall{velocity}.apply(E, B1, B0, location, layout, time);
 
-            auto const iWall = side == Side::Lower
-                                   ? layout.physicalStartIndex(QtyCentering::primal,
-                                                               static_cast<Direction>(iNormal))
-                                   : layout.physicalEndIndex(QtyCentering::primal,
-                                                             static_cast<Direction>(iNormal));
+            auto const iWall     = side == Side::Lower
+                                       ? layout.physicalStartIndex(QtyCentering::primal,
+                                                                   static_cast<Direction>(iNormal))
+                                       : layout.physicalEndIndex(QtyCentering::primal,
+                                                                 static_cast<Direction>(iNormal));
             std::size_t const t1 = (iNormal + 1) % 3;
             std::size_t const t2 = (iNormal + 2) % 3;
             std::size_t nSet     = 0;
@@ -399,7 +400,7 @@ void checkIdealFieldOnEveryWall(Layout const& layout)
                         EXPECT_DOUBLE_EQ(e(index), untouched) << "component " << c;
                         return;
                     }
-                    auto const x  = layout.fieldNodeCoordinates(e, layout.localToAMR(index));
+                    auto const x    = layout.fieldNodeCoordinates(e, layout.localToAMR(index));
                     double const bn = b1[iNormal](x) + b0[iNormal](x);
                     double const expected = c == t1 ? -u(t2, x, time) * bn : u(t1, x, time) * bn;
                     EXPECT_NEAR(e(index), expected, 1e-13) << "component " << c;

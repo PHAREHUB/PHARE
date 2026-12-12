@@ -110,8 +110,8 @@ public:
                     // odd reflection about the wall value extrapolated from the first two
                     // interior cells: B_wall = (3 B_0 - B_1) / 2, B(ghost) = 2 B_wall - B(mirror)
                     auto const first = gridLayout.boundaryMirrored(
-                        direction, side, centering, closestGhost_(index, iNormal, side, gridLayout,
-                                                                  centering));
+                        direction, side, centering,
+                        closestGhost_(index, iNormal, side, gridLayout, centering));
                     auto second = first;
                     second[iNormal]
                         = side == Side::Lower ? second[iNormal] + 1 : second[iNormal] - 1;
@@ -132,7 +132,7 @@ private:
     static auto closestGhost_(auto index, std::size_t const iNormal, Side const side,
                               GridLayoutT const& gridLayout, QtyCentering const centering)
     {
-        auto const d = static_cast<Direction>(iNormal);
+        auto const d   = static_cast<Direction>(iNormal);
         index[iNormal] = side == Side::Lower ? gridLayout.physicalStartIndex(centering, d) - 1
                                              : gridLayout.physicalEndIndex(centering, d) + 1;
         return index;
