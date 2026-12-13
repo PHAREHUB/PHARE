@@ -113,7 +113,7 @@ def find_quantity_file(directory, key, format=None):
                         (the message asks for ``format=``)
       FileNotFoundError no file for that quantity (in that format): the message lists what
                         the directory holds
-    The file is not opened: a vtkhdf file written without data (master writes empty
+    The file is not opened: a vtkhdf file written without data (before #1197, empty
     ``*momentum_tensor.vtkhdf``) is returned, and the reader's FormatError comes when it is
     opened.
     """

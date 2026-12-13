@@ -153,7 +153,7 @@ def write_vtkhdf(
     amrbox_cols     6 (unused columns 0) or 2*dim
     boundary_conditions  True: old attribute boundary_conditions=["periodic",...]
                     instead of periodicities
-    no_data         True: only Steps/Values (what momentum_tensor files contain)
+    no_data         True: only Steps/Values (momentum_tensor files before #1197)
     incomplete_last None, "values" (one more time in Values, killed before any
                     level was written) or "level0" (one more step written for
                     level 0 only) or "unresized" (one more step: level 0 complete,
