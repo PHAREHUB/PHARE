@@ -8,3 +8,7 @@ add_subdirectory(timestamps)
 add_subdirectory(scratch)
 add_subdirectory(enum_table)
 # add_subdirectory(point)
+
+if (withPhlop)
+  add_subdirectory(phlop)
+endif(withPhlop)
