@@ -259,8 +259,6 @@ template<auto opts>
 void Simulator<opts>::diagnostics_init(initializer::PHAREDict const& dict, auto& model,
                                        int const minLevel, int const maxLevel)
 {
-    using Model = std::decay_t<decltype(model)>;
-
     if (bool const coupled = find_model("HybridModel") and find_model("MHDModel"); coupled)
     {
         // The model's data exists on its levels only: its manager is bound to them, for regular,
