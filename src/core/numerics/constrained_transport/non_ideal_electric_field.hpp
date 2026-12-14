@@ -4,6 +4,8 @@
 #include "core/def.hpp"
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/numerics/differential_operators.hpp"
+#include "core/numerics/ampere/ampere.hpp"
+#include "core/utilities/point/point.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
@@ -49,9 +51,13 @@ class NonIdealElectricField : NonIdealInfo // private: the kernel uses its setti
 public:
     using Info_t = NonIdealInfo;
 
-    NonIdealElectricField(NonIdealInfo const& info, GridLayout const& layout)
+    // From point values (fourth order) the field is computed wherever the point-value current is
+    // valid: CT and the averaging of Godunov's point-value fluxes read it beyond the cell box.
+    NonIdealElectricField(NonIdealInfo const& info, GridLayout const& layout,
+                          bool const pointValues = false)
         : NonIdealInfo{info}
         , layout_{layout}
+        , pointValues_{pointValues}
     {
     }
 
@@ -83,19 +89,30 @@ public:
             if (isHall)
                 write([&](auto const& idx) { return hall_<component>(J, B, rho, idx); });
             if (first)
-                layout_.evalOnBox(Ec, [&](auto&... args) { Ec(args...) = 0.; });
+                evalOnBox_(Ec, [&](auto&... args) { Ec(args...) = 0.; });
         });
     }
 
 private:
     enum class Pass { assign, add };
 
+    void evalOnBox_(auto& Ec, auto&& fn) const
+    {
+        if (pointValues_)
+        {
+            layout_.evalOnShrinkedGhostBox(
+                Ec, Point{ConstArray<std::uint32_t, dimension>(point_value_current_shrink)}, fn);
+        }
+        else
+            layout_.evalOnBox(Ec, fn);
+    }
+
     // one pass over the E_c edges per active term, so each loop is compiled for that term only;
     // the first active term writes E_c, the next ones add to it
     template<Pass pass>
     void onBox_(auto& Ec, auto const& term) const
     {
-        layout_.evalOnBox(Ec, [&](auto&... args) {
+        evalOnBox_(Ec, [&](auto&... args) {
             MeshIndex<dimension> idx{args...};
             if constexpr (pass == Pass::assign)
                 Ec(idx) = term(idx);
@@ -197,6 +214,7 @@ private:
     }
 
     GridLayout layout_;
+    bool const pointValues_;
 };
 
 } // namespace PHARE::core
