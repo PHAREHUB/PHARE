@@ -478,6 +478,13 @@ namespace amr
          * @brief The first hybrid level on new boxes: what the old level covered is copied from
          * it (B, E, domain particles), the rest refined or made from the MHD level, as for a new
          * level; the level ghost particles are made again over the whole new border.
+         *
+         * Mass is conserved one way only. Cells that become hybrid receive particles whose
+         * weights sum to rho dV: exact. Cells that return to MHD keep the density of the last
+         * synchronisation (the coarsened node deposit of the particles, coarsenStateOntoMHD_),
+         * not the mass of the particles they held: each regrid that removes hybrid cells changes
+         * the total mass by a zero-mean amount of the size of the particle noise, measured at
+         * about 0.6 / sqrt(number of particles in the MHD cell) of the mass of each such cell.
          */
         void regrid(hierarchy_ptr const& hierarchy, int const levelNumber,
                     level_ptr const& oldLevel, IPhysicalModel& model,
