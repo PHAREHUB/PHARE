@@ -58,9 +58,21 @@ namespace PHARE::core
  * eta may depend on the position (damping layers): EtaAt gives it at each E point, as Ohm's law
  * reads it. The default is a uniform eta.
  *
+ * Time centering. The ions are pushed twice per step (doc/source/numerics/
+ * hybrid_time_integration.rst): a trial push from the time-n moments, then the real push from
+ * the time-n particles with the predicted n+1 moments. E average holds the mean of eta (J + G)
+ * at n and at n+1. The correction is centered the same way: write it Es = E - eta q (W J + P),
+ * W = w and P = w (n_e V_s - sum_k q_k F_k) the population term. The trial push (FrictionPush::
+ * trial) keeps W and P from the time-n moments; the real push (FrictionPush::real) uses the
+ * average of these and of those of the predicted moments. Pushing the real particles with the
+ * predicted terms alone would make the friction first order in time.
+ *
  * The sum of these frictions over all ions is - n_e (eta J + D), with D = eta G the differential
  * drift term of Ohm's law (IonDrift below, D = 0 when all charges are equal): ions and electrons
- * conserve momentum.
+ * conserve momentum. This holds node by node for the moments, not exactly on the particles: the
+ * force on the particles of s at an E point is q_s n_s Es with n_s gathered with the weights of
+ * the push, not projected from the moment nodes. The two differ where the density changes at the
+ * cell scale (with two populations or more; one population feels E - eta J and is not concerned).
  */
 /* Ion moments of the friction, on every moment node: no layout, no eta, no state.
  *
@@ -76,6 +88,10 @@ namespace PHARE::core
  */
 struct IonDrift
 {
+    // Exact comparison on purpose: this only skips computing G, which is exactly 0 when all
+    // charges are equal (they are read from the input, so equal charges are the same double).
+    // Charges that differ, even slightly, give a non-zero G that must be computed: a tolerance
+    // would drop it.
     template<typename Ions>
     NO_DISCARD static bool hasMixedCharges(Ions const& ions)
     {
@@ -92,14 +108,6 @@ struct IonDrift
         for (auto const& pop : ions)
             S += pop.charge() * pop.charge() * pop.particleDensity().data()[i];
         return S > 0 ? ions.chargeDensity().data()[i] / S : 0.;
-    }
-
-    // w on every node
-    template<typename Ions, typename Field>
-    static void weight(Ions const& ions, Field& w)
-    {
-        for (std::size_t i = 0; i < w.size(); ++i)
-            w.data()[i] = weightAt(ions, i);
     }
 
     // G on every node
@@ -130,6 +138,13 @@ struct UniformEta
 };
 
 
+//! which ion push of the time step the friction terms are for (see IonFriction)
+enum class FrictionPush {
+    trial, //!< from the time-n moments, which are kept
+    real   //!< the average of the kept time-n terms and of those of the predicted moments
+};
+
+
 template<typename GridLayout, typename EtaAt = UniformEta>
 class IonFriction
 {
@@ -151,53 +166,67 @@ public:
     }
 
 
-    /* Es = E + F_s / q_s for the population pop, on the whole ghost box of E.
-     * weight from IonDrift::weight(), J = curl B on the ghost box of J shrunk by one, popTerm a
-     * primal scratch vector field (overwritten). Reads the moments of pop: call before they are
-     * reset. A single population feels E - eta J exactly: weight, popTerm and the moments are not
-     * read.
-     */
-    template<typename Pop, typename Ions, typename Field, typename VecField>
-    void operator()(Pop const& pop, Ions const& ions, Field const& weight, VecField const& J,
-                    VecField& popTerm, VecField const& E, VecField& Es) const
+    // the field of a single population, Es = E - eta J on the whole ghost box of E: no moment
+    // is read. J = curl B on the ghost box of J shrunk by one
+    template<typename VecField>
+    void minusEtaJ(VecField const& J, VecField const& E, VecField& Es) const
     {
-        if (ions.size() == 1)
-        {
-            minusEtaJ_<Component::X>(J, E, Es);
-            minusEtaJ_<Component::Y>(J, E, Es);
-            minusEtaJ_<Component::Z>(J, E, Es);
-            return;
-        }
-
-        populationTerm_(pop, ions, weight, popTerm);
-
-        auto const q = pop.charge();
-        correct_<Component::X, Scalar::Ex, Scalar::Vx>(q, weight, J, popTerm, E, Es);
-        correct_<Component::Y, Scalar::Ey, Scalar::Vy>(q, weight, J, popTerm, E, Es);
-        correct_<Component::Z, Scalar::Ez, Scalar::Vz>(q, weight, J, popTerm, E, Es);
+        minusEtaJ_<Component::X>(J, E, Es);
+        minusEtaJ_<Component::Y>(J, E, Es);
+        minusEtaJ_<Component::Z>(J, E, Es);
     }
 
 
-private:
-    // w (n_e V_s - sum_k q_k F_k) on every node, 0 where n_s = 0
-    template<typename Pop, typename Ions, typename Field, typename VecField>
-    void populationTerm_(Pop const& pop, Ions const& ions, Field const& weight,
-                         VecField& popTerm) const
+    /* The friction terms of a push, on every moment node, from the current moments: W = w
+     * (common to all populations, a scalar field) and P the population term of pop (a vector
+     * field). With push = trial they are set from the moments; with push = real they become the
+     * average of the values they hold (those of the trial push) and of those of the moments.
+     * Both read the moments: call them before any population is moved.
+     */
+    template<typename Ions, typename Field>
+    static void weight(Ions const& ions, Field& W, FrictionPush const push)
     {
-        auto const& ns  = pop.particleDensity();
-        auto const& ne  = ions.chargeDensity();
-        auto const* nsp = ns.data();
-        auto const* nep = ne.data();
-        auto const* wp  = weight.data();
+        for (std::size_t i = 0; i < W.size(); ++i)
+            set_(W.data()[i], IonDrift::weightAt(ions, i), push);
+    }
 
+    template<typename Pop, typename Ions, typename VecField>
+    static void populationTerm(Pop const& pop, Ions const& ions, VecField& P,
+                               FrictionPush const push)
+    {
+        auto const* ns = pop.particleDensity().data();
+        auto const* ne = ions.chargeDensity().data();
         for (auto const c : {Component::X, Component::Y, Component::Z})
         {
             auto const* fs = pop.flux()(c).data();
             auto const* fq = ions.chargeFlux()(c).data();
-            auto* out      = popTerm(c).data();
-            for (std::size_t i = 0; i < ns.size(); ++i)
-                out[i] = nsp[i] > 0 ? wp[i] * (nep[i] * fs[i] / nsp[i] - fq[i]) : 0.;
+            auto* out      = P(c).data();
+            for (std::size_t i = 0; i < pop.particleDensity().size(); ++i)
+            {
+                auto const w = IonDrift::weightAt(ions, i);
+                set_(out[i], ns[i] > 0 ? w * (ne[i] * fs[i] / ns[i] - fq[i]) : 0., push);
+            }
         }
+    }
+
+
+    // Es = E - eta q (W J + P) on the whole ghost box of E, W and P projected from the moment
+    // nodes, J read as in minusEtaJ
+    template<typename Field, typename VecField>
+    void field(double const q, Field const& W, VecField const& P, VecField const& J,
+               VecField const& E, VecField& Es) const
+    {
+        field_<Component::X, Scalar::Ex, Scalar::Vx>(q, W, P, J, E, Es);
+        field_<Component::Y, Scalar::Ey, Scalar::Vy>(q, W, P, J, E, Es);
+        field_<Component::Z, Scalar::Ez, Scalar::Vz>(q, W, P, J, E, Es);
+    }
+
+
+private:
+    // value set (trial) or averaged with the one held (real)
+    static void set_(double& held, double const value, FrictionPush const push)
+    {
+        held = push == FrictionPush::trial ? value : 0.5 * (held + value);
     }
 
 
@@ -231,23 +260,21 @@ private:
 
 
     template<auto component, auto eQty, auto vQty, typename Field, typename VecField>
-    void correct_(double const q, Field const& weight, VecField const& J, VecField const& popTerm,
-                  VecField const& E, VecField& Es) const
+    void field_(double const q, Field const& W, VecField const& P, VecField const& J,
+                VecField const& E, VecField& Es) const
     {
-        auto const& Ec = E(component);
-        auto const& Jc = J(component);
-        auto const& Pc = popTerm(component);
-        auto& Esc      = Es(component);
-
+        auto const& Ec   = E(component);
+        auto const& Jc   = J(component);
+        auto const& Pc   = P(component);
+        auto& Esc        = Es(component);
         auto const inner = shrink(layout_.ghostBoxFor(Esc), 1);
 
         layout_.evalOnGhostBox(Esc, [&](auto const&... ijk) {
-            auto const clamped   = clamped_(inner, ijk...);
-            auto const weightOnE = GridLayout::template project<Scalar::rho, eQty>(weight, clamped);
-            auto const popOnE    = GridLayout::template project<vQty, eQty>(Pc, clamped);
-
-            auto const coef = etaAt_(Esc, ijk...) * q;
-            Esc(ijk...)     = Ec(ijk...) - coef * (weightOnE * Jc(clamped.toArray()) + popOnE);
+            auto const clamped = clamped_(inner, ijk...);
+            auto const WonE    = GridLayout::template project<Scalar::rho, eQty>(W, clamped);
+            auto const PonE    = GridLayout::template project<vQty, eQty>(Pc, clamped);
+            auto const coef    = etaAt_(Esc, ijk...) * q;
+            Esc(ijk...)        = Ec(ijk...) - coef * (WonE * Jc(clamped.toArray()) + PonE);
         });
     }
 
