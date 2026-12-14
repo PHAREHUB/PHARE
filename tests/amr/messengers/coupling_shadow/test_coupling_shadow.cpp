@@ -2006,7 +2006,9 @@ TEST(CouplingShadowFeasibility, Q5_levelGhostCellSets)
 TEST(CouplingShadowFeasibility, Q6_sharedGhostBitwise)
 {
     if (auto const* np = std::getenv("FEAS_EXPECT_NP"))
+    {
         ASSERT_EQ(mpiSize(), std::atoi(np));
+    }
     emit("Q6 MPI size = " + std::to_string(mpiSize()));
     auto const all = layouts();
     runQ6<Types<2>>(all[1]); // abutting

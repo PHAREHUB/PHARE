@@ -548,7 +548,9 @@ CellParticles particlesByCell(CoupledSimulator& sim, int const ln, std::string c
                 {
                     std::sort(rows.begin(), rows.end());
                     if (auto const it = cells.find(cell); it != cells.end())
+                    {
                         EXPECT_EQ(it->second, rows);
+                    }
                     cells[cell] = rows;
                 }
             }
@@ -606,7 +608,9 @@ public:
             {
                 std::sort(rows.begin(), rows.end());
                 if (auto const it = recorded[pop].find(cell); it != recorded[pop].end())
+                {
                     EXPECT_EQ(it->second, rows);
+                }
                 recorded[pop][cell] = rows;
             }
         }
@@ -1450,8 +1454,10 @@ TEST(MHDHybridThreeLevels, HandBackRefillsLevel0ForTheNextStepNoStaleRead)
     for (std::string const name : {"B", "E", "J", "Ve", "pressure term", "Ne"})
         mirror.forEach([&](std::string const& which, auto& resource) {
             if (which == name)
+            {
                 EXPECT_EQ(lostValues(mirrorBefore[name], saveAll(hybRM, l0, resource)), 0u)
                     << "end mirror " << name;
+            }
         });
 
     coupledStrategy(sim).setFluxInjection({}); // the fluxes of the moments
@@ -1695,7 +1701,9 @@ TEST(MHDHybridMomentRefresh,
     {
         EXPECT_GT(syncWritten, 0u);
         if (interp > 1)
+        {
             EXPECT_GT(nBoth, 0u) << "no node both under level 2 and reached";
+        }
     }
 }
 

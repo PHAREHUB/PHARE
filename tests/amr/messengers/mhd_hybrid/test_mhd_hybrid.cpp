@@ -398,7 +398,9 @@ TEST(MHDHybridMessenger, EachCoarseStepMakesIndependentLevelGhostParticles)
             for (std::size_t b = a + 1; b < patches.size(); ++b)
                 for (auto const& [cell, rows] : patches[a])
                     if (auto const other = patches[b].find(cell); other != patches[b].end())
+                    {
                         EXPECT_EQ(rows, other->second);
+                    }
     }
 
     // the second step draws from the next state index
