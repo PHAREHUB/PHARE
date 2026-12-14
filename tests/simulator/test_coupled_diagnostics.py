@@ -74,7 +74,7 @@ def diag_dir(name):
     return os.path.join(out_root, name)
 
 
-def config(name, level1_boxes=None, flush_every=1, **kwargs):
+def config(name, level1_boxes=None, flush_every=1, diag_options=None, **kwargs):
     sim = cu.config(
         ppc=10,
         time_step_nbr=time_step_nbr,
@@ -82,7 +82,7 @@ def config(name, level1_boxes=None, flush_every=1, **kwargs):
         interp_order=interp_order,
         diag_options={
             "format": "phareh5",
-            "options": {"dir": diag_dir(name), "mode": "overwrite"},
+            "options": {"dir": diag_dir(name), "mode": "overwrite", **(diag_options or {})},
         },
         **kwargs,
     )
@@ -359,6 +359,30 @@ class CoupledDiagnosticsTest(unittest.TestCase):
         self.simulator.reset()
         self.simulator = None
         self.check("rewritten", 2)
+
+    def test_dumps_of_one_level(self):
+        """fine_dump_lvl_max: the levels above 0 are also written at the times of their own
+        steps, each by the manager of its model, the other one having nothing there"""
+        path, _ = self.run_and_keep("one_level", diag_options={"fine_dump_lvl_max": 1})
+        regular = [time_key(t) for t in timestamps]
+        times = {}
+        for file in mhd_files + hybrid_files + shared_files:
+            with self.open(path, file) as h5:
+                times[file] = sorted(h5["t"])
+                for time in h5["t"]:
+                    if time not in regular:
+                        self.assertEqual(levels_of(h5["t"][time]), {1}, (file, time))
+        for file in mhd_files:
+            self.assertEqual(times[file], regular, file)
+        between = sorted(set(times["EM_B"]) - set(regular))
+        self.assertGreater(len(between), 0)
+        for file in hybrid_files + shared_files:
+            self.assertEqual(times[file], sorted(regular + between), file)
+
+        # the regular times are untouched, and a time with the hybrid level only is read
+        self.assertShapes(path)
+        B = Run(path).GetB(float(between[0]), all_primal=False)
+        self.assertEqual(sorted(B.levels(float(between[0]))), [1])
 
     def test_merge_disjoint_levels(self):
         path, _ = self.run_and_keep("merge", level1_boxes={"B0": Box((24, 24), (39, 39))})
