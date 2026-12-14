@@ -103,7 +103,7 @@ struct SpawnCellState
  * population seed and name, the level, the AMR cell (core::cell_key), the index of the MHD state
  * (the number of MHD steps whose end state it is, see setTarget) and whether the particles are
  * domain or level ghost ones: two patches holding the same cell hold the same particles whatever
- * the tiling and the number of ranks, successive coarse steps draw independently, and the old
+ * the patch layout and the number of ranks, successive coarse steps draw independently, and the old
  * level ghost particles made at a regrid are the new ones the last coarse step made from the same
  * state.
  *

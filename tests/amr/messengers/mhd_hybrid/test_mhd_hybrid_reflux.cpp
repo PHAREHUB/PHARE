@@ -649,7 +649,7 @@ TEST(MHDHybridReflux, PoyntingFluxOfFieldsLinearInSpaceIsExBAtTheFaceCentres)
 /*
  * Sign and centring: for a uniform state and its ideal E = -V x B, the Poynting flux the hybrid
  * level hands back through a face of normal d is the Poynting part of the MHD energy flux along
- * d (MHD_equations.hpp:41-42, 55-56: (Etot + P + B^2 / 2) V_d - B_d V.B, less the fluid part
+ * d (MHDEquations: (Etot + P + B^2 / 2) V_d - B_d V.B, less the fluid part
  * (rho V^2 / 2 + gamma P / (gamma - 1)) V_d), the flux of level 0 on the other side of the
  * border.
  */

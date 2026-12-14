@@ -194,7 +194,8 @@ namespace amr
      * - mass, momentum and total energy fluxes: built from the ion moments deposited at the
      *   substep ends and the fields there (core::fluidFluxFromMoments), at the faces of the
      *   hybrid level, integrated in time by the trapezoid rule over the substeps; the Poynting
-     *   flux, built with the E of each substep, by the midpoint rule;
+     *   flux, built with the E of each substep, by the midpoint rule. On the border of the
+     *   level the ion part is, by default, that of the particles crossing it (BoundaryFlux);
      * - covered cells: rho, rhoV and Etot from the coarsened deposited moments
      *   (coarsenStateOntoMHD_).
      */
