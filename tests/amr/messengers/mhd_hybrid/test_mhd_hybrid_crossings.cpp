@@ -29,7 +29,7 @@
  * each MHD step are those of the drifting Maxwellian (rho u, rho u u + Pi I, (rho u^2 / 2 + 5/2
  * Pi) u) within the particle noise, no bias beyond 4 sigma, for both velocities a crossing can
  * carry (core::CrossingVelocity), with an error falling as 1/sqrt(ppc). The noise of the fluxes
- * handed back with the crossings and with the moments is written to m7_crossings_noise.csv with
+ * handed back with the crossings and with the moments is written to crossings_noise.csv with
  * their ratio.
  */
 
@@ -346,7 +346,7 @@ Errors runOf(FluxRun const& run)
 
 std::ofstream& csv()
 {
-    static std::ofstream file{"m7_crossings_noise.csv"};
+    static std::ofstream file{"crossings_noise.csv"};
     static bool header = [] {
         file << "check,boundary_flux,velocity,ppc,direction,quantity,rms,mean,sigma\n";
         return true;

@@ -26,7 +26,7 @@
  *   deposited moments (to round-off) and the total energy of the formula; the round trip
  *   MHD state -> particles -> deposit -> coarsening gives back the MHD state within noise.
  * The particles per cell are set to each of nbrPartPerCell in turn. The errors are written to
- * m3_fluxes_errors.csv for the figure.
+ * fluxes_errors.csv.
  */
 
 using CoupledSimulator = SimulatorTestParam<SimOpts{2, 1, 4, MHDOpts::ReconstructionType::WENOZ,
@@ -243,7 +243,7 @@ double logSlope(std::vector<int> const& x, std::vector<double> const& y)
 
 std::ofstream& csv()
 {
-    static std::ofstream file{"m3_fluxes_errors.csv"};
+    static std::ofstream file{"fluxes_errors.csv"};
     static bool header = [] {
         file << "check,direction,term,ppc,rms,mean,sigma,scale\n";
         return true;
