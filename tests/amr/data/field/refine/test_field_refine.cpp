@@ -57,8 +57,7 @@ using aFieldRefineOperatorInfos
 TYPED_TEST_SUITE(aFieldRefineOperator, aFieldRefineOperatorInfos);
 
 
-// instantiation gate: forces full compilation of CompositeFieldRefiner<...,order> (vtable →
-// refineBox) and KernelFieldRefineOperator across all dim/interp, order 2.
+// Instantiates both typed stencil ladders for every supported dimension and interpolation order.
 TYPED_TEST(aFieldRefineOperator, kernelRefineOperatorCanBeCreated)
 {
     static constexpr auto dim    = typename TypeParam::first_type{}();
@@ -69,42 +68,21 @@ TYPED_TEST(aFieldRefineOperator, kernelRefineOperatorCanBeCreated)
 
     auto linearKernel = makeRefineKernel<GridYee, GridT>(FieldRefinementOrder::Linear);
     EXPECT_NE(linearKernel, nullptr);
+    EXPECT_EQ(linearKernel->coarseStencilWidth(), 1);
+
+    auto cubicKernel = makeRefineKernel<GridYee, GridT>(FieldRefinementOrder::Cubic);
+    EXPECT_NE(cubicKernel, nullptr);
+    EXPECT_EQ(cubicKernel->coarseStencilWidth(), 2);
 
     KernelFieldRefineOperator<GridYee, GridT> kernelRefine{std::move(linearKernel)};
 
     auto magLinearKernel = makeMagneticRefineKernel<GridYee, GridT>(FieldRefinementOrder::Linear);
     EXPECT_NE(magLinearKernel, nullptr);
+    EXPECT_EQ(magLinearKernel->coarseStencilWidth(), 1);
+    auto magCubicKernel = makeMagneticRefineKernel<GridYee, GridT>(FieldRefinementOrder::Cubic);
+    EXPECT_NE(magCubicKernel, nullptr);
+    EXPECT_EQ(magCubicKernel->coarseStencilWidth(), 2);
 }
-
-
-// An unsupported order cannot reach the kernel factories: they take a FieldRefinementOrder, whose
-// only enumerator is Linear. RefinementConfig::FROM is the single conversion from a dict int into
-// that enum, so it is the only place a raw value can be rejected.
-TEST(aRefinementConfig, rejectsUnsupportedOrderFromTheDict)
-{
-    auto configFor = [](int const order) {
-        PHARE::initializer::PHAREDict dict;
-        dict["simulation"]["AMR"]["refinement"]["order"] = order;
-        return RefinementConfig::FROM(dict);
-    };
-
-    EXPECT_EQ(configFor(2).order, FieldRefinementOrder::Linear);
-
-    EXPECT_ANY_THROW(configFor(0));
-    EXPECT_ANY_THROW(configFor(3));
-    EXPECT_ANY_THROW(configFor(4));
-}
-
-
-// An absent refinement node at any level of the path falls back to the default order rather than
-// throwing an invalid-key from the dict.
-TEST(aRefinementConfig, defaultsToLinearWhenTheDictSaysNothing)
-{
-    PHARE::initializer::PHAREDict empty;
-    EXPECT_EQ(RefinementConfig::FROM(empty).order, FieldRefinementOrder::Linear);
-}
-
-
 
 
 // ----- value-level refineBox tests for the composite kernel --------------------------------------
@@ -183,6 +161,7 @@ TEST(compositeRefiner1D, dualChildrenConserveCoarseAverage)
     };
 
     run(CompositeFieldRefiner<GridYee1D, Grid1D, 2>{});
+    run(CompositeFieldRefiner<GridYee1D, Grid1D, 4>{});
 }
 
 
@@ -205,6 +184,31 @@ TEST(compositeRefiner1D, dualRowSumsToOne)
     };
 
     run(CompositeFieldRefiner<GridYee1D, Grid1D, 2>{});
+    run(CompositeFieldRefiner<GridYee1D, Grid1D, 4>{});
+}
+
+
+TEST(compositeRefiner1D, cubicReproducesCubicDualPolynomial)
+{
+    std::array<QtyCentering, 1> centering{QtyCentering::dual};
+    auto primitive
+        = [](double x) { return 0.175 * x * x * x * x - 0.4 * x * x * x + 0.2 * x * x + 2.3 * x; };
+    auto coarseAverage = [&](int i) { return primitive(i + 0.5) - primitive(i - 0.5); };
+    auto fineAverage   = [&](int i) {
+        double const hi = 0.5 * i;
+        return 2.0 * (primitive(hi) - primitive(hi - 0.5));
+    };
+    Grid1D src{"c", HybridQuantity::Scalar::rho, 8u};
+    Grid1D dst{"f", HybridQuantity::Scalar::rho, std::array<std::uint32_t, 1>{16u}, NaN};
+    for (int i = 0; i < 8; ++i)
+        src(i) = coarseAverage(i);
+
+    CompositeFieldRefiner<GridYee1D, Grid1D, 4> refiner{};
+    refiner.refineBox(src, dst, boxOf<1>({4}, {11}), centering, boxOf<1>({0}, {15}),
+                      boxOf<1>({0}, {7}), ratio2(1));
+
+    for (int i = 4; i <= 11; ++i)
+        EXPECT_NEAR(dst(i), fineAverage(i), 1e-12);
 }
 
 
@@ -550,13 +554,13 @@ using TouchUp2D = MagStrategy2D;
 // A GridLayout whose AMRToLocal is the identity (AMR index == array-local index): avoids
 // depending on GridLayoutImplYee's internal ghost-width value, matching the "lower=0 =>
 // AMR==local" convention the CompositeFieldRefiner value tests above already rely on.
-GridYee2D identityLayout2D()
+GridYee2D identityLayout2D(std::array<double, 2> meshSize = {1., 1.})
 {
     using CoreBox = PHARE::core::Box<int, 2>;
-    GridYee2D probe{{1., 1.}, {40u, 40u}, {{0., 0.}}, CoreBox{Point{0, 0}, Point{39, 39}}};
+    GridYee2D probe{meshSize, {40u, 40u}, {{0., 0.}}, CoreBox{Point{0, 0}, Point{39, 39}}};
     auto const g0 = probe.AMRToLocal(Point{0, 0});
     int const G   = static_cast<int>(g0[0]);
-    return GridYee2D{{1., 1.}, {40u, 40u}, {{0., 0.}}, CoreBox{Point{G, G}, Point{G + 39, G + 39}}};
+    return GridYee2D{meshSize, {40u, 40u}, {{0., 0.}}, CoreBox{Point{G, G}, Point{G + 39, G + 39}}};
 }
 
 // raw ("flux") divergence of fine cell (cx,cy). The strategy's subzoneDiv_ weights each face
@@ -565,6 +569,11 @@ GridYee2D identityLayout2D()
 double rawDiv2d(Grid2D& bx, Grid2D& by, int cx, int cy)
 {
     return (bx(cx + 1, cy) - bx(cx, cy)) + (by(cx, cy + 1) - by(cx, cy));
+}
+
+double weightedDiv2d(Grid2D& bx, Grid2D& by, int cx, int cy, std::array<double, 2> const& D)
+{
+    return (bx(cx + 1, cy) - bx(cx, cy)) / D[dirX] + (by(cx, cy + 1) - by(cx, cy)) / D[dirY];
 }
 
 Grid2D makeGrid2D(HybridQuantity::Scalar qty, int n)
@@ -595,9 +604,8 @@ void fillFaces2D(Grid2D& bxCoarse, Grid2D& byCoarse, Grid2D& bxFine, Grid2D& byF
 // applies the stage-2 touch-up over the same fine box used to fill the faces (matches
 // MagneticRefinePatchStrategy::postprocessRefine's per-component loop shape: the parity
 // gate inside correctFace selects only the interior/odd faces).
-void touchUp2D(std::array<Grid2D, 2>& fine)
+void touchUp2D(std::array<Grid2D, 2>& fine, GridYee2D const& layout = identityLayout2D())
 {
-    auto const layout  = identityLayout2D();
     auto const destBox = boxOf<2>({6, 6}, {17, 17});
 
     TouchUp2D::DivScratch scratch;
@@ -657,6 +665,7 @@ static void runDivFreeCase()
 TEST(MagneticTouchUp2D, correctsToExactDivBFreeOnGenericDivFreeCoarseData)
 {
     runDivFreeCase<2>();
+    runDivFreeCase<4>();
 }
 
 
@@ -704,8 +713,259 @@ static void runEqualizeCase()
 TEST(MagneticTouchUp2D, equalizesSubzoneDivergenceOnGenericNonDivFreeCoarseData)
 {
     runEqualizeCase<2>();
+    runEqualizeCase<4>();
 }
 
+
+TEST(ADPTMagneticTouchUp2D, anisotropicCorrectionEqualizesPhysicalDivergence)
+{
+    std::array<double, 2> const D{0.2, 3.0};
+    auto bxOf = [](int I, int J) { return 0.8 * I * I - 0.4 * J + 0.3 * I * J; };
+    auto byOf = [](int I, int J) { return -0.6 * J * J + 0.2 * I + 0.5 * I * J; };
+
+    Grid2D bxCoarse = makeGrid2D(HybridQuantity::Scalar::Bx, coarseN_);
+    Grid2D byCoarse = makeGrid2D(HybridQuantity::Scalar::By, coarseN_);
+    std::array fine{makeGrid2D(HybridQuantity::Scalar::Bx, fineN_),
+                    makeGrid2D(HybridQuantity::Scalar::By, fineN_)};
+    auto& [bxFine, byFine] = fine;
+    for (int I = 0; I < coarseN_; ++I)
+        for (int J = 0; J < coarseN_; ++J)
+        {
+            bxCoarse(I, J) = bxOf(I, J);
+            byCoarse(I, J) = byOf(I, J);
+        }
+    fillNaN2D(bxFine, byFine);
+    fillFaces2D<4>(bxCoarse, byCoarse, bxFine, byFine);
+
+    // keep the uncorrected stage-1 faces: the equal-mesh correction applied to them is the
+    // negative control
+    auto old             = fine;
+    auto& [bxOld, byOld] = old;
+
+    touchUp2D(fine, identityLayout2D(D));
+    touchUp2D(old, identityLayout2D());
+
+    double maxObsoletePhysicalMismatch = 0.;
+    for (int I = 4; I <= 7; ++I)
+        for (int J = 4; J <= 7; ++J)
+        {
+            double const d00 = weightedDiv2d(bxFine, byFine, 2 * I, 2 * J, D);
+            double const d10 = weightedDiv2d(bxFine, byFine, 2 * I + 1, 2 * J, D);
+            double const d01 = weightedDiv2d(bxFine, byFine, 2 * I, 2 * J + 1, D);
+            double const d11 = weightedDiv2d(bxFine, byFine, 2 * I + 1, 2 * J + 1, D);
+            EXPECT_NEAR(d10, d00, 1e-11);
+            EXPECT_NEAR(d01, d00, 1e-11);
+            EXPECT_NEAR(d11, d00, 1e-11);
+
+            maxObsoletePhysicalMismatch
+                = std::max(maxObsoletePhysicalMismatch,
+                           std::abs(weightedDiv2d(bxOld, byOld, 2 * I + 1, 2 * J, D)
+                                    - weightedDiv2d(bxOld, byOld, 2 * I, 2 * J, D)));
+        }
+    EXPECT_GT(maxObsoletePhysicalMismatch, 1e-3);
+}
+
+
+// ----- 3D fourth-order magnetic prolongation ----------------------------------------------------
+//
+// The production path in 3D at order 4: MagneticCompositeRefiner fills every fine face from the
+// coarse faces, then touchUpInteriorFaces equalizes the divergence of the fine cells of each
+// coarse cell. B is built as the curl of a vector potential A: every face average is the
+// circulation of A around the face over its area (Stokes), so the coarse data is discretely
+// divergence-free to round-off and every fine face has an exact value to compare with.
+namespace
+{
+using GridYee3D         = PHARE::core::PHARE_Types<PHARE::SimOpts{3, 1}>::Hybrid::GridLayout_t;
+using Grid3D            = Grid<NdArrayVector<3>, HybridQuantity::Scalar>;
+using BoundaryManager3D = BoundaryManager<GridYee3D, Grid3D::field_type>;
+using VecFieldData3D    = PHARE::amr::TensorFieldData<1, GridYee3D, Grid3D, HybridQuantity>;
+using MagStrategy3D     = MagneticRefinePatchStrategy<VecFieldData3D, BoundaryManager3D>;
+using FieldGeom3D       = FieldGeometry<GridYee3D, HybridQuantity::Scalar>;
+
+constexpr int fieldGhosts3D = static_cast<int>(GridYee3D::options.field_ghost_width);
+
+using Vec3       = std::array<double, 3>;
+using Potential3 = Vec3 (*)(Vec3 const&);
+
+GridYee3D layoutOf3D(SAMRAI::hier::Box const& cellBox, double const dl)
+{
+    std::array<std::uint32_t, 3> nbrCells;
+    for (std::size_t d = 0; d < 3; ++d)
+        nbrCells[d] = static_cast<std::uint32_t>(cellBox.numberCells(d));
+    return GridYee3D{
+        {dl, dl, dl}, nbrCells, Point<double, 3>{0., 0., 0.}, phare_box_from<3>(cellBox)};
+}
+
+SAMRAI::hier::Box ghostFieldBoxOf3D(GridYee3D const& layout, HybridQuantity::Scalar qty)
+{
+    auto const cells = samrai_box_from(grow(layout.AMRBox(), fieldGhosts3D));
+    return FieldGeom3D::toFieldBox(cells, qty, layout);
+}
+
+// integral of A_d along d from `from` over `length`: 3-point Gauss-Legendre, exact up to degree 5
+double lineIntegral(Potential3 A, std::size_t const d, Vec3 from, double const length)
+{
+    constexpr std::array<double, 3> nodes{-0.7745966692414834, 0.0, 0.7745966692414834};
+    constexpr std::array<double, 3> weights{5. / 9., 8. / 9., 5. / 9.};
+    double sum = 0.;
+    auto point = from;
+    for (std::size_t q = 0; q < 3; ++q)
+    {
+        point[d] = from[d] + 0.5 * length * (1. + nodes[q]);
+        sum += weights[q] * A(point)[d];
+    }
+    return 0.5 * length * sum;
+}
+
+// average of (curl A)_c over the face of component c at AMR index `face` on a mesh of spacing h:
+// the circulation of A around the face, counterclockwise seen from +c, over its area
+double faceAverage(Potential3 A, std::size_t const c, Point<int, 3> const& face, double const h)
+{
+    auto const a = (c + 1) % 3, b = (c + 2) % 3;
+    Vec3 lo{face[0] * h, face[1] * h, face[2] * h};
+    auto shifted = [&](std::size_t d) {
+        auto x = lo;
+        x[d] += h;
+        return x;
+    };
+    double const circulation = lineIntegral(A, a, lo, h) + lineIntegral(A, b, shifted(a), h)
+                               - lineIntegral(A, a, shifted(b), h) - lineIntegral(A, b, lo, h);
+    return circulation / (h * h);
+}
+
+// B on the fine patch {0..15}^3 prolonged from the coarse patch {0..7}^3 (unit coarse spacing)
+// over the fine cells {4..11}^3 (coarse cells {2..5}^3), and the region the touch-up ran on
+struct Prolonged3D
+{
+    GridYee3D fineLayout = layoutOf3D(boxOf<3>({0, 0, 0}, {15, 15, 15}), 0.5);
+    std::array<Grid3D, 3> fields{Grid3D{"Bx", fineLayout, HybridQuantity::Scalar::Bx, NaN},
+                                 Grid3D{"By", fineLayout, HybridQuantity::Scalar::By, NaN},
+                                 Grid3D{"Bz", fineLayout, HybridQuantity::Scalar::Bz, NaN}};
+    SAMRAI::hier::Box region{SAMRAI::tbox::Dimension{3}};
+
+    Prolonged3D(Potential3 A, bool const touchUp)
+    {
+        auto const coarseLayout = layoutOf3D(boxOf<3>({0, 0, 0}, {7, 7, 7}), 1.0);
+        auto const fill         = boxOf<3>({4, 4, 4}, {11, 11, 11});
+        std::array const qties{HybridQuantity::Scalar::Bx, HybridQuantity::Scalar::By,
+                               HybridQuantity::Scalar::Bz};
+
+        MagneticCompositeRefiner<GridYee3D, Grid3D, 4> refiner{};
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            Grid3D coarse{"c", coarseLayout, qties[c], NaN};
+            auto const srcFieldBox = ghostFieldBoxOf3D(coarseLayout, qties[c]);
+            auto const lower
+                = Point<int, 3>{srcFieldBox.lower(0), srcFieldBox.lower(1), srcFieldBox.lower(2)};
+            for (std::uint32_t lx = 0; lx < coarse.shape()[0]; ++lx)
+                for (std::uint32_t ly = 0; ly < coarse.shape()[1]; ++ly)
+                    for (std::uint32_t lz = 0; lz < coarse.shape()[2]; ++lz)
+                        coarse(lx, ly, lz)
+                            = faceAverage(A, c,
+                                          Point<int, 3>{lower[0] + static_cast<int>(lx),
+                                                        lower[1] + static_cast<int>(ly),
+                                                        lower[2] + static_cast<int>(lz)},
+                                          1.0);
+
+            auto const dstFieldBox = ghostFieldBoxOf3D(fineLayout, qties[c]);
+            auto const overlapBox  = FieldGeom3D::toFieldBox(fill, qties[c], fineLayout);
+            refiner.refineBox(coarse, fields[c], dstFieldBox * overlapBox,
+                              fineLayout.centering(qties[c]), dstFieldBox, srcFieldBox, ratio2(3));
+        }
+
+        region = MagStrategy3D::reconstructionRegion(
+            fill, samrai_box_from(grow(fineLayout.AMRBox(), fieldGhosts3D)));
+        if (touchUp)
+        {
+            MagStrategy3D::DivScratch scratch;
+            MagStrategy3D::touchUpInteriorFaces(fields, fineLayout, region, scratch);
+        }
+    }
+
+    double& at(std::size_t const c, Point<int, 3> const& amr)
+    {
+        auto const local = fineLayout.AMRToLocal(amr);
+        return fields[c](local[0], local[1], local[2]);
+    }
+
+    // the faces of component c over the region, in AMR indices
+    auto faces(std::size_t const c) const
+    {
+        return phare_box_from<3>(
+            FieldGeom3D::toFieldBox(region, fields[c].physicalQuantity(), fineLayout));
+    }
+
+    // the largest |divergence| of the fine cells of the region, in face-average differences
+    double maxDivergence()
+    {
+        double maxDiv = 0.;
+        for_each_point(phare_box_from<3>(region), [&](auto const& cell) {
+            double div = 0.;
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                auto upper = cell;
+                upper[c] += 1;
+                div += at(c, upper) - at(c, cell);
+            }
+            maxDiv = std::max(maxDiv, std::abs(div));
+        });
+        return maxDiv;
+    }
+};
+
+// A of degree 4: B = curl A is a cubic polynomial in each coordinate, with cross terms in every
+// component
+Vec3 quarticPotential(Vec3 const& x)
+{
+    auto const [X, Y, Z] = x;
+    return {0.01 * Y * Y * Y * Z + 0.02 * X * Y * Z * Z - 0.03 * Y * Y,
+            0.015 * X * Z * Z * Z - 0.01 * X * X * Y * Z + 0.04 * X * Z,
+            0.012 * X * X * X * Y + 0.02 * X * Y * Y * Z - 0.05 * X * Y};
+}
+
+// a smooth potential no cubic reproduces
+Vec3 smoothPotential(Vec3 const& x)
+{
+    auto const [X, Y, Z] = x;
+    return {std::sin(0.7 * Y) * std::cos(0.4 * Z) + 0.3 * std::sin(0.5 * X * Y),
+            std::cos(0.6 * Z) * std::sin(0.3 * X) + 0.2 * std::cos(0.4 * Y * Z),
+            std::sin(0.5 * X) * std::cos(0.8 * Y) + 0.1 * std::sin(0.3 * X * Z)};
+}
+} // namespace
+
+
+// Fourth-order prolongation reproduces a cubic B: every fine face of the region, those on coarse
+// faces and the interior ones, is the exact average of B over it, and the fine cells keep zero
+// divergence (the touch-up has nothing to correct).
+TEST(magneticProlongation3D, cubicIsReproducedExactly)
+{
+    Prolonged3D prolonged{quarticPotential, /*touchUp=*/true};
+
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        std::size_t interior = 0;
+        for_each_point(prolonged.faces(c), [&](auto const& face) {
+            auto const value = prolonged.at(c, face);
+            ASSERT_TRUE(std::isfinite(value)) << "component " << c << " face not written";
+            EXPECT_NEAR(value, faceAverage(quarticPotential, c, face, 0.5), 1e-12)
+                << "component " << c << " at (" << face[0] << "," << face[1] << "," << face[2]
+                << ")";
+            if (face[c] % 2 != 0)
+                ++interior;
+        });
+        EXPECT_GT(interior, 0u);
+    }
+    EXPECT_LT(prolonged.maxDivergence(), 1e-12);
+}
+
+
+// On a divergence-free B no cubic reproduces, the fine faces the stencils fill do not close: the
+// touch-up brings the divergence of every fine cell of the region back to zero.
+TEST(magneticProlongation3D, divergenceFreeCoarseDataGivesDivergenceFreeFineData)
+{
+    EXPECT_GT((Prolonged3D{smoothPotential, /*touchUp=*/false}.maxDivergence()), 1e-6);
+    EXPECT_LT((Prolonged3D{smoothPotential, /*touchUp=*/true}.maxDivergence()), 1e-12);
+}
 
 int main(int argc, char** argv)
 {

@@ -26,7 +26,7 @@ def timestamps(final_time):
     return np.linspace(0, final_time, 6)
 
 
-def config(cells, final_time, diag_dir, **kwargs):
+def config(cells, final_time, diag_dir, mhd_order=4, **kwargs):
     L = 0.5
 
     sim = ph.Simulation(
@@ -47,12 +47,15 @@ def config(cells, final_time, diag_dir, **kwargs):
         nesting_buffer=1,
         hyper_mode="spatial",
         eta=0.0,
-        nu=0.02,
+        # the dispersive Hall branch is damped by hyper-resistivity at second order and by the
+        # upwind whistler fan at fourth order, which accepts no hyper-resistivity
+        nu=0.02 if mhd_order == 2 else 0.0,
         gamma=5.0 / 3.0,
         reconstruction="WENOZ",
         limiter="None",
         riemann="Rusanov",
-        mhd_timestepper="TVDRK3",
+        mhd_timestepper="SSPRK4_5" if mhd_order == 4 else "TVDRK3",
+        mhd_order=mhd_order,
         hall=hall,
         model_options=["MHDModel"],
         **kwargs,

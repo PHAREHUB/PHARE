@@ -7,7 +7,7 @@
 #include "core/numerics/constrained_transport/non_ideal_electric_field.hpp"
 #include "core/numerics/constrained_transport/upwind_constrained_transport.hpp"
 #include "core/numerics/primite_conservative_converter/to_primitive_converter.hpp"
-#include "core/numerics/primite_conservative_converter/to_conservative_converter.hpp"
+#include "core/numerics/point_values_handler/point_value_converter.hpp"
 
 #include "amr/resources_manager/amr_utils.hpp"
 
@@ -15,39 +15,6 @@
 
 namespace PHARE::solver
 {
-
-
-template<typename Model>
-class ToConservativeTransformer
-{
-    using GridLayout = Model::gridlayout_type;
-    using level_t    = Model::amr_types::level_t;
-    using core_type  = core::ToConservativeConverter<GridLayout>;
-
-public:
-    explicit ToConservativeTransformer(level_t& level, auto& model)
-        : level{level}
-        , model{model}
-    {
-    }
-
-    void operator()(auto& state, double const gamma)
-    {
-        auto& rm = *model.resourcesManager;
-        for (auto& patch : rm.enumerate(level, state))
-        {
-            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
-            core_type{layout, gamma}(state.rho, state.V, state.B, state.P, state.rhoV, state.Etot);
-        }
-    }
-
-    level_t& level;
-    Model& model;
-};
-template<typename Model>
-ToConservativeTransformer(typename Model::amr_types::level_t&, Model&)
-    -> ToConservativeTransformer<Model>;
-
 
 
 template<typename Model>
@@ -71,6 +38,17 @@ public:
         {
             auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
             core_type{layout}(gamma, state.rho, state.rhoV, state.B, state.Etot, state.V, state.P);
+        }
+    }
+
+    void pointValuesOnShrinkedGhostBox(auto& state, double const gamma, std::uint32_t const shrink)
+    {
+        auto& rm = *model.resourcesManager;
+        for (auto& patch : rm.enumerate(level, state))
+        {
+            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+            core_type{layout}.pointValuesOnShrinkedGhostBox(gamma, state.rho, state.rhoV, state.B,
+                                                            state.Etot, state.V, state.P, shrink);
         }
     }
 
@@ -138,8 +116,7 @@ public:
     {
     }
 
-    void operator()(Model::state_type& state, Model::state_type& statenew, auto& fluxes,
-                    double const dt)
+    void operator()(auto& state, auto& statenew, auto& fluxes, double const dt)
     {
         auto& rm = *model.resourcesManager;
         for (auto& patch : rm.enumerate(level, state, statenew, fluxes))
@@ -170,10 +147,12 @@ class NonIdealElectricFieldTransformer
 public:
     using info_type = core_type::Info_t;
 
-    explicit NonIdealElectricFieldTransformer(level_t& level, Model& model, info_type const& info)
+    explicit NonIdealElectricFieldTransformer(level_t& level, Model& model, info_type const& info,
+                                              bool const pointValues = false)
         : level{level}
         , model{model}
         , info{info}
+        , pointValues{pointValues}
     {
     }
 
@@ -183,13 +162,26 @@ public:
         for (auto& patch : rm.enumerate(level, non_ideal_electric_state, mhd_state))
         {
             auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
-            core_type{info, layout}(non_ideal_electric_state, mhd_state);
+            core_type{info, layout, pointValues}(non_ideal_electric_state, mhd_state);
+        }
+    }
+
+    // fourth order: mhd_state holds point values, average_state the averages (see core_type)
+    void operator()(auto& non_ideal_electric_state, auto& mhd_state, auto& average_state)
+    {
+        auto& rm = *model.resourcesManager;
+        for (auto& patch : rm.enumerate(level, non_ideal_electric_state, mhd_state, average_state))
+        {
+            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+            core_type{info, layout, pointValues}(non_ideal_electric_state, mhd_state,
+                                                 average_state);
         }
     }
 
     level_t& level;
     Model& model;
     info_type const& info;
+    bool const pointValues;
 };
 
 
@@ -211,14 +203,13 @@ public:
     {
     }
 
-    void operator()(auto& ct_state, auto& non_ideal_electric_state, auto& mhd_state)
+    void operator()(auto& ct_state, auto& non_ideal_electric_state, auto& mhd_state, auto& E)
     {
         auto& rm = *model.resourcesManager;
-        for (auto& patch : rm.enumerate(level, ct_state, non_ideal_electric_state, mhd_state))
+        for (auto& patch : rm.enumerate(level, ct_state, non_ideal_electric_state, mhd_state, E))
         {
             auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
-            core_type constrained_transport_{info, layout};
-            constrained_transport_(ct_state, non_ideal_electric_state, mhd_state);
+            core_type{info, layout}(ct_state, non_ideal_electric_state, mhd_state, E);
         }
     }
 
@@ -254,6 +245,50 @@ public:
     Model& model;
 };
 
+template<typename Model>
+class PointValueTransformer
+{
+    using GridLayout = Model::gridlayout_type;
+    using level_t    = Model::amr_types::level_t;
+    using core_type  = core::PointValueConverter<GridLayout>;
+
+public:
+    explicit PointValueTransformer(level_t& level, auto& model)
+        : level{level}
+        , model{model}
+    {
+    }
+
+    void toPointValues(auto& pointValues, auto& state, double const newTime)
+    {
+        auto& rm = *model.resourcesManager;
+        for (auto& patch : rm.enumerate(level, pointValues, state))
+        {
+            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+            core_type{layout}.toPointValues(pointValues, state);
+        }
+        TimeSetter{level, model, newTime}(pointValues.rho, pointValues.rhoV, pointValues.Etot,
+                                          pointValues.B);
+    }
+
+    void fluxesToAverages(auto& pointValues, auto& fluxes, auto& E)
+    {
+        auto& rm = *model.resourcesManager;
+        for (auto& patch : rm.enumerate(level, pointValues, fluxes, E))
+        {
+            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+            core_type{layout}.fluxesToAverages(pointValues, fluxes, E);
+        }
+    }
+
+private:
+    level_t& level;
+    Model& model;
+};
+
+template<typename Model>
+PointValueTransformer(typename Model::amr_types::level_t&, Model&) -> PointValueTransformer<Model>;
+
 
 template<typename Model>
 struct Dispatchers : FieldEvolverDispatchers<Model>
@@ -262,8 +297,7 @@ struct Dispatchers : FieldEvolverDispatchers<Model>
 
     // Ampere_t and Faraday_t inherited from FieldEvolverDispatchers<Model>
 
-    using ToPrimitiveConverter_t    = ToPrimitiveTransformer<Model>;
-    using ToConservativeConverter_t = ToConservativeTransformer<Model>;
+    using ToPrimitiveConverter_t = ToPrimitiveTransformer<Model>;
 
     template<typename FVMethodStrategy>
     using FVMethod_t = FVMethodTransformer<Model, FVMethodStrategy>;
@@ -276,7 +310,8 @@ struct Dispatchers : FieldEvolverDispatchers<Model>
     using ConstrainedTransport_t
         = ConstrainedTransportTransformer<GridLayout, Model, Reconstruction>;
 
-    using RKUtils_t = RKUtilsTransformer<Model>;
+    using RKUtils_t    = RKUtilsTransformer<Model>;
+    using PointValue_t = PointValueTransformer<Model>;
 };
 
 
