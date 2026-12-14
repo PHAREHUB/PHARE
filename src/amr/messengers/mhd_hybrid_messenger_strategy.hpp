@@ -23,6 +23,7 @@
 #include "amr/messengers/refinement_config.hpp"
 #include "amr/messengers/refiner_pool.hpp"
 #include "amr/resources_manager/amr_utils.hpp"
+#include "amr/samrai.hpp"
 #include "amr/data/field/field_variable_fill_pattern.hpp"
 #include "amr/data/field/coarsening/default_field_coarsener.hpp"
 #include "amr/data/field/coarsening/field_coarsen_operator.hpp"
@@ -36,6 +37,8 @@
 
 #include "mpi/mpi_utils.hpp"
 
+#include <SAMRAI/tbox/Database.h>
+#include <SAMRAI/tbox/Serializable.h>
 #include <SAMRAI/xfer/CoarsenAlgorithm.h>
 #include <SAMRAI/xfer/CoarsenSchedule.h>
 #include <SAMRAI/xfer/RefineAlgorithm.h>
@@ -948,7 +951,8 @@ namespace amr
             for (auto const& pop : ions)
                 anyUnseeded = anyUnseeded or !hasSeed_(pop.particleInitializerInfo());
 
-            if (anyUnseeded)
+            // a restarted run goes on with the base of the run it continues
+            if (anyUnseeded and !restartState_.restored())
                 seedBase_ = mpi::all_get_from_rank_0([]() {
                     std::random_device device;
                     return std::size_t{(std::uint64_t{device()} << 32) ^ std::uint64_t{device()}};
@@ -2261,8 +2265,68 @@ namespace amr
         VecFieldT mirrorPressureTerm_{stratName + "_mirrorPressureTerm",
                                       core::HybridQuantity::Vector::E};
 
+        /**
+         * @brief What a restarted run needs from the messenger that no patch data holds: the
+         * two numbers that key the generators of the spawned particles. SAMRAI writes them in
+         * the restart files with the hierarchy, and a messenger made in a restarted run starts
+         * from them.
+         *
+         * Nothing else is needed: restarts are written between two steps of the coarsest level,
+         * where the rest of the messenger's state is either patch data (the shadow, the mirror,
+         * the level ghost particles, the flux sums: all read back), rebuilt from the hierarchy
+         * when the level is registered (ownership of the level ghost cells, schedules), or set
+         * again by firstStep before it is read (the times of the MHD step, the crossings).
+         */
+        class RestartState : public SAMRAI::tbox::Serializable
+        {
+        public:
+            RestartState(std::uint64_t& seedBase, std::uint64_t& mhdStateIndex)
+                : seedBase_{seedBase}
+                , mhdStateIndex_{mhdStateIndex}
+            {
+                auto* manager = SamraiLifeCycle::getRestartManager();
+                if (manager->isFromRestart())
+                {
+                    auto const root = manager->getRootDatabase();
+                    if (!root or !root->isDatabase(name_))
+                        throw std::runtime_error(
+                            "restart file without the state of the MHD-hybrid messenger: it "
+                            "was not written by a run with both models");
+                    auto const db  = root->getDatabase(name_);
+                    seedBase_      = std::stoull(db->getString(seedBaseKey_));
+                    mhdStateIndex_ = std::stoull(db->getString(mhdStateIndexKey_));
+                    restored_      = true;
+                }
+                manager->registerRestartItem(name_, this);
+            }
+
+            ~RestartState() { SamraiLifeCycle::getRestartManager()->unregisterRestartItem(name_); }
+
+            RestartState(RestartState const&)            = delete;
+            RestartState& operator=(RestartState const&) = delete;
+
+            // as text: a SAMRAI database has no 64-bit integer
+            void putToRestart(std::shared_ptr<SAMRAI::tbox::Database> const& db) const override
+            {
+                db->putString(seedBaseKey_, std::to_string(seedBase_));
+                db->putString(mhdStateIndexKey_, std::to_string(mhdStateIndex_));
+            }
+
+            bool restored() const { return restored_; }
+
+        private:
+            static inline std::string const name_             = stratName + "_messenger";
+            static inline std::string const seedBaseKey_      = "seed_base";
+            static inline std::string const mhdStateIndexKey_ = "mhd_state_index";
+
+            std::uint64_t& seedBase_;
+            std::uint64_t& mhdStateIndex_;
+            bool restored_ = false;
+        };
+
         std::uint64_t seedBase_      = 0;
         std::uint64_t mhdStateIndex_ = 0;
+        RestartState restartState_{seedBase_, mhdStateIndex_};
         std::shared_ptr<SpawnStrategy> spawn_;
         std::vector<std::string> populationNames_;
         std::shared_ptr<LevelGhostParticleSource> particleSource_;

@@ -108,10 +108,9 @@ public:
     }
     bool dump_restarts(double timestamp, double timestep) override
     {
-        bool dumped = false;
-        for (auto& rMan : rMans_)
-            dumped = rMan->dump(timestamp, timestep) or dumped;
-        return dumped;
+        if (rMan_)
+            return rMan_->dump(timestamp, timestep);
+        return false;
     }
 
     // closes diagnostic files left open by flush_every, the next dump reopens them
@@ -197,7 +196,19 @@ private:
     // the diagnostic files the managers have created so far, for those several managers write
     std::shared_ptr<std::unordered_set<std::string>> diagFilesOfTheRun_
         = std::make_shared<std::unordered_set<std::string>>();
-    std::vector<std::unique_ptr<PHARE::restarts::IRestartsManager>> rMans_;
+    // One for the run, whatever its models: a restart file is the whole hierarchy.
+    std::unique_ptr<PHARE::restarts::IRestartsManager> rMan_;
+
+    // the patch data of every model of the run, those SAMRAI writes in a restart file
+    // (ResourcesManagerGlobals::registerForRestarts)
+    struct ResourcesOfTheRun
+    {
+        NO_DISCARD auto restart_patch_data_ids() const
+        {
+            return amr::ResourcesManagerGlobals::ALL_IDS();
+        }
+    };
+    ResourcesOfTheRun resourcesOfTheRun_;
 
     SimFunctors functors_;
 
@@ -363,9 +374,9 @@ void Simulator<opts>::restarts_init(initializer::PHAREDict const& dict, auto& re
 {
     if (dict["simulation"].contains("restarts"))
     {
-        rMans_.push_back(restarts::RestartsManagerResolver::make_unique(
-            *hierarchy_, resourcesManager, dict["simulation"]["restarts"]));
-        rMans_.back()->requests_on_step_grid(timeStepType_ == core::TimeStepType::constant);
+        rMan_ = restarts::RestartsManagerResolver::make_unique(*hierarchy_, resourcesManager,
+                                                               dict["simulation"]["restarts"]);
+        rMan_->requests_on_step_grid(timeStepType_ == core::TimeStepType::constant);
     }
 }
 
@@ -391,9 +402,6 @@ void Simulator<opts>::check_coupled_run(initializer::PHAREDict const& dict)
         dict["simulation"].contains("diagnostics") and format != "phareh5")
         throw std::runtime_error("a run with both models writes phareh5 diagnostics only, not "
                                  + format);
-
-    if (dict["simulation"].contains("restarts"))
-        throw std::runtime_error("restarts are not supported yet in a run with both models");
 }
 
 
@@ -440,7 +448,8 @@ void Simulator<opts>::hybrid_init(initializer::PHAREDict const& dict)
         diagnostics_init(dict["simulation"]["diagnostics"], *hyb_.model_, maxMHDLevel_,
                          maxLevelNumber_ - 1);
 
-    restarts_init(dict, *hyb_.resman_);
+    if (!find_model("MHDModel"))
+        restarts_init(dict, *hyb_.resman_);
 }
 
 
@@ -484,7 +493,8 @@ void Simulator<opts>::mhd_init(initializer::PHAREDict const& dict)
     if (dict["simulation"].contains("diagnostics"))
         diagnostics_init(dict["simulation"]["diagnostics"], *mhd_.model_, 0, maxMHDLevel_ - 1);
 
-    restarts_init(dict, *mhd_.resman_);
+    if (!find_model("HybridModel"))
+        restarts_init(dict, *mhd_.resman_);
 }
 
 
@@ -554,6 +564,11 @@ void Simulator<opts>::setup(PHARE::initializer::PHAREDict const& dict)
     if constexpr (has_hybrid_v<opts>)
         if (useHybrid)
             hybrid_init(dict);
+
+    // With both models, the restart files hold the patch data of the two: the ids a restarted
+    // run asks SAMRAI to read back are those of both resources managers, in one list.
+    if (useHybrid and useMHD)
+        restarts_init(dict, resourcesOfTheRun_);
 
     finalize_init(dict);
 

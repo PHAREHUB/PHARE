@@ -201,6 +201,17 @@ def is_restartable_compared_to(curr_sim, prev_sim):
     # use negative operator for printing
     _do(operator.ne, ["cells", "dl", "max_nbr_levels"])
 
+    # the data of a level is its model's: a restarted run keeps the models of the run that
+    # wrote the file, each on the same levels
+    _do(
+        operator.ne,
+        [
+            key
+            for key in ("model_options", "max_mhd_level")
+            if hasattr(curr_sim, key) and hasattr(prev_sim, key)
+        ],
+    )
+
     if failed:
         print("ERROR: Simulation not restartable - variable mismatch")
         for key, curr, prev, op in failed:

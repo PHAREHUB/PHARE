@@ -716,11 +716,6 @@ def check_coupled_run(**kwargs):
     if kwargs["time_stepper"].mode != "constant":
         raise ValueError("Error: a run with both models needs a fixed time_step")
 
-    if kwargs["restart_options"] is not None:
-        raise ValueError(
-            "Error: restarts are not supported yet in a run with both models"
-        )
-
     # each model writes its own levels: files of one layout for the whole hierarchy are not
     # written
     diag_format = (kwargs.get("diag_options") or {}).get("format", "phareh5")

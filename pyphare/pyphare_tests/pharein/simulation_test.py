@@ -694,11 +694,35 @@ class TestCoupledSimulation(unittest.TestCase):
                 final_time=1.0,
             )
 
-    def test_restart_rejected(self):
-        with self.assertRaisesRegex(ValueError, "restart"):
+    def test_restart_options(self):
+        sim = self.simulation(
+            restart_options={
+                "dir": "coupled_restarts",
+                "mode": "overwrite",
+                "timestamps": [0.005],
+            }
+        )
+        self.assertEqual(sim.restart_options["mode"], "overwrite")
+        self.assertEqual(list(sim.restart_options["timestamps"]), [0.005])
+
+    def test_restart_keeps_the_models_on_their_levels(self):
+        """the data of a level in a restart file is that of its model"""
+        from pyphare.core.box import Box2D
+
+        boxes = {"L0": {"B0": Box2D(10, 29)}, "L1": {"B0": Box2D(26, 53)}}
+        wrote = self.simulation(refinement_boxes=boxes, max_mhd_level=1)
+        self.assertTrue(
+            self.simulation(refinement_boxes=boxes).is_restartable_compared_to(wrote)
+        )
+        self.assertFalse(
             self.simulation(
-                restart_options={"dir": "coupled_restarts", "mode": "overwrite"}
-            )
+                refinement_boxes=boxes, max_mhd_level=2
+            ).is_restartable_compared_to(wrote)
+        )
+        mhd_only = self.simulation(
+            refinement_boxes=boxes, max_mhd_level=3, model_options=["MHDModel"]
+        )
+        self.assertFalse(mhd_only.is_restartable_compared_to(wrote))
 
     def test_diagnostics_format(self):
         self.simulation(diag_options={"format": "phareh5", "options": {"dir": "."}})

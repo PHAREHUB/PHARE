@@ -52,7 +52,8 @@ def pressure(x, y):
 
 def populations(ppc, seed=2026):
     """two populations of different mass and number fraction, one charge per unit mass each:
-    with the Hall term in MHD the ions must carry one charge per unit mass (pharein)"""
+    with the Hall term in MHD the ions must carry one charge per unit mass (pharein);
+    seed=None leaves them without a seed"""
     return {
         "protons": {
             "mass": 1.0,
@@ -66,7 +67,7 @@ def populations(ppc, seed=2026):
             "charge": 4.0,
             "fraction": 0.2,
             "nbr_part_per_cell": ppc,
-            "init": {"seed": seed + 1},
+            "init": {"seed": None if seed is None else seed + 1},
         },
     }
 
@@ -92,6 +93,8 @@ def config(
         refinement_boxes["L1"] = level1_boxes
     nbr_levels = len(refinement_boxes) + 1
     kwargs["max_mhd_level"] = 1 if coupled else nbr_levels
+    if "final_time" in kwargs:  # instead of a number of steps
+        time_step_nbr = None
     sim = ph.Simulation(
         time_step=0.001,
         time_step_nbr=time_step_nbr,
