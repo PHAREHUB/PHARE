@@ -723,6 +723,37 @@ def check_mhd_order(**kwargs):
     return mhd_order
 
 
+def check_conversion_limiter(**kwargs):
+    """Limiter of the fourth-order conversion between cell averages and point values: in the
+    cells a detector flags as troubled, the point values of the density, the momentum and the
+    total energy are the cell averages, and those of B its averages on the faces of the cell. On by
+    default at fourth order."""
+    detectors = {"none": None, "derivative_ratio": 0.7}
+
+    fourth_order = kwargs["mhd_order"] == 4
+    detector = kwargs.get(
+        "conversion_limiter", "derivative_ratio" if fourth_order else "none"
+    )
+    if detector not in detectors:
+        raise ValueError(
+            f"Error: conversion_limiter must be one of {list(detectors)}, got {detector!r}"
+        )
+    if detector != "none" and not fourth_order:
+        raise ValueError("Error: conversion_limiter needs mhd_order=4")
+
+    threshold = kwargs.get("conversion_limiter_threshold", detectors[detector])
+    if detector != "none" and (
+        not isinstance(threshold, (int, float))
+        or isinstance(threshold, bool)
+        or threshold <= 0
+    ):
+        raise ValueError(
+            f"Error: conversion_limiter_threshold must be a positive number, got {threshold!r}"
+        )
+
+    return detector, threshold
+
+
 def check_refinement_operator(**kwargs):
     """Field-refinement (prolongation) order. The C++ side derives it from the compiled solver
     profile (4 for fourth-order MHD, 2 otherwise): the keyword can only restate that order."""
@@ -785,6 +816,8 @@ def checker(func):
             "mhd_timestepper",
             "mhd_order",
             "refinement_order",
+            "conversion_limiter",
+            "conversion_limiter_threshold",
         ]
 
         kwargs = deepcopy(kwargs_in)  # local copy - dictionaries are weird
@@ -891,6 +924,11 @@ def checker(func):
         kwargs["mhd_order"] = check_mhd_order(**kwargs)
 
         kwargs["refinement_order"] = check_refinement_operator(**kwargs)
+
+        (
+            kwargs["conversion_limiter"],
+            kwargs["conversion_limiter_threshold"],
+        ) = check_conversion_limiter(**kwargs)
 
         return func(simulation_object, **kwargs)
 
@@ -1216,6 +1254,9 @@ class Simulation:
         * **riemann** (``str``), Riemann solver used at cell interfaces (e.g. "Rusanov").
         * **mhd_timestepper** (``str``), mandatory for an MHD simulation, time integration scheme for the MHD solver (e.g. "TVDRK3").
         * **mhd_order** (``int``), default=2, order of the MHD scheme, 2 or 4; each order is its own build (``O2``/``O4`` in the permutation line). Fourth order needs WENOZ or MP5 and TVDRK3 or SSPRK4_5; the error message names any other option it does not support.
+
+        * **conversion_limiter** (``str``), {"derivative_ratio" (default at fourth order), "none" (default at second order)}, fourth order only: detector of the troubled cells, where the point values of the density, the momentum and the total energy are the cell averages, and those of B its averages on the faces of the cell. "derivative_ratio" tests the ratios of the undivided differences of the density, pressure and velocity (Berta, Mignone, Bugli & Mattia 2024, J. Comput. Phys. 499, 112701).
+        * **conversion_limiter_threshold** (``float``), default=0.7, value of the detector above which a cell is troubled.
 
         `reconstruction`, `limiter` and `riemann` select which pre-compiled MHD module is
         loaded, so their combination must be one that was built (see ``res/sim/all.txt``).
