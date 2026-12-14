@@ -84,8 +84,12 @@ public:
 
     ~H5Writer() {}
 
+    // files of the output directory already created by a writer of the run
+    using FilesOfTheRun = std::unordered_set<std::string>;
+
     template<typename Hierarchy, typename Model>
-    static auto make_unique(Hierarchy& hier, Model& model, initializer::PHAREDict const& dict)
+    static auto make_unique(Hierarchy& hier, Model& model, initializer::PHAREDict const& dict,
+                            std::shared_ptr<FilesOfTheRun> const& filesOfTheRun = nullptr)
     {
         std::string filePath     = dict["filePath"].template to<std::string>();
         HiFile::AccessMode flags = READ_WRITE;
@@ -102,12 +106,13 @@ public:
 
         // Quantities another writer of the run writes too, each writer its levels of the same
         // file. HDF5 does not open a file twice through MPI-IO: such a file is closed at the end
-        // of every dump, whatever flush_every. One writer creates it, the others add to it.
+        // of every dump, whatever flush_every. The writer that opens it first in the run creates
+        // it, the others add to it: filesOfTheRun, common to the writers, says which one that is.
         if (dict.contains("shared_quantities"))
             for (auto const& quantity :
                  dict["shared_quantities"].template to<std::vector<std::string>>())
                 writer->sharedQuantities_.insert(quantity);
-        writer->createsSharedFiles_ = cppdict::get_value(dict, "creates_shared_files", true);
+        writer->filesOfTheRun_ = filesOfTheRun;
 
         return writer;
     }
@@ -228,7 +233,17 @@ private:
 
     std::unordered_map<std::string, HiFile::AccessMode> file_flags;
     std::unordered_set<std::string> sharedQuantities_;
-    bool createsSharedFiles_ = true;
+    std::shared_ptr<FilesOfTheRun> filesOfTheRun_;
+
+    // how the file of a diagnostic is opened by its first dump: as the run asks (`flags`), but
+    // for a file another writer of the run has already created
+    HiFile::AccessMode firstOpening_(DiagnosticProperties const& diagnostic)
+    {
+        if (filesOfTheRun_ and sharedQuantities_.count(diagnostic.quantity))
+            if (!filesOfTheRun_->insert(fileString(diagnostic.quantity)).second)
+                return READ_WRITE;
+        return this->flags;
+    }
 
     std::unordered_map<std::string, std::shared_ptr<H5TypeWriter<This>>> typeWriters_;
 
@@ -289,10 +304,7 @@ void H5Writer<ModelView>::dump(std::vector<DiagnosticProperties*> const& diagnos
 
     for (auto* diagnostic : diagnostics)
         if (!file_flags.count(diagnostic->type + diagnostic->quantity))
-            file_flags[diagnostic->type + diagnostic->quantity]
-                = sharedQuantities_.count(diagnostic->quantity) and !createsSharedFiles_
-                      ? READ_WRITE
-                      : this->flags;
+            file_flags[diagnostic->type + diagnostic->quantity] = firstOpening_(*diagnostic);
 
     initializeDatasets_(diagnostics);
     writeDatasets_(diagnostics);

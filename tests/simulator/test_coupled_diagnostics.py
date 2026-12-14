@@ -384,6 +384,48 @@ class CoupledDiagnosticsTest(unittest.TestCase):
         B = Run(path).GetB(float(between[0]), all_primal=False)
         self.assertEqual(sorted(B.levels(float(between[0]))), [1])
 
+    def test_hybrid_level_dumped_first(self):
+        """B is asked from the third time on, and level 1 also at the times of its own steps:
+        the first dump of EM_B.h5 in the run is one of level 1 alone, by the hybrid manager.
+        It replaces the file a previous run left there, and the later dumps of both managers
+        add to it."""
+        name = "hybrid_first"
+        self.check(name, 2)  # leaves EM_B.h5 with both levels at every time
+        self.simulator.reset()
+        self.simulator = None
+
+        sim = cu.config(
+            ppc=10,
+            time_step_nbr=time_step_nbr,
+            interp_order=interp_order,
+            diag_options={
+                "format": "phareh5",
+                "options": {"dir": diag_dir(name), "mode": "overwrite", "fine_dump_lvl_max": 1},
+            },
+        )
+        asked = timestamps[2:]
+        ph.ElectromagDiagnostics(quantity="B", write_timestamps=asked, flush_every=1)
+        ph.MetaDiagnostics(quantity="tags", write_timestamps=asked, flush_every=1)
+        self.simulator = Simulator(sim)
+        self.simulator.initialize()
+        while not self.simulator.cpp_sim.finished():
+            self.simulator.advance()
+        self.simulator.cpp_sim.flush_diagnostics()
+
+        regular = [time_key(t) for t in asked]
+        for file in shared_files:
+            with self.open(diag_dir(name), file) as h5:
+                times = sorted(h5["t"])
+                # the steps of level 1 inside the first two coarse steps are kept, and nothing
+                # of the previous run, which had written at the times of the coarse steps
+                self.assertGreaterEqual(len([t for t in times if t < regular[0]]), 2, file)
+                for stale in timestamps[:2]:
+                    self.assertNotIn(time_key(stale), times, file)
+                for time in times:
+                    levels = {0, 1} if time in regular else {1}
+                    self.assertEqual(levels_of(h5["t"][time]), levels, (file, time))
+                self.assertTrue(set(regular) <= set(times), file)
+
     def test_merge_disjoint_levels(self):
         path, _ = self.run_and_keep("merge", level1_boxes={"B0": Box((24, 24), (39, 39))})
         reader = Run(path, legacy=True)

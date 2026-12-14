@@ -118,9 +118,11 @@ public:
 
     template<typename Hierarchy, typename Model>
     NO_DISCARD static std::unique_ptr<DiagnosticsManager>
-    make_unique(Hierarchy& hier, Model& model, initializer::PHAREDict const& dict)
+    make_unique(Hierarchy& hier, Model& model, initializer::PHAREDict const& dict,
+                auto const&... writerArgs)
     {
-        auto dMan = std::make_unique<DiagnosticsManager>(Writer::make_unique(hier, model, dict));
+        auto dMan = std::make_unique<DiagnosticsManager>(
+            Writer::make_unique(hier, model, dict, writerArgs...));
         registerDiagnostics(*dMan, dict);
         return dMan;
     }

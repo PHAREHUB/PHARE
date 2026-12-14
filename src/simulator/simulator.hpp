@@ -194,6 +194,9 @@ private:
     // at most one manager per model, each built from that model's resources. With both models
     // each manager writes the levels of its model only, the MHD one first (diagnostics_init)
     std::vector<std::unique_ptr<PHARE::diagnostic::IDiagnosticsManager>> dMans_;
+    // the diagnostic files the managers have created so far, for those several managers write
+    std::shared_ptr<std::unordered_set<std::string>> diagFilesOfTheRun_
+        = std::make_shared<std::unordered_set<std::string>>();
     std::vector<std::unique_ptr<PHARE::restarts::IRestartsManager>> rMans_;
 
     SimFunctors functors_;
@@ -255,14 +258,14 @@ void Simulator<opts>::diagnostics_init(initializer::PHAREDict const& dict, auto&
         bounded["min_level"]           = minLevel;
         bounded["max_level"]           = maxLevel;
 
-        // Both models write these quantities, each on its levels of the same file. The MHD
-        // manager dumps first (mhd_init comes first, and level 0 is in every dump) and creates
-        // the file; the hybrid one opens it as it is.
-        bounded["shared_quantities"]    = std::vector<std::string>{"/EM_B", "/EM_B0", "/tags"};
-        bounded["creates_shared_files"] = solver::is_mhd_model_v<Model>;
+        // Both models write these quantities, each on its levels of the same file: the manager
+        // that dumps one first in the run creates its file, the other adds to it. Which one
+        // comes first depends on the dump: MHD for a dump of every level, hybrid for a dump of
+        // one of its levels alone.
+        bounded["shared_quantities"] = std::vector<std::string>{"/EM_B", "/EM_B0", "/tags"};
 
         dMans_.push_back(PHARE::diagnostic::DiagnosticsManagerResolver::make_unique(
-            *hierarchy_, model, bounded));
+            *hierarchy_, model, bounded, diagFilesOfTheRun_));
     }
     else
         dMans_.push_back(
@@ -544,8 +547,7 @@ void Simulator<opts>::setup(PHARE::initializer::PHAREDict const& dict)
 
     multiphysInteg_->registerAndSetupMessengers(messengerFactory_);
 
-    // MHD first: with both models its diagnostics manager is the one that creates the files the
-    // two models write to (diagnostics_init)
+    // MHD first: the managers of the models dump in this order, from the coarsest levels
     if constexpr (has_mhd_v<opts>)
         if (useMHD)
             mhd_init(dict);
