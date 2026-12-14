@@ -21,6 +21,8 @@
 #include "diagnostic/detail/types/electromag.hpp"
 #include "diagnostic/detail/types/mhd.hpp"
 
+#include <unordered_set>
+
 
 #if !defined(PHARE_DIAG_DOUBLES)
 #error // PHARE_DIAG_DOUBLES not defined
@@ -89,7 +91,25 @@ public:
         HiFile::AccessMode flags = READ_WRITE;
         if (dict.contains("mode") and dict["mode"].template to<std::string>() == "overwrite")
             flags |= HiFile::Truncate;
-        return std::make_unique<This>(hier, model, filePath, flags);
+        auto writer = std::make_unique<This>(hier, model, filePath, flags);
+
+        // In a run with several models the writer of a model is bound to the levels of that
+        // model, the only ones holding its data.
+        if (dict.contains("min_level"))
+            writer->minLevel = static_cast<std::size_t>(dict["min_level"].template to<int>());
+        if (dict.contains("max_level"))
+            writer->maxLevel = static_cast<std::size_t>(dict["max_level"].template to<int>());
+
+        // Quantities another writer of the run writes too, each writer its levels of the same
+        // file. HDF5 does not open a file twice through MPI-IO: such a file is closed at the end
+        // of every dump, whatever flush_every. One writer creates it, the others add to it.
+        if (dict.contains("shared_quantities"))
+            for (auto const& quantity :
+                 dict["shared_quantities"].template to<std::vector<std::string>>())
+                writer->sharedQuantities_.insert(quantity);
+        writer->createsSharedFiles_ = cppdict::get_value(dict, "creates_shared_files", true);
+
+        return writer;
     }
 
 
@@ -207,6 +227,8 @@ private:
     Attributes fileAttributes_;
 
     std::unordered_map<std::string, HiFile::AccessMode> file_flags;
+    std::unordered_set<std::string> sharedQuantities_;
+    bool createsSharedFiles_ = true;
 
     std::unordered_map<std::string, std::shared_ptr<H5TypeWriter<This>>> typeWriters_;
 
@@ -267,7 +289,10 @@ void H5Writer<ModelView>::dump(std::vector<DiagnosticProperties*> const& diagnos
 
     for (auto* diagnostic : diagnostics)
         if (!file_flags.count(diagnostic->type + diagnostic->quantity))
-            file_flags[diagnostic->type + diagnostic->quantity] = this->flags;
+            file_flags[diagnostic->type + diagnostic->quantity]
+                = sharedQuantities_.count(diagnostic->quantity) and !createsSharedFiles_
+                      ? READ_WRITE
+                      : this->flags;
 
     initializeDatasets_(diagnostics);
     writeDatasets_(diagnostics);
@@ -275,6 +300,8 @@ void H5Writer<ModelView>::dump(std::vector<DiagnosticProperties*> const& diagnos
     for (auto* diagnostic : diagnostics)
     {
         typeWriters_.at(diagnostic->type)->finalize(*diagnostic);
+        if (sharedQuantities_.count(diagnostic->quantity))
+            typeWriters_.at(diagnostic->type)->close(*diagnostic);
         // don't truncate past first dump
         file_flags[diagnostic->type + diagnostic->quantity] = READ_WRITE;
     }
@@ -285,6 +312,10 @@ void H5Writer<ModelView>::dump_level(std::size_t level,
                                      std::vector<DiagnosticProperties*> const& diagnostics,
                                      double timestamp)
 {
+    // the model has no data outside its levels
+    if (level < this->minLevel or level > this->maxLevel)
+        return;
+
     std::size_t _minLevel = this->minLevel;
     std::size_t _maxLevel = this->maxLevel;
 

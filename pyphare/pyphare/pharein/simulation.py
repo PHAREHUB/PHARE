@@ -721,6 +721,14 @@ def check_coupled_run(**kwargs):
             "Error: restarts are not supported yet in a run with both models"
         )
 
+    # each model writes its own levels: files of one layout for the whole hierarchy are not
+    # written
+    diag_format = (kwargs.get("diag_options") or {}).get("format", "phareh5")
+    if diag_format != "phareh5":
+        raise ValueError(
+            f"Error: a run with both models writes phareh5 diagnostics only, not {diag_format}"
+        )
+
     mhd_ghosts = mhdGhostNbrFromReconstruction(kwargs["reconstruction"].lower())
     if mhd_ghosts is None:
         raise ValueError(
@@ -1249,7 +1257,7 @@ class Simulation:
         currently runs either a Hybrid (kinetic ions / fluid electrons) or an MHD
         simulation, never a mix of both in the same hierarchy.
 
-        * **model_options** (``str`` or ``list``), {"HybridModel" (default), "MHDModel"}, which physics this simulation evolves. ``["MHDModel", "HybridModel"]`` runs MHD on the coarse levels and hybrid on the finer ones (in development). Such a run needs the Hall term in MHD (`hall=True`; ideal MHD below a hybrid level is not supported), an ion charge per unit mass of 1 over its populations, `gamma` equal to the adiabatic index of the particles (5/3), a fixed `time_step`, a `smallest_patch_size` larger than the widest ghost layer of the two models, and no restarts; its ion populations are declared in :class:`~pyphare.pharein.MHDModel`. When the regrid removes hybrid cells, they keep the MHD density of the last synchronisation rather than the mass of their particles, so the total mass changes there by a zero-mean amount of the size of the particle noise (cells that become hybrid conserve mass exactly).
+        * **model_options** (``str`` or ``list``), {"HybridModel" (default), "MHDModel"}, which physics this simulation evolves. ``["MHDModel", "HybridModel"]`` runs MHD on the coarse levels and hybrid on the finer ones (in development). Such a run needs the Hall term in MHD (`hall=True`; ideal MHD below a hybrid level is not supported), an ion charge per unit mass of 1 over its populations, `gamma` equal to the adiabatic index of the particles (5/3), a fixed `time_step`, a `smallest_patch_size` larger than the widest ghost layer of the two models, and no restarts; its ion populations are declared in :class:`~pyphare.pharein.MHDModel`. Its diagnostics are written in the "phareh5" format only, each quantity on the levels of its model: :class:`~pyphare.pharein.MHDDiagnostics` on the MHD levels, fluid, particle and E diagnostics on the hybrid levels, B (and tags) on every level of one file. When the regrid removes hybrid cells, they keep the MHD density of the last synchronisation rather than the mass of their particles, so the total mass changes there by a zero-mean amount of the size of the particle noise (cells that become hybrid conserve mass exactly).
         * **max_mhd_level** (``int``), default=0, number of AMR levels evolved with MHD. Must be <= `max_nbr_levels`; for an MHD simulation it is typically set equal to `max_nbr_levels` (every level is MHD). With both models, levels [0, max_mhd_level) are MHD and the levels above are hybrid, so 0 < max_mhd_level < max_nbr_levels.
         * **gamma** (``float``), default=5/3, adiabatic index (heat capacity ratio) of the MHD fluid.
         * **eta** (``float``), default=0.0, MHD resistivity.

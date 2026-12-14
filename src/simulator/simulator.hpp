@@ -191,7 +191,8 @@ private:
     solver::HybridSimState<opts> hyb_;
     solver::MHDSimState<opts> mhd_;
 
-    // at most one manager per model, each built from that model's resources
+    // at most one manager per model, each built from that model's resources. With both models
+    // each manager writes the levels of its model only, the MHD one first (diagnostics_init)
     std::vector<std::unique_ptr<PHARE::diagnostic::IDiagnosticsManager>> dMans_;
     std::vector<std::unique_ptr<PHARE::restarts::IRestartsManager>> rMans_;
 
@@ -206,7 +207,7 @@ private:
 
 
 
-    void diagnostics_init(initializer::PHAREDict const&, auto&);
+    void diagnostics_init(initializer::PHAREDict const&, auto& model, int minLevel, int maxLevel);
     void restarts_init(initializer::PHAREDict const&, auto& resourcesManager);
     void check_coupled_run(initializer::PHAREDict const&);
     void hybrid_register(initializer::PHAREDict const&);
@@ -239,11 +240,34 @@ namespace
 //                           Definitions
 //-----------------------------------------------------------------------------
 
+// the diagnostics of a model, on the levels [minLevel, maxLevel] it is registered on
 template<auto opts>
-void Simulator<opts>::diagnostics_init(initializer::PHAREDict const& dict, auto& model)
+void Simulator<opts>::diagnostics_init(initializer::PHAREDict const& dict, auto& model,
+                                       int const minLevel, int const maxLevel)
 {
-    dMans_.push_back(
-        PHARE::diagnostic::DiagnosticsManagerResolver::make_unique(*hierarchy_, model, dict));
+    using Model = std::decay_t<decltype(model)>;
+
+    if (bool const coupled = find_model("HybridModel") and find_model("MHDModel"); coupled)
+    {
+        // The model's data exists on its levels only: its manager is bound to them, for regular,
+        // per-level and emergency dumps alike.
+        initializer::PHAREDict bounded = dict;
+        bounded["min_level"]           = minLevel;
+        bounded["max_level"]           = maxLevel;
+
+        // Both models write these quantities, each on its levels of the same file. The MHD
+        // manager dumps first (mhd_init comes first, and level 0 is in every dump) and creates
+        // the file; the hybrid one opens it as it is.
+        bounded["shared_quantities"]    = std::vector<std::string>{"/EM_B", "/EM_B0", "/tags"};
+        bounded["creates_shared_files"] = solver::is_mhd_model_v<Model>;
+
+        dMans_.push_back(PHARE::diagnostic::DiagnosticsManagerResolver::make_unique(
+            *hierarchy_, model, bounded));
+    }
+    else
+        dMans_.push_back(
+            PHARE::diagnostic::DiagnosticsManagerResolver::make_unique(*hierarchy_, model, dict));
+
     dMans_.back()->requests_on_step_grid(timeStepType_ == core::TimeStepType::constant);
 
     if (dict.contains("fine_dump_lvl_max"))
@@ -257,6 +281,7 @@ void Simulator<opts>::diagnostics_init(initializer::PHAREDict const& dict, auto&
                 std::size_t level_nbr = params["level_nbr"].template to<int>();
                 auto timestamp        = params["timestamp"].template to<double>();
 
+                // a manager skips the levels of another model
                 if (this->fineDumpLvlMax >= level_nbr)
                     for (auto& dMan : this->dMans_)
                         dMan->dump_level(level_nbr, timestamp);
@@ -356,8 +381,13 @@ void Simulator<opts>::check_coupled_run(initializer::PHAREDict const& dict)
     if (timeStepType_ != core::TimeStepType::constant)
         throw std::runtime_error("a run with both models needs a fixed time_step");
 
-    if (dict["simulation"].contains("diagnostics"))
-        throw std::runtime_error("diagnostics are not supported yet in a run with both models");
+    // one vtkhdf file holds every level of a quantity under one layout, which two managers
+    // writing each its own levels do not give
+    if (auto const format
+        = cppdict::get_value(dict, "simulation/diagnostics/format", std::string{"phareh5"});
+        dict["simulation"].contains("diagnostics") and format != "phareh5")
+        throw std::runtime_error("a run with both models writes phareh5 diagnostics only, not "
+                                 + format);
 
     if (dict["simulation"].contains("restarts"))
         throw std::runtime_error("restarts are not supported yet in a run with both models");
@@ -404,7 +434,8 @@ void Simulator<opts>::hybrid_init(initializer::PHAREDict const& dict)
     }
 
     if (dict["simulation"].contains("diagnostics"))
-        diagnostics_init(dict["simulation"]["diagnostics"], *hyb_.model_);
+        diagnostics_init(dict["simulation"]["diagnostics"], *hyb_.model_, maxMHDLevel_,
+                         maxLevelNumber_ - 1);
 
     restarts_init(dict, *hyb_.resman_);
 }
@@ -448,7 +479,7 @@ void Simulator<opts>::mhd_init(initializer::PHAREDict const& dict)
     }
 
     if (dict["simulation"].contains("diagnostics"))
-        diagnostics_init(dict["simulation"]["diagnostics"], *mhd_.model_);
+        diagnostics_init(dict["simulation"]["diagnostics"], *mhd_.model_, 0, maxMHDLevel_ - 1);
 
     restarts_init(dict, *mhd_.resman_);
 }
@@ -513,12 +544,14 @@ void Simulator<opts>::setup(PHARE::initializer::PHAREDict const& dict)
 
     multiphysInteg_->registerAndSetupMessengers(messengerFactory_);
 
-    if constexpr (has_hybrid_v<opts>)
-        if (useHybrid)
-            hybrid_init(dict);
+    // MHD first: with both models its diagnostics manager is the one that creates the files the
+    // two models write to (diagnostics_init)
     if constexpr (has_mhd_v<opts>)
         if (useMHD)
             mhd_init(dict);
+    if constexpr (has_hybrid_v<opts>)
+        if (useHybrid)
+            hybrid_init(dict);
 
     finalize_init(dict);
 
@@ -687,6 +720,7 @@ void Simulator<opts>::handle_dictionary_exception(core::DictionaryException cons
     if (this->allowEmergencyDumps)
         for (auto const& exception_id : dump_exceptions)
             if (ex.id() == exception_id)
+                // from level 0, and a manager skips the levels of another model
                 for (int ilvl = 0; ilvl < hierarchy_->getMaxNumberOfLevels(); ++ilvl)
                     for (auto& dMan : this->dMans_)
                         dMan->dump_level(ilvl, currentTime_);

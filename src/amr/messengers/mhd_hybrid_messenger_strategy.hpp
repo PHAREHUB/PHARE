@@ -205,6 +205,7 @@ namespace amr
         using IonsT          = HybridModel::ions_type;
         using VecFieldT      = HybridModel::vecfield_type;
         using FieldT         = VecFieldT::field_type;
+        using TensorFieldT   = IonsT::tensorfield_type;
         using GridLayoutT    = HybridModel::gridlayout_type;
         using GridT          = HybridModel::grid_type;
         using IPhysicalModel = HybridModel::Interface;
@@ -299,6 +300,9 @@ namespace amr
             hybRM_->registerResources(mirrorNe_);
             hybRM_->registerResources(mirrorVe_);
             hybRM_->registerResources(mirrorPressureTerm_);
+            hybRM_->registerResources(diagnosticsField_);
+            hybRM_->registerResources(diagnosticsVec_);
+            hybRM_->registerResources(diagnosticsTensor_);
 
             for (auto* field : {&depRho_, &depNe_})
                 hybRM_->registerResources(*field);
@@ -322,6 +326,9 @@ namespace amr
         {
             hybRM_->allocate(substepStartB_, patch, allocateTime);
             hybRM_->allocate(substepStartE_, patch, allocateTime);
+            hybRM_->allocate(diagnosticsField_, patch, allocateTime);
+            hybRM_->allocate(diagnosticsVec_, patch, allocateTime);
+            hybRM_->allocate(diagnosticsTensor_, patch, allocateTime);
             mhdRM_->allocate(rho_, patch, allocateTime);
             mhdRM_->allocate(rhoV_, patch, allocateTime);
             mhdRM_->allocate(Etot_, patch, allocateTime);
@@ -2323,6 +2330,13 @@ namespace amr
         double prevPointTime_        = 0;    //!< time of the last flux evaluation
         FluxInjection fluxInjection_;
         std::function<void(HybridModel&, level_t&)> beforeMomentRefresh_;
+
+        // The work fields of the hybrid diagnostics (diagnostic::ModelView), which the messenger
+        // of a hybrid level registers and allocates on its level: under their names, shared with
+        // HybridHybridMessengerStrategy, for the first hybrid level.
+        FieldT diagnosticsField_{"PHARE_sumField", core::HybridQuantity::Scalar::rho};
+        VecFieldT diagnosticsVec_{"PHARE_sumVec", core::HybridQuantity::Vector::V};
+        TensorFieldT diagnosticsTensor_{"PHARE_sumTensor", core::HybridQuantity::Tensor::M};
 
         // the moments deposited from the particles, on the hybrid level (depositFluidMoments_)
         FieldT depRho_{stratName + "_depositRho", core::HybridQuantity::Scalar::rho};

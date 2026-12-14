@@ -700,6 +700,13 @@ class TestCoupledSimulation(unittest.TestCase):
                 restart_options={"dir": "coupled_restarts", "mode": "overwrite"}
             )
 
+    def test_diagnostics_format(self):
+        self.simulation(diag_options={"format": "phareh5", "options": {"dir": "."}})
+        with self.assertRaisesRegex(ValueError, "phareh5 diagnostics only"):
+            self.simulation(
+                diag_options={"format": "pharevtkhdf", "options": {"dir": "."}}
+            )
+
     def test_populations(self):
         self.simulation()
         model = ph.MHDModel(protons={"charge": 1, "nbr_part_per_cell": 50})
