@@ -97,6 +97,71 @@ def are_compatible_hierarchies(hierarchies):
     return True
 
 
+def merge_disjoint_levels(*hierarchies):
+    """One hierarchy from hierarchies holding different levels of the same quantities at the
+    same times.
+
+    A run with both models writes the quantities of each model on the levels of that model
+    only: the MHD files hold the coarsest levels, the hybrid files the levels above. Two such
+    hierarchies, their patch datas renamed to common names, merge into one that spans every
+    level. The patch levels are those of the inputs, not copies.
+
+    Raises ValueError when the domain boxes, the times or the quantity names differ, or when a
+    level is in more than one hierarchy at a time.
+    """
+    if not hierarchies:
+        raise ValueError("merge_disjoint_levels: no hierarchy given")
+
+    def quantity_names(hier):
+        return {
+            name
+            for levels in hier.time_hier.values()
+            for level in levels.values()
+            for patch in level.patches
+            for name in patch.patch_datas
+        }
+
+    first = hierarchies[0]
+    times = sorted(first.time_hier)
+    names = quantity_names(first)
+    for hier in hierarchies[1:]:
+        if hier.domain_box != first.domain_box:
+            raise ValueError(
+                "merge_disjoint_levels: different domain boxes "
+                f"({hier.domain_box} and {first.domain_box})"
+            )
+        if sorted(hier.time_hier) != times:
+            raise ValueError(
+                f"merge_disjoint_levels: different times ({sorted(hier.time_hier)} and {times})"
+            )
+        if quantity_names(hier) != names:
+            raise ValueError(
+                "merge_disjoint_levels: different quantities "
+                f"({sorted(quantity_names(hier))} and {sorted(names)}), rename them first"
+            )
+
+    time_hier = {}
+    for time in times:
+        levels = {}
+        for hier in hierarchies:
+            in_both = levels.keys() & hier.time_hier[time].keys()
+            if in_both:
+                raise ValueError(
+                    f"merge_disjoint_levels: level(s) {sorted(in_both)} at time {time} "
+                    "are in more than one hierarchy"
+                )
+            levels.update(hier.time_hier[time])
+        time_hier[time] = dict(sorted(levels.items()))
+
+    data_files = {}
+    for hier in hierarchies:
+        data_files.update(hier.data_files)
+
+    return PatchHierarchy(
+        time_hier, first.domain_box, data_files=data_files, selection_box=first.selection_box
+    )
+
+
 def merge_particles(hierarchy):
     for patch_levels in hierarchy.time_hier.values():
         for plvl in patch_levels.values():
@@ -160,7 +225,8 @@ def compute_hier_from(compute, hierarchies, **kwargs):
     time_hier = {}
     for t in reference_hier.times():
         patch_levels = {}
-        for ilvl in range(reference_hier.levelNbr()):
+        # the levels held at that time, which need not start at 0 (merge_disjoint_levels)
+        for ilvl in reference_hier.levels(t):
             patch_levels[ilvl] = PatchLevel(
                 ilvl, new_patches_from(compute, hierarchies, ilvl, t, **kwargs)
             )
