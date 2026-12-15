@@ -5,8 +5,12 @@
 #include "core/models/quantities/hybrid_quantities.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 #include "core/numerics/pressure_term/pressure_term.hpp"
+#include "core/numerics/ion_friction/ion_friction.hpp"
+#include "core/utilities/logic.hpp"
 
 #include "initializer/data_provider.hpp"
+
+#include <vector>
 
 
 namespace PHARE::core
@@ -27,6 +31,11 @@ public:
         , J_{J}
         , Ve_{"StandardHybridElectronFluxComputer_Ve", HybridQuantity::Vector::V}
     {
+        // the differential drift term of Ohm's law is zero unless the charges differ: its field
+        // exists, and is allocated, only then
+        if (IonDrift::hasMixedCharges(ions_))
+            driftTerm_.emplace_back("StandardHybridElectronFluxComputer_driftTerm",
+                                    HybridQuantity::Vector::V);
     }
 
     //-------------------------------------------------------------------------
@@ -34,11 +43,16 @@ public:
     //-------------------------------------------------------------------------
 
 
-    NO_DISCARD bool isUsable() const { return ions_.isUsable() && J_.isUsable() && Ve_.isUsable(); }
+    NO_DISCARD bool isUsable() const
+    {
+        return ions_.isUsable() && J_.isUsable() && Ve_.isUsable()
+               && core::all(driftTerm_, [](auto const& G) { return G.isUsable(); });
+    }
 
     NO_DISCARD bool isSettable() const
     {
-        return Ve_.isSettable() && ions_.isSettable() && J_.isSettable();
+        return Ve_.isSettable() && ions_.isSettable() && J_.isSettable()
+               && core::all(driftTerm_, [](auto const& G) { return G.isSettable(); });
     }
 
     NO_DISCARD auto getCompileTimeResourcesViewList() const
@@ -49,6 +63,13 @@ public:
     NO_DISCARD auto getCompileTimeResourcesViewList()
     {
         return std::forward_as_tuple(Ve_, ions_, J_);
+    }
+
+    // the drift term field, when there is one
+    NO_DISCARD std::vector<VecField>& getRunTimeResourcesViewList() { return driftTerm_; }
+    NO_DISCARD std::vector<VecField> const& getRunTimeResourcesViewList() const
+    {
+        return driftTerm_;
     }
 
     //-------------------------------------------------------------------------
@@ -99,12 +120,27 @@ public:
     }
 
 
+    // G of the differential drift term D = eta G of Ohm's law (IonDrift in ion_friction.hpp),
+    // from the ion moments. Nothing to do when the charges are all equal (D = 0)
+    void computeDriftTerm()
+    {
+        if (!driftTerm_.empty())
+            IonDrift::drift(ions_, driftTerm_[0]);
+    }
+
+    // nullptr when the charges are all equal
+    NO_DISCARD VecField const* driftTerm() const
+    {
+        return driftTerm_.empty() ? nullptr : &driftTerm_[0];
+    }
+
     auto& getIons() const { return ions_; }
 
 private:
     Ions ions_;
     VecField J_;
     VecField Ve_;
+    std::vector<VecField> driftTerm_; // empty, or the G of the drift term
 };
 
 
@@ -259,6 +295,7 @@ public:
 
     void computeDensity() { fluxComput_.computeDensity(); }
     void computeBulkVelocity(GridLayout const& layout) { fluxComput_.computeBulkVelocity(layout); }
+    void computeDriftTerm() { fluxComput_.computeDriftTerm(); }
     void computePressure(GridLayout const& layout) { pressureClosure_.computePressure(layout); }
 
     void computePressureTerm(GridLayout const& layout)
@@ -267,6 +304,8 @@ public:
     }
 
     NO_DISCARD VecField const& pressureTerm() const { return pressureClosure_.pressureTerm(); }
+
+    NO_DISCARD VecField const* driftTerm() const { return fluxComput_.driftTerm(); }
 
 private:
     FluxComputer fluxComput_;
@@ -296,6 +335,7 @@ public:
 
         momentModel_.computeDensity();
         momentModel_.computeBulkVelocity(layout);
+        momentModel_.computeDriftTerm();
         momentModel_.computePressure(layout);
         momentModel_.computePressureTerm(layout);
     }
@@ -339,6 +379,9 @@ public:
 
     void computePressureTerm(GridLayout const& layout) { momentModel_.computePressureTerm(layout); }
     NO_DISCARD VecField const& pressureTerm() const { return momentModel_.pressureTerm(); }
+
+    // G of the differential drift term of Ohm's law, nullptr when the charges are all equal
+    NO_DISCARD VecField const* driftTerm() const { return momentModel_.driftTerm(); }
 
 private:
     ElectronMomentModel<Ions> momentModel_;
