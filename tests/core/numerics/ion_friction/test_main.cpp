@@ -328,7 +328,7 @@ TYPED_TEST(IonFrictionTest, UniformPopulationsFeelTheirOwnDrag)
         for (std::size_t s = 0; s < cs.q.size(); ++s)
         {
             friction.populationTerm(ions.pops[s], ions, this->P, FrictionPush::trial);
-        friction.field((ions.pops[s]).charge(), this->W, this->P, this->J, this->E, this->Es);
+            friction.field((ions.pops[s]).charge(), this->W, this->P, this->J, this->E, this->Es);
             for (std::size_t c = 0; c < 3; ++c)
             {
                 auto const comp     = static_cast<Component>(c);
@@ -338,7 +338,8 @@ TYPED_TEST(IonFrictionTest, UniformPopulationsFeelTheirOwnDrag)
                 // E = 0 here: the force on one ion is q_s Es, on the whole ghost box
                 auto maxError = 0.;
                 this->layout.evalOnGhostBox(this->Es(comp), [&](auto const&... ijk) {
-                    maxError = TestFixture::maxOrNaN(maxError, std::abs(cs.q[s] * this->Es(comp)(ijk...) - expected));
+                    maxError = TestFixture::maxOrNaN(
+                        maxError, std::abs(cs.q[s] * this->Es(comp)(ijk...) - expected));
                 });
                 EXPECT_LT(maxError, 1e-13);
                 total[c] += cs.n[s] * expected;
@@ -358,16 +359,21 @@ TYPED_TEST(IonFrictionTest, UniformPopulationsFeelTheirOwnDrag)
             auto const comp = static_cast<Component>(c);
             auto maxError   = 0.;
             this->layout.evalOnGhostBox(G(comp), [&](auto const&... ijk) {
-                maxError = TestFixture::maxOrNaN(maxError, std::abs(TestFixture::eta * G(comp)(ijk...) - D[c]));
+                maxError = TestFixture::maxOrNaN(
+                    maxError, std::abs(TestFixture::eta * G(comp)(ijk...) - D[c]));
             });
             EXPECT_LT(maxError, 1e-14);
             if (cs.sameCharge)
+            {
                 EXPECT_LT(std::abs(D[c]), 1e-14);
+            }
 
             EXPECT_NEAR(total[c], -ne * (TestFixture::eta * Jv[c] + D[c]), 1e-13);
         }
         if (!cs.sameCharge) // the mixed cases do test D
+        {
             EXPECT_GT(std::hypot(D[0], D[1], D[2]), 1e-3);
+        }
     }
 }
 
@@ -418,7 +424,7 @@ TYPED_TEST(IonFrictionTest, EmptyNodesGiveFiniteFields)
     this->sumMoments(vacuum);
     friction.weight(vacuum, this->W, FrictionPush::trial);
     friction.populationTerm(vacuum.pops[0], vacuum, this->P, FrictionPush::trial);
-        friction.field((vacuum.pops[0]).charge(), this->W, this->P, this->J, this->E, this->Es);
+    friction.field((vacuum.pops[0]).charge(), this->W, this->P, this->J, this->E, this->Es);
     for (auto const c : {Component::X, Component::Y, Component::Z})
         this->layout.evalOnGhostBox(this->Es(c), [&](auto const&... ijk) {
             EXPECT_EQ(this->Es(c)(ijk...), this->E(c)(ijk...));
@@ -462,7 +468,9 @@ TYPED_TEST(IonFrictionTest, IonDriftIsZeroInVacuum)
         this->layout.evalOnGhostBox(G(c), [&](auto const&... ijk) {
             EXPECT_TRUE(std::isfinite(G(c)(ijk...)));
             if (ions.ne(ijk...) == 0.)
+            {
                 EXPECT_EQ(G(c)(ijk...), 0.);
+            }
         });
 }
 

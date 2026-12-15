@@ -580,9 +580,8 @@ TYPED_TEST(OhmTest, ThatDriftTermAddsEtaG)
     UsableVecField<dim> G{"G", layout, HybridQuantity::Vector::V};
     UsableVecField<dim> Eref{"Eref", layout, HybridQuantity::Vector::E};
     for (auto const c : components)
-        layout.evalOnGhostBox(G(c), [&](auto const&... ijk) {
-            G(c)(ijk...) = Gof(c, at(G(c), ijk...));
-        });
+        layout.evalOnGhostBox(G(c),
+                              [&](auto const&... ijk) { G(c)(ijk...) = Gof(c, at(G(c), ijk...)); });
 
     Ohm_t{this->ohm_info, layout}(this->n, this->V, this->pressureTerm, this->B, this->J, Eref);
     Ohm_t{this->ohm_info, layout}(this->n, this->V, this->pressureTerm, this->B, this->J, &G,

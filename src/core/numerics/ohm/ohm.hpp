@@ -157,8 +157,7 @@ private:
 
 
     template<auto Tag, bool withResistivity, bool withHyperResistivity, bool withDrift,
-             typename OhmPack,
-             typename PressureTerm, typename... IDXs>
+             typename OhmPack, typename PressureTerm, typename... IDXs>
     void E_Eq_(OhmPack&& pack, PressureTerm const& pressureTerm, IDXs const&... ijk) const
     {
         auto const& [E, n, Ve, B, J, G] = pack;

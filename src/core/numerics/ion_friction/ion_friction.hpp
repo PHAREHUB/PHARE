@@ -95,9 +95,8 @@ struct IonDrift
     template<typename Ions>
     NO_DISCARD static bool hasMixedCharges(Ions const& ions)
     {
-        return core::any(ions, [&](auto const& pop) {
-            return pop.charge() != std::begin(ions)->charge();
-        });
+        return core::any(
+            ions, [&](auto const& pop) { return pop.charge() != std::begin(ions)->charge(); });
     }
 
     // w on the node i
