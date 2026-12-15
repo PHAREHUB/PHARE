@@ -6,6 +6,8 @@
 #include "core/data/grid/impl/yee/gridlayout_mhd_yee.hpp"
 #include "core/numerics/reconstructions/reconstruction_nghosts.hpp"
 
+#include <algorithm>
+
 
 namespace PHARE
 {
@@ -24,8 +26,13 @@ struct MHDFieldOptions
     auto static constexpr reconstruction_nghosts
         = MHDOpts::reconstruction_nghosts_v<opts.reconstruction_type>;
 
+    // with both models, the MHD fields refined onto the first hybrid level give its ghosts (B,
+    // and the E evaluated on the last MHD level): they reach as far as the hybrid fields
     auto static constexpr field_ghost_width
-        = core::nbrGhostsFromReconstruction<reconstruction_nghosts>();
+        = opts.hybrid_enabled
+              ? std::max(core::nbrGhostsFromReconstruction<reconstruction_nghosts>(),
+                         core::nbrGhostsFromInterpOrder<opts.interp_order>())
+              : core::nbrGhostsFromReconstruction<reconstruction_nghosts>();
 };
 
 

@@ -50,6 +50,9 @@ public:
     //------ valid for all h5type writers -------------------------------------
     void flush() { fileData_.clear(); }
 
+    // closes the file of a diagnostic, the next dump reopens it
+    void close(DiagnosticProperties const& diagnostic) { fileData_.erase(diagnostic.quantity); }
+
     void finalize(DiagnosticProperties& diagnostic)
     {
         // we close the file by removing the associated file

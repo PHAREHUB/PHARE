@@ -12,6 +12,7 @@
 #include "core/utilities/box/box_spans.hpp"
 #include "core/utilities/range/range.hpp"
 #include "core/numerics/moments/level_ghost_ownership.hpp"
+#include "core/numerics/ion_updater/level_ghost_cells.hpp"
 
 #include "amr/amr_constants.hpp"
 #include "amr/types/amr_types.hpp"
@@ -27,6 +28,8 @@
 #include <SAMRAI/hier/HierarchyNeighbors.h>
 #include <SAMRAI/geom/CartesianPatchGeometry.h>
 
+#include <limits>
+#include <optional>
 #include <vector>
 #include <sstream>
 #include <utility>
@@ -249,6 +252,44 @@ namespace amr
                 *(particleGhostBox * phare_box_from<dimension>(neighbox)));
 
         return patchGhostLayerBoxes;
+    }
+
+
+    // the physical domain at the resolution of `level`, unbounded along periodic directions
+    template<std::size_t dimension>
+    NO_DISCARD auto physicalDomainClipFor(SAMRAI::hier::PatchHierarchy const& hierarchy,
+                                          SAMRAI::hier::PatchLevel const& level)
+    {
+        auto const& geometry = *hierarchy.getGridGeometry();
+        auto const ratio     = level.getRatioToLevelZero();
+        auto domain          = geometry.getPhysicalDomain().getBoundingBox();
+        domain.refine(ratio);
+        auto clip = phare_box_from<dimension>(domain);
+
+        // 0 along non periodic directions
+        auto const period = geometry.getPeriodicShift(ratio);
+        for (std::size_t d = 0; d < dimension; ++d)
+            if (period[d] != 0)
+            {
+                clip.lower[d] = std::numeric_limits<int>::min() / 2;
+                clip.upper[d] = std::numeric_limits<int>::max() / 2;
+            }
+        return clip;
+    }
+
+
+    // the level ghost cells of `patch` (core::LevelGhostCells), the ones the ion updater uses
+    // when domainClip is empty
+    template<typename GridLayoutT>
+    NO_DISCARD auto makeLevelGhostCellsFor(
+        SAMRAI::hier::Patch const& patch, SAMRAI::hier::HierarchyNeighbors const& neighbors,
+        std::optional<core::Box<int, GridLayoutT::dimension>> const& domainClip = std::nullopt)
+    {
+        auto constexpr dimension = GridLayoutT::dimension;
+        auto const domBox        = phare_box_from<dimension>(patch.getBox());
+        return core::LevelGhostCells<dimension>{
+            grow(domBox, GridLayoutT::options.particle_ghost_width),
+            makeNonLevelGhostBoxFor<GridLayoutT>(patch, neighbors), domainClip};
     }
 
 

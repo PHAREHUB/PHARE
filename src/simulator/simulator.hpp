@@ -101,21 +101,22 @@ public:
 
     bool dump_diagnostics(double timestamp, double timestep) override
     {
-        if (dMan)
-            return dMan->dump(timestamp, timestep);
-        return false;
+        bool dumped = false;
+        for (auto& dMan : dMans_)
+            dumped = dMan->dump(timestamp, timestep) or dumped;
+        return dumped;
     }
     bool dump_restarts(double timestamp, double timestep) override
     {
-        if (rMan)
-            return rMan->dump(timestamp, timestep);
+        if (rMan_)
+            return rMan_->dump(timestamp, timestep);
         return false;
     }
 
     // closes diagnostic files left open by flush_every, the next dump reopens them
     void flush_diagnostics() override
     {
-        if (dMan)
+        for (auto& dMan : dMans_)
             dMan->flush();
     }
 
@@ -123,7 +124,7 @@ public:
 
 protected:
     // provided to force flush for diags
-    void reset_dman() { this->dMan.reset(); }
+    void reset_dman() { this->dMans_.clear(); }
 
 private:
     auto find_model(std::string name);
@@ -189,8 +190,25 @@ private:
     solver::HybridSimState<opts> hyb_;
     solver::MHDSimState<opts> mhd_;
 
-    std::unique_ptr<PHARE::diagnostic::IDiagnosticsManager> dMan;
-    std::unique_ptr<PHARE::restarts::IRestartsManager> rMan;
+    // at most one manager per model, each built from that model's resources. With both models
+    // each manager writes the levels of its model only, the MHD one first (diagnostics_init)
+    std::vector<std::unique_ptr<PHARE::diagnostic::IDiagnosticsManager>> dMans_;
+    // the diagnostic files the managers have created so far, for those several managers write
+    std::shared_ptr<std::unordered_set<std::string>> diagFilesOfTheRun_
+        = std::make_shared<std::unordered_set<std::string>>();
+    // One for the run, whatever its models: a restart file is the whole hierarchy.
+    std::unique_ptr<PHARE::restarts::IRestartsManager> rMan_;
+
+    // the patch data of every model of the run, those SAMRAI writes in a restart file
+    // (ResourcesManagerGlobals::registerForRestarts)
+    struct ResourcesOfTheRun
+    {
+        NO_DISCARD auto restart_patch_data_ids() const
+        {
+            return amr::ResourcesManagerGlobals::ALL_IDS();
+        }
+    };
+    ResourcesOfTheRun resourcesOfTheRun_;
 
     SimFunctors functors_;
 
@@ -203,8 +221,12 @@ private:
 
 
 
-    void diagnostics_init(initializer::PHAREDict const&, auto&);
+    void diagnostics_init(initializer::PHAREDict const&, auto& model, int minLevel, int maxLevel);
+    void restarts_init(initializer::PHAREDict const&, auto& resourcesManager);
+    void check_coupled_run(initializer::PHAREDict const&);
+    void hybrid_register(initializer::PHAREDict const&);
     void hybrid_init(initializer::PHAREDict const&);
+    void mhd_register(initializer::PHAREDict const&);
     void mhd_init(initializer::PHAREDict const&);
     void finalize_init(PHARE::initializer::PHAREDict const& dict);
 
@@ -232,11 +254,33 @@ namespace
 //                           Definitions
 //-----------------------------------------------------------------------------
 
+// the diagnostics of a model, on the levels [minLevel, maxLevel] it is registered on
 template<auto opts>
-void Simulator<opts>::diagnostics_init(initializer::PHAREDict const& dict, auto& model)
+void Simulator<opts>::diagnostics_init(initializer::PHAREDict const& dict, auto& model,
+                                       int const minLevel, int const maxLevel)
 {
-    dMan = PHARE::diagnostic::DiagnosticsManagerResolver::make_unique(*hierarchy_, model, dict);
-    dMan->requests_on_step_grid(timeStepType_ == core::TimeStepType::constant);
+    if (bool const coupled = find_model("HybridModel") and find_model("MHDModel"); coupled)
+    {
+        // The model's data exists on its levels only: its manager is bound to them, for regular,
+        // per-level and emergency dumps alike.
+        initializer::PHAREDict bounded = dict;
+        bounded["min_level"]           = minLevel;
+        bounded["max_level"]           = maxLevel;
+
+        // Both models write these quantities, each on its levels of the same file: the manager
+        // that dumps one first in the run creates its file, the other adds to it. Which one
+        // comes first depends on the dump: MHD for a dump of every level, hybrid for a dump of
+        // one of its levels alone.
+        bounded["shared_quantities"] = std::vector<std::string>{"/EM_B", "/EM_B0", "/tags"};
+
+        dMans_.push_back(PHARE::diagnostic::DiagnosticsManagerResolver::make_unique(
+            *hierarchy_, model, bounded, diagFilesOfTheRun_));
+    }
+    else
+        dMans_.push_back(
+            PHARE::diagnostic::DiagnosticsManagerResolver::make_unique(*hierarchy_, model, dict));
+
+    dMans_.back()->requests_on_step_grid(timeStepType_ == core::TimeStepType::constant);
 
     if (dict.contains("fine_dump_lvl_max"))
     {
@@ -249,8 +293,10 @@ void Simulator<opts>::diagnostics_init(initializer::PHAREDict const& dict, auto&
                 std::size_t level_nbr = params["level_nbr"].template to<int>();
                 auto timestamp        = params["timestamp"].template to<double>();
 
+                // a manager skips the levels of another model
                 if (this->fineDumpLvlMax >= level_nbr)
-                    this->dMan->dump_level(level_nbr, timestamp);
+                    for (auto& dMan : this->dMans_)
+                        dMan->dump_level(level_nbr, timestamp);
             };
         }
     }
@@ -322,23 +368,66 @@ void Simulator<opts>::finalize_init(initializer::PHAREDict const& dict)
 
 
 template<auto opts>
-void Simulator<opts>::hybrid_init(initializer::PHAREDict const& dict)
+void Simulator<opts>::restarts_init(initializer::PHAREDict const& dict, auto& resourcesManager)
+{
+    if (dict["simulation"].contains("restarts"))
+    {
+        rMan_ = restarts::RestartsManagerResolver::make_unique(*hierarchy_, resourcesManager,
+                                                               dict["simulation"]["restarts"]);
+        rMan_->requests_on_step_grid(timeStepType_ == core::TimeStepType::constant);
+    }
+}
+
+
+// a run with both models: MHD on levels [0, max_mhd_level), hybrid on the levels above
+template<auto opts>
+void Simulator<opts>::check_coupled_run(initializer::PHAREDict const& dict)
+{
+    if (maxMHDLevel_ < 1 or maxMHDLevel_ >= maxLevelNumber_)
+        throw std::runtime_error("a run with both models needs 0 < max_mhd_level ("
+                                 + std::to_string(maxMHDLevel_) + ") < max_nbr_levels ("
+                                 + std::to_string(maxLevelNumber_) + ")");
+
+    // in adaptive mode the integrator asks every level's solver for a stable time step, which the
+    // hybrid solver cannot give
+    if (timeStepType_ != core::TimeStepType::constant)
+        throw std::runtime_error("a run with both models needs a fixed time_step");
+
+    // one vtkhdf file holds every level of a quantity under one layout, which two managers
+    // writing each its own levels do not give
+    if (auto const format
+        = cppdict::get_value(dict, "simulation/diagnostics/format", std::string{"phareh5"});
+        dict["simulation"].contains("diagnostics") and format != "phareh5")
+        throw std::runtime_error("a run with both models writes phareh5 diagnostics only, not "
+                                 + format);
+}
+
+
+// the hybrid model and its solver, on levels [max_mhd_level, max_nbr_levels)
+template<auto opts>
+void Simulator<opts>::hybrid_register(initializer::PHAREDict const& dict)
 {
     using HybridModel = PHARETypes::Hybrid::Model_t;
     using SolverPPC   = PHARETypes::Hybrid::Solver_t;
+    using ResMan_t    = HybridModel::resources_manager_type;
 
-    hyb_.model_ = std::make_shared<HybridModel>(dict["simulation"], hyb_.resman_);
+    hyb_.resman_ = std::make_shared<ResMan_t>();
+    hyb_.model_  = std::make_shared<HybridModel>(dict["simulation"], hyb_.resman_);
     hyb_.resman_->registerResources(hyb_.model_->state); // still valid, never moved
     hyb_.resman_->registerResources(hyb_.model_->externalFieldManager.state());
 
-    // we register the hybrid model for all possible levels in the hierarchy
-    // since for now it is the only model available, same for the solver
     multiphysInteg_->registerModel(maxMHDLevel_, maxLevelNumber_ - 1, hyb_.model_);
 
     multiphysInteg_->registerAndInitSolver(maxMHDLevel_, maxLevelNumber_ - 1,
                                            std::make_unique<SolverPPC>(dict["simulation"]["algo"]));
+}
 
-    multiphysInteg_->registerAndSetupMessengers(messengerFactory_);
+
+// the hybrid tagger and outputs, once the messengers are set up
+template<auto opts>
+void Simulator<opts>::hybrid_init(initializer::PHAREDict const& dict)
+{
+    using HybridModel = PHARETypes::Hybrid::Model_t;
 
     // hard coded for now, should get some params later from the dict
     if (dict["simulation"]["AMR"]["refinement"].contains("tagging"))
@@ -354,28 +443,39 @@ void Simulator<opts>::hybrid_init(initializer::PHAREDict const& dict)
     }
 
     if (dict["simulation"].contains("diagnostics"))
-        diagnostics_init(dict["simulation"]["diagnostics"], *hyb_.model_);
+        diagnostics_init(dict["simulation"]["diagnostics"], *hyb_.model_, maxMHDLevel_,
+                         maxLevelNumber_ - 1);
+
+    if (!find_model("MHDModel"))
+        restarts_init(dict, *hyb_.resman_);
 }
 
 
+// the MHD model and its solver, on levels [0, max_mhd_level)
 template<auto opts>
-void Simulator<opts>::mhd_init(initializer::PHAREDict const& dict)
+void Simulator<opts>::mhd_register(initializer::PHAREDict const& dict)
 {
     using MHDModel  = PHARETypes::MHD::Model_t;
     using SolverMHD = PHARETypes::MHD::Solver_t;
+    using ResMan_t  = MHDModel::resources_manager_type;
 
-    mhd_.model_ = std::make_shared<MHDModel>(dict["simulation"], mhd_.resman_);
+    mhd_.resman_ = std::make_shared<ResMan_t>();
+    mhd_.model_  = std::make_shared<MHDModel>(dict["simulation"], mhd_.resman_);
     mhd_.resman_->registerResources(mhd_.model_->state);
     mhd_.resman_->registerResources(mhd_.model_->externalFieldManager.state());
 
-    // we register the mhd model for all possible levels in the hierarchy
-    // since for now it is the only model available, same for the solver
     multiphysInteg_->registerModel(0, maxMHDLevel_ - 1, mhd_.model_);
 
     multiphysInteg_->registerAndInitSolver(0, maxMHDLevel_ - 1,
                                            std::make_unique<SolverMHD>(dict["simulation"]["algo"]));
+}
 
-    multiphysInteg_->registerAndSetupMessengers(messengerFactory_);
+
+// the MHD tagger and outputs, once the messengers are set up
+template<auto opts>
+void Simulator<opts>::mhd_init(initializer::PHAREDict const& dict)
+{
+    using MHDModel = PHARETypes::MHD::Model_t;
 
     if (dict["simulation"]["AMR"]["refinement"].contains("tagging"))
     {
@@ -389,7 +489,10 @@ void Simulator<opts>::mhd_init(initializer::PHAREDict const& dict)
     }
 
     if (dict["simulation"].contains("diagnostics"))
-        diagnostics_init(dict["simulation"]["diagnostics"], *mhd_.model_);
+        diagnostics_init(dict["simulation"]["diagnostics"], *mhd_.model_, 0, maxMHDLevel_ - 1);
+
+    if (!find_model("HybridModel"))
+        restarts_init(dict, *mhd_.resman_);
 }
 
 
@@ -408,7 +511,8 @@ void Simulator<opts>::setup(PHARE::initializer::PHAREDict const& dict)
 
     modelNames_       = dict["simulation"]["models"].template to<std::vector<std::string>>();
     descriptors_      = PHARE::amr::makeDescriptors(modelNames_);
-    messengerFactory_ = MessengerFactory{descriptors_, PHARE::amr::RefinementConfig::FROM(dict)};
+    messengerFactory_ = MessengerFactory{descriptors_, PHARE::amr::RefinementConfig::FROM(dict),
+                                         PHARE::amr::MHDHybridConfig::FROM(dict)};
     maxLevelNumber_   = dict["simulation"]["AMR"]["max_nbr_levels"].template to<int>();
     maxMHDLevel_      = dict["simulation"]["AMR"]["max_mhd_level"].template to<int>();
     dt_               = cppdict::get_value(dict, "simulation/time_step/value", 0.);
@@ -419,54 +523,17 @@ void Simulator<opts>::setup(PHARE::initializer::PHAREDict const& dict)
     functors_       = functors_setup(dict);
     multiphysInteg_ = std::make_shared<MultiPhysicsIntegrator>(dict["simulation"], functors_);
 
-    // we would need a different restart manager for mhd and hybrid if both models are used
-
     // the build enabling a model (static_assert in solver::PHARE_Types) is not enough: the dict
     // still has to ask for one of them by name.
-    bool anyModel = false;
+    bool const useHybrid = find_model("HybridModel");
+    bool const useMHD    = find_model("MHDModel");
 
-    if constexpr (has_hybrid_v<opts>)
-    {
-        if (find_model("HybridModel"))
-        {
-            anyModel       = true;
-            using ResMan_t = PHARETypes::Hybrid::Model_t::resources_manager_type;
-            hyb_.resman_   = std::make_shared<ResMan_t>();
-            hybrid_init(dict);
-            if (dict["simulation"].contains("restarts"))
-                rMan = restarts::RestartsManagerResolver::make_unique(
-                    *hierarchy_, *hyb_.resman_, dict["simulation"]["restarts"]);
-        }
-    }
-    else
-    {
-        if (find_model("HybridModel"))
-            throw std::runtime_error("HybridModel requested but this build has no hybrid support");
-    }
+    if (useHybrid and !has_hybrid_v<opts>)
+        throw std::runtime_error("HybridModel requested but this build has no hybrid support");
+    if (useMHD and !has_mhd_v<opts>)
+        throw std::runtime_error("MHDModel requested but this build has no MHD support");
 
-    if constexpr (has_mhd_v<opts>)
-    {
-        if (find_model("MHDModel"))
-        {
-            anyModel       = true;
-            using ResMan_t = PHARETypes::MHD::Model_t::resources_manager_type;
-            mhd_.resman_   = std::make_shared<ResMan_t>();
-            mhd_init(dict);
-            if (dict["simulation"].contains("restarts"))
-                rMan = restarts::RestartsManagerResolver::make_unique(
-                    *hierarchy_, *mhd_.resman_, dict["simulation"]["restarts"]);
-        }
-    }
-    else
-    {
-        if (find_model("MHDModel"))
-            throw std::runtime_error("MHDModel requested but this build has no MHD support");
-    }
-
-    if (rMan)
-        rMan->requests_on_step_grid(timeStepType_ == core::TimeStepType::constant);
-
-    if (!anyModel)
+    if (!useHybrid and !useMHD)
     {
         std::string names;
         for (auto const& name : modelNames_)
@@ -474,6 +541,32 @@ void Simulator<opts>::setup(PHARE::initializer::PHAREDict const& dict)
         throw std::runtime_error("unsupported model, none of [" + names
                                  + "] is supported by this build");
     }
+
+    if (useHybrid and useMHD)
+        check_coupled_run(dict);
+
+    // every model is registered on its levels before the messengers between levels are made
+    if constexpr (has_hybrid_v<opts>)
+        if (useHybrid)
+            hybrid_register(dict);
+    if constexpr (has_mhd_v<opts>)
+        if (useMHD)
+            mhd_register(dict);
+
+    multiphysInteg_->registerAndSetupMessengers(messengerFactory_);
+
+    // MHD first: the managers of the models dump in this order, from the coarsest levels
+    if constexpr (has_mhd_v<opts>)
+        if (useMHD)
+            mhd_init(dict);
+    if constexpr (has_hybrid_v<opts>)
+        if (useHybrid)
+            hybrid_init(dict);
+
+    // With both models, the restart files hold the patch data of the two: the ids a restarted
+    // run asks SAMRAI to read back are those of both resources managers, in one list.
+    if (useHybrid and useMHD)
+        restarts_init(dict, resourcesOfTheRun_);
 
     finalize_init(dict);
 
@@ -554,7 +647,7 @@ void Simulator<opts>::initialize()
 
     if (mpi::any_errors())
     {
-        this->dMan.reset(); // closes/flushes hdf5 files
+        this->dMans_.clear(); // closes/flushes hdf5 files
         if (error)
             throw std::runtime_error(*error);
         throw std::runtime_error("forcing error");
@@ -624,7 +717,7 @@ double Simulator<opts>::advance()
 
     if (mpi::any_errors())
     {
-        this->dMan.reset(); // closes/flushes hdf5 files
+        this->dMans_.clear(); // closes/flushes hdf5 files
         if (error)
             throw std::runtime_error(*error);
         throw std::runtime_error("forcing error");
@@ -642,8 +735,10 @@ void Simulator<opts>::handle_dictionary_exception(core::DictionaryException cons
     if (this->allowEmergencyDumps)
         for (auto const& exception_id : dump_exceptions)
             if (ex.id() == exception_id)
+                // from level 0, and a manager skips the levels of another model
                 for (int ilvl = 0; ilvl < hierarchy_->getMaxNumberOfLevels(); ++ilvl)
-                    this->dMan->dump_level(ilvl, currentTime_);
+                    for (auto& dMan : this->dMans_)
+                        dMan->dump_level(ilvl, currentTime_);
 }
 
 template<auto opts>
