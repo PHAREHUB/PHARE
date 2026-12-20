@@ -151,8 +151,8 @@ struct ElectronsTest : public ::testing::Test
 
     UsableVecField<dim> J, F, Vi, chargeFlux, pressureTerm;
     UsableVecField<dim> chargeFluxE; // the ion charge flux on the E nodes
-    UsableVecField<dim> Ge; // electron flux n Ve on the E nodes, owned by the electrons
-    UsableVecField<dim> Ve; // electron velocity, owned by the caller of computeVelocity
+    UsableVecField<dim> Ge;          // electron flux n Ve on the E nodes, owned by the electrons
+    UsableVecField<dim> Ve;          // electron velocity, owned by the caller of computeVelocity
     UsableTensorField<dim> ionTensor, protonTensor;
 
     GridND ionChargeDensity, ionMassDensity, protonParticleDensity, protonChargeDensity, Pe;
@@ -437,8 +437,8 @@ TYPED_TEST(ElectronsTest, ThatChargeFluxEIsTheChargeFluxAveragedToTheEnodes)
     this->ions.computeChargeFluxOnENodes(layout);
 
     auto constexpr directions = std::array{Direction::X, Direction::Y, Direction::Z};
-    auto const check = [&]<auto fluxQty, auto ionCurrentQty>(Component const c) {
-        auto const& F       = this->chargeFlux(c);
+    auto const check          = [&]<auto fluxQty, auto ionCurrentQty>(Component const c) {
+        auto const& F          = this->chargeFlux(c);
         auto const& ionCurrent = this->chargeFluxE(c);
         std::array<std::uint32_t, dim> lower, upper;
         std::size_t expected = 1, checked = 0;
@@ -703,7 +703,7 @@ struct TwoPopulationElectronsTest : public ::testing::Test
         assert(populations.size() == nbrPops);
         for (std::size_t i = 0; i < nbrPops; ++i)
         {
-            auto& buffers = popBuffers[i];
+            auto& buffers                       = popBuffers[i];
             auto const& [F, m, Np, Nc, poppack] = populations[i].getCompileTimeResourcesViewList();
             Np.setBuffer(&buffers.particleDensity);
             Nc.setBuffer(&buffers.chargeDensity);
