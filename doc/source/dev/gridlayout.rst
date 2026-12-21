@@ -67,7 +67,7 @@ The picture
 * **Centering table per model**, a compile-time array indexed by the quantity's enum
   (``initLayoutCentering_``, :src:`src/core/data/grid/impl/yee/gridlayout_hybrid_yee.hpp#L52-L98`).
   MHD differs: ρ, ρv, P, Etot at cell centres
-  (:src:`src/core/data/grid/impl/yee/gridlayout_mhd_yee.hpp#L60-L80`).
+  (:src:`src/core/data/grid/impl/yee/gridlayout_mhd_yee.hpp#L59-L79`).
 * **Index tables** per centering and direction: first/last domain index, last ghost index;
   the first ghost index is 0 (:src:`src/core/data/grid/gridlayout.hpp#L1123-L1230`).
 * **Loop boxes**: ``evalOnBox`` (domain), ``evalOnGhostBox``, ``evalOnShrinkedGhostBox``,

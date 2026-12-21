@@ -102,7 +102,7 @@ Where each operator is
 * **Electrons** — ``Electrons::update``: density, velocity, pressure, then the pressure term
   :math:`-\nabla P_e/n` (:src:`src/core/data/electrons/electrons.hpp#L292-L301`).
 * **Ohm** — one function per term, ``ideal_``, ``resistive_``, ``hyperresistive_``; the
-  pressure term comes ready from the electrons (:src:`src/core/numerics/ohm/ohm.hpp#L106-L264`).
+  pressure term comes ready from the electrons (:src:`src/core/numerics/ohm/ohm.hpp#L139-L297`).
 
 The tricks
 ----------
@@ -116,13 +116,13 @@ Charge flux, not ion bulk velocity
 Dropping η or ν at no cost
    **Problem.** Testing ``eta > 0`` / ``nu > 0`` in every cell costs time.
    **Fix.** ``Constexprifier`` turns the two flags into template arguments once per call,
-   so the compiler builds one loop per combination (:src:`src/core/numerics/ohm/ohm.hpp#L66-L69`).
+   so the compiler builds one loop per combination (:src:`src/core/numerics/ohm/ohm.hpp#L99-L102`).
 
 Hyper-resistivity that follows the mesh
    **Problem.** Constant ν damps grid noise four times more on each finer level; the
    older law ν|B|/n vanished at X points.
    **Fix.** ``hyper_mode="spatial"``: :math:`\nu\,(|\mathbf{B}|/(n+0.1)+1)/4^{\ell}`
-   (:src:`src/core/numerics/ohm/ohm.hpp#L234-L264`). :pr:`911` (safer hyper-resistivity).
+   (:src:`src/core/numerics/ohm/ohm.hpp#L267-L297`). :pr:`911` (safer hyper-resistivity).
    MHD has its own law, :math:`\nu\,\Delta x^2(|\mathbf{B}|/\rho+1)` (:doc:`/dev/mhd_solver`).
 
 .. admonition:: Known issue

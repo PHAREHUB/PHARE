@@ -125,7 +125,7 @@ One coarse step, three arrays
 * ``lastStep``: swap, empty New, reset the copy
   (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L530-L553`).
 * 4 substeps: the fine dt is the coarse dt / 2² (``getMaxFinerLevelDt``,
-  :src:`src/amr/multiphysics_integrator.hpp#L522-L529`).
+  :src:`src/amr/multiphysics_integrator.hpp#L524-L531`).
 
 The tricks
 ----------

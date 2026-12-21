@@ -52,7 +52,7 @@ How it works
    interpolation order, refined particle number, and the MHD scheme for MHD
    runs) give a module name such as ``pybindlibs.cpp_1_1_2``
    (``simulator_id`` and ``cpp_lib``,
-   :src:`pyphare/pyphare/cpp/__init__.py#L8-L81`). Python imports it.
+   :src:`pyphare/pyphare/cpp/__init__.py#L8-L75`). Python imports it.
 #. **C++ builds the mesh hierarchy.** ``cpp_etc.make_hierarchy()`` calls
    ``PHARE::make_hierarchy`` (:src:`src/simulator/simulator_runtime.hpp#L51-L63`),
    which reads the dimension and the grid from the dictionary and creates the
@@ -76,7 +76,7 @@ object, so the compiler can produce fast loops. They cannot be chosen at run
 time.
 
 **Fix.** Each line of :src:`res/sim/all.txt` is one :term:`build
-permutation`. At build time, :src:`src/python3/CMakeLists.txt#L9-L58` turns
+permutation`. At build time, :src:`src/python3/CMakeLists.txt#L9-L62` turns
 each line into its own module, compiled from the same source file with the
 line as a macro (``PHARE_SIM_STR``). In that module,
 ``resolve_simulator_options()`` turns the macro into the ``SimOpts`` of the
@@ -88,7 +88,7 @@ of the line: it is read at run time.
 **What you see when it is missing.** If the run needs a combination that was
 not built, ``cpp_lib`` raises ``ModuleNotFoundError`` with the exact line to
 add to ``res/sim/all.txt`` and the list of modules that exist
-(:src:`pyphare/pyphare/cpp/__init__.py#L55-L69`). Add the line, rebuild.
+(:src:`pyphare/pyphare/cpp/__init__.py#L49-L63`). Add the line, rebuild.
 
 The dictionary is a singleton
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -115,7 +115,7 @@ hierarchy and finds the simulator with ``makeSimulatorAtRuntime``
 (:src:`src/simulator/simulator_runtime.hpp#L19-L32`). That function loops
 over a fixed, short list of combinations compiled into the executable,
 ``phare_exe_default_simulators()``
-(:src:`src/simulator/simulator_def.hpp#L171-L186`): 1D, 2D and 3D, orders 1
+(:src:`src/simulator/simulator_def.hpp#L168-L183`): 1D, 2D and 3D, orders 1
 to 3, the default refined particle number, hybrid only. Use the Python
 ``Simulator`` for any other combination: for a run outside this list,
 ``makeSimulatorAtRuntime`` finds no simulator and returns an empty pointer.

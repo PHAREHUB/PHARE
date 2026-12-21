@@ -24,7 +24,7 @@ gives a cheap estimate from estimates of the wave speeds.
 
 All three solvers write the flux of density, momentum, magnetic field and total energy
 through the face. The fluxes of the ideal MHD equations, built from the left and right
-values, are the starting point (:src:`src/core/numerics/MHD_equations/MHD_equations.hpp#L32-L45`
+values, are the starting point (:src:`src/core/numerics/MHD_equations/MHD_equations.hpp#L29-L42`
 for the x direction).
 
 The wave speed they all use

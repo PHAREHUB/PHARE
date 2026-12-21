@@ -114,7 +114,7 @@ This is why:
 * in 1D nothing ever changes :math:`B_x`: the derivative along a missing direction is zero,
   so the curl has no x component (hybrid and MHD,
   :src:`src/core/numerics/differential_operators.hpp#L85-L102`), and the MHD flux of
-  :math:`B_x` is zero (:src:`src/core/numerics/MHD_equations/MHD_equations.hpp#L38`).
+  :math:`B_x` is zero (:src:`src/core/numerics/MHD_equations/MHD_equations.hpp#L35`).
   :math:`\nabla\cdot\mathbf B=\partial_x B_x` stays as initialised: zero only for a uniform ``bx``.
 
 .. _divb-initial:

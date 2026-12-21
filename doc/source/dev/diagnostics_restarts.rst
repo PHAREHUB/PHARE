@@ -168,7 +168,7 @@ Fine-level and emergency dumps
    **Problem.** Normal dumps happen only at level 0 step ends; a crash loses the state that caused it.
 
    **Fix.** ``fine_dump_lvl_max``: a refined level dumps all its diagnostics at its own sub-step ends,
-   ignoring write timestamps (:src:`src/amr/multiphysics_integrator.hpp#L550-L566`,
+   ignoring write timestamps (:src:`src/amr/multiphysics_integrator.hpp#L552-L568`,
    :src:`src/diagnostic/diagnostic_manager.hpp#L225-L233`). ``allow_emergency_dumps``: some errors
    dump all levels first (:src:`src/simulator/simulator.hpp#L637-L647`), only in builds where errors
    are exceptions (``devMode``, :doc:`/dev/hpc_internals`).
