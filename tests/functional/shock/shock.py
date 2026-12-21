@@ -117,16 +117,20 @@ def config(interp_order):
 
 def lowest_density_over_one_di(run, time):
     """the lowest ion density averaged over 1 d_i (5 nodes at dl = 0.2): the trough depth
-    without the node to node particle noise"""
-    x, n = [], []
+    without the node to node particle noise; NaN if any node is not finite"""
+    node_index, n = [], []
     for patch in run.GetNi(time).level(0).patches:
         density = patch.patch_datas["value"]
         ghosts = density.ghosts_nbr[0]
-        x.append(density.x[ghosts:-ghosts])
+        x = density.x[ghosts:-ghosts]
+        node_index.append(np.round(x / density.dl[0]).astype(int))
         n.append(density[patch.box])
-    # patches share their border nodes
-    x, first = np.unique(np.concatenate(x), return_index=True)
+    # patches share their border nodes, whose x can differ by round-off from one patch to the other
+    _, first = np.unique(np.concatenate(node_index), return_index=True)
     n = np.concatenate(n)[first]
+    # not raised here: the other ranks are still to run the next orders
+    if not np.isfinite(n).all():
+        return np.nan
     return np.convolve(n, np.ones(5) / 5, mode="valid").min()
 
 
@@ -150,8 +154,9 @@ def main():
             nt = sim.time_stepper.final_time / dt + 1
             times = dt * np.arange(nt)
             r = Run(f"shock_{interp_order}")
-            lowest_density[interp_order] = min(
-                lowest_density_over_one_di(r, t) for t in times
+            # np.min keeps a NaN, the builtin min can drop it
+            lowest_density[interp_order] = np.min(
+                [lowest_density_over_one_di(r, t) for t in times]
             )
             print(
                 f"interp order {interp_order}: lowest density over 1 d_i "
@@ -210,11 +215,11 @@ def main():
         emptied = {
             order: n
             for order, n in lowest_density.items()
-            if n < LOWEST_DENSITY_OVER_ONE_DI
+            if not n >= LOWEST_DENSITY_OVER_ONE_DI  # also true for NaN
         }
         if emptied:
             raise RuntimeError(
-                f"density behind the shock below {LOWEST_DENSITY_OVER_ONE_DI} "
+                f"density behind the shock below {LOWEST_DENSITY_OVER_ONE_DI} or not finite "
                 f"(interp order: lowest density over 1 d_i) {emptied}"
             )
 
