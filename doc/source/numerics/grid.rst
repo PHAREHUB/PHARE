@@ -114,13 +114,11 @@ scheme you choose:
 
    * - Model and choice
      - Ghost layers on each side
-   * - hybrid, ``interp_order=1``
-     - 2
-   * - hybrid, ``interp_order=2`` or ``3``
+   * - hybrid, any ``interp_order``
      - 4
-   * - MHD, ``reconstruction="Constant"``
+   * - MHD, ``reconstruction`` ``"Constant"``, ``"Linear"`` or ``"WENO3"``
      - 2
-   * - MHD, any other reconstruction
+   * - MHD, ``"WENOZ"`` or ``"MP5"``
      - 4
 
 You do not set this number; it matters if you read raw patch arrays with their ghosts.

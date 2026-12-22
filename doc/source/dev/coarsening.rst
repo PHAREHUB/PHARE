@@ -127,8 +127,8 @@ What is coarsened
 -----------------
 
 * **Hybrid** (``synchronize``,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L672-L683`;
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L994-L1011`):
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L687-L698`;
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1029-L1046`):
   E; the total charge density and charge flux on the nodes, copied; and the total
   charge flux on the E edges (``chargeFluxE``, the one Ohm reads), coarsened like E. Then :term:`reflux`
   (:doc:`refluxing`): the time-averaged fine E replaces the coarse
@@ -180,8 +180,8 @@ box it computes E on, so stale ghosts would enter the coarse E.
 the charge density and of ``chargeFluxE`` from the neighbours' domain nodes;
 domain nodes are not touched. The charge flux on the nodes is not refilled: only
 outputs read it, on the domain
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1004-L1007`,
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L698-L711`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1039-L1042`,
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L713-L725`).
 
 
 This is the last page of the chain: back to :doc:`subcycling`.

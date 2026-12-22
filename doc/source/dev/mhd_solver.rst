@@ -141,7 +141,7 @@ Ghost width follows the reconstruction
    **Problem.** The stencil reads several cells. J, computed on the ghost box minus one, is
    only read on the domain edges by the non-ideal electric field.
    **Fix.** Width = stencil, rounded up to even, checked at compile time
-   (:src:`src/core/utilities/ghost_width_calculator.hpp#L48-L67`,
+   (:src:`src/core/utilities/ghost_width_calculator.hpp#L47-L66`,
    :src:`src/core/numerics/godunov_fluxes/godunov_fluxes.hpp#L82-L83`).
 
 What the solver does not do

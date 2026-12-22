@@ -101,13 +101,13 @@ On this run it prints:
    [0, 1] 1
    level 0 cell width [0.5]
      patch p0#0 box Box([0],[39]) origin [0.] dl [0.5]
-       By: dual 44 points, 2 ghost cells per side
-       x from -0.75 to 20.75 - without ghosts 0.25 19.75
+       By: dual 48 points, 4 ghost cells per side
+       x from -1.75 to 21.75 - without ghosts 0.25 19.75
        pd[box] has 40 points
    level 1 cell width [0.25]
      patch p0#0 box Box([20],[39]) origin [5.] dl [0.25]
-       By: dual 24 points, 2 ghost cells per side
-       x from 4.625 to 10.375 - without ghosts 5.125 9.875
+       By: dual 28 points, 4 ghost cells per side
+       x from 4.125 to 10.875 - without ghosts 5.125 9.875
        pd[box] has 20 points
    level 1 cells [20] to [39] = level 0 cells [10] to [19]
    -0.06791865
@@ -130,17 +130,17 @@ levels, two patches on each. Each patch is drawn as a row of cells.
    :caption: A two-level 1D hierarchy (schematic, not read from a run). Level 0
              has cells of width 1, level 1 has cells of width 1/2. Each patch has
              a box: its first and last cell, numbered in the index space of its
-             own level. The hatched cells are ghost cells (2 per side here); the
+             own level. The hatched cells are ghost cells (4 per side here); the
              rest are the patch's own cells.
 
    import matplotlib.pyplot as plt
    from matplotlib.patches import Rectangle
 
-   ng = 2  # ghost cells per side (interpolation order 1)
+   ng = 4  # ghost cells per side (hybrid)
    # (level, lower, upper) in that level's own cell indices
    patches = [(0, 0, 19), (0, 20, 39), (1, 20, 39), (1, 56, 71)]
    dl = {0: 1.0, 1: 0.5}
-   rowy = {0: [3.0, 2.0], 1: [0.9, -0.1]}
+   rowy = {0: [3.3, 2.0], 1: [0.9, -0.1]}
    colors = {0: "#9ecae1", 1: "#fdae6b"}
 
    fig, ax = plt.subplots(figsize=(5.2, 4.2))
@@ -156,21 +156,21 @@ levels, two patches on each. Each patch is drawn as a row of cells.
                                   edgecolor="0.35" if lvl == 0 else "0.45", lw=0.5,
                                   hatch="///" if ghost else None))
        ax.text((lo + up + 1) / 2 * w, y + 0.8, f"box = [{lo}, {up}]", ha="center", va="bottom", fontsize=13)
-       ax.text(-3.2, y + 0.35, f"level {lvl}", ha="right", va="center", fontsize=13)
+       ax.text(-4.8, y + 0.35, f"level {lvl}", ha="right", va="center", fontsize=13)
 
    ax.axvline(0, color="k", lw=1)
    ax.axvline(40, color="k", lw=1)
    ax.set_xlabel("x (physical position)", fontsize=13)
-   ax.text(43.5, -0.6, "hatched = ghost cells", ha="right", va="center", fontsize=13)
-   ax.set_xlim(-3.5, 43.5)
-   ax.set_ylim(-0.9, 4.6)
+   ax.text(44.5, -0.6, "hatched = ghost cells", ha="right", va="center", fontsize=13)
+   ax.set_xlim(-10.5, 44.5)
+   ax.set_ylim(-0.9, 4.8)
    ax.set_yticks([])
    ax.set_xticks([0, 10, 20, 30, 40])
    ax.tick_params(labelsize=13)
    for s in ("left", "right", "top"):
        ax.spines[s].set_visible(False)
-   ax.text(0.0, 4.55, "domain edge", ha="center", va="bottom", fontsize=13, clip_on=False)
-   ax.text(40.0, 4.55, "domain edge", ha="center", va="bottom", fontsize=13, clip_on=False)
+   ax.text(0.0, 4.75, "domain edge", ha="center", va="bottom", fontsize=13, clip_on=False)
+   ax.text(40.0, 4.75, "domain edge", ha="center", va="bottom", fontsize=13, clip_on=False)
    fig.tight_layout()
 
 
@@ -216,7 +216,7 @@ positions of its points.
 **Ghost cells.** A patch data holds the numbers of the patch's own cells
 **and** a few ghost cells on each side. PHARE fills the ghost cells during the run, because the
 numerical scheme needs values around the cells it updates at the edge of a patch. Both ``pd.dataset`` and ``pd.x`` include
-them; ``pd.ghosts_nbr`` is how many per side and per direction (2 here;
+them; ``pd.ghosts_nbr`` is how many per side and per direction (4 here;
 this number comes from the file). To get only the patch's own points, drop
 ``g = pd.ghosts_nbr[0]`` points at each end: ``pd.dataset[g:-g]``. How the
 ghost cells are filled is described in :doc:`/dev/ghost_cells`.
@@ -228,12 +228,12 @@ direction. In 1D, ``Bx`` is primal and ``By`` and ``Bz`` are dual.
 ``pd.centerings`` gives ``"primal"`` or ``"dual"`` for each direction. This changes the number of points. For a box of ``N`` cells and ``g``
 ghost cells per side:
 
-* dual: ``N + 2 g`` points. In the run above, level 0 ``By``: 40 + 4 = 44.
+* dual: ``N + 2 g`` points. In the run above, level 0 ``By``: 40 + 8 = 48.
 * primal: ``N + 2 g + 1`` points (the last edge closes the last cell). Level
-  0 ``Bx``: 40 + 4 + 1 = 45.
+  0 ``Bx``: 40 + 8 + 1 = 49.
 
 and the dual points are shifted by half a cell: for ``By`` on level 0 the
-first point is at ``-0.75 = 0 - 2 * 0.5 + 0.25``.
+first point is at ``-1.75 = 0 - 4 * 0.5 + 0.25``.
 
 
 How to
@@ -346,8 +346,8 @@ Common mistakes
   on primal points. Use ``patch["x"]``, or ``GetB(t, all_primal=False)`` to keep
   ``Bx``, ``By``, ``Bz``.
 * Ghost points are ``NaN`` with the default ``GetB`` — on that default, the
-  ghost points are not computed and hold ``NaN`` (4 points in the run above,
-  2 per side). Take ``pd.dataset[g:-g]`` (with ``g = pd.ghosts_nbr[0]``) for the own points. With
+  ghost points are not computed and hold ``NaN`` (8 points in the run above,
+  4 per side). Take ``pd.dataset[g:-g]`` (with ``g = pd.ghosts_nbr[0]``) for the own points. With
   ``all_primal=False`` the ghost points hold numbers.
 * An array has more points than the box has cells — it includes the ghost
   points, and one more for primal data. Use ``pd.dataset[g:-g]`` or

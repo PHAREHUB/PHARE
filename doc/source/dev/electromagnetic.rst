@@ -81,14 +81,15 @@ One stage, on the grid
 
 #. **Faraday**: :math:`B_z \mathrel{-}= \Delta t\,(\partial_x E_y - \partial_y E_x)`, domain values only.
 #. **Ampère**: :math:`J_z = \partial_x B_y - \partial_y B_x`, on the domain plus one layer, never exchanged.
-#. **Electrons**: electron flux :math:`\mathbf{G} = N\mathbf{V}_e = \mathbf{J}_i - \mathbf{J}`
+#. **Electrons** (:math:`N` and :math:`\mathbf{J}_i` are :math:`FN` and :math:`F\mathbf{J}_i` with
+   the :ref:`noise filter <dev-noise-filter>`): electron flux :math:`\mathbf{G} = N\mathbf{V}_e = \mathbf{J}_i - \mathbf{J}`
    on the E edges, :math:`\mathbf{J}_i` the ion charge flux averaged there (:doc:`/dev/moments`);
    pressure term :math:`-\nabla P_e/N = -T_e\nabla \ln N` (isothermal), on the E edges too.
 #. **Ohm**: :math:`\mathbf{E} = -\mathbf{G}\times\mathbf{B}/N - \nabla P_e/N + \eta\mathbf{J}
    - \nu\nabla^2\mathbf{J}`; the ideal term is built on the B nodes (next section).
 
 * The four calls are in ``predictor1_``, ``predictor2_``, ``corrector_``
-  (:src:`src/amr/solvers/solver_ppc.hpp#L411-L533`); which B, E and moments go in at each
+  (:src:`src/amr/solvers/solver_ppc.hpp#L419-L541`); which B, E and moments go in at each
   stage is on :doc:`/numerics/hybrid_time_integration`.
 * Derivatives come from ``curl``, ``grad``, ``laplacian``
   (:src:`src/core/numerics/differential_operators.hpp`): lazy views evaluated where read,
@@ -146,6 +147,84 @@ The ideal term, built on the B nodes
   :math:`\mathbf{G}\to\mathbf{E}` is antisymmetric and :math:`\sum \mathbf{G}\cdot\mathbf{E} = 0`
   over the grid: the ideal term does no work on the electrons (:doc:`/numerics/hybrid_ohm`).
 
+.. _dev-noise-filter:
+
+The noise filter: the same F on both sides
+------------------------------------------
+
+With ``ph.Simulation(noise_filter=True)`` (off by default) the particle noise is filtered out of
+what Ohm's law reads. The same filter must then be applied to what the particles read, or
+energy is not conserved.
+
+.. plot::
+   :include-source: False
+   :caption: The loop through the filter. F is applied twice (orange): to the ion moments on
+      the way to Ohm's law, and to E and B on the way back to the ions. Faraday, J,
+      refluxing and the outputs use the unfiltered fields (grey).
+
+   from phare_draw import *
+   import matplotlib.patches as mp
+
+   fig, (a,) = strip(1, aspect=False, height=3.0)
+   def box(x, y, title, sub, col):
+       a.add_patch(mp.FancyBboxPatch((x, y), 2.6, 0.9, boxstyle="round,pad=0.02,rounding_size=0.1",
+                                     fc="white", ec=col, lw=2))
+       text(a, x + 1.3, y + 0.63, title, color=col, bold=True, fs=12)
+       text(a, x + 1.3, y + 0.25, sub, fs=11)
+   f = C["ghost_edge"]
+   box(0.0, 2.0, "particles", "deposit n, J_i", C["ion"])
+   box(3.6, 2.0, "F", "F n, F J_i", f)
+   box(7.2, 2.0, "Ohm's law", "E", C["E"])
+   box(7.2, 0.0, "Faraday, J", "E, B unfiltered", C["grey"])
+   box(3.6, 0.0, "F", "F E, F B", f)
+   box(0.0, 0.0, "push", "particles", C["ion"])
+   arrow(a, (2.65, 2.45), (3.55, 2.45), color=C["ink"], lw=1.6, ms=12)
+   arrow(a, (6.25, 2.45), (7.15, 2.45), color=C["ink"], lw=1.6, ms=12)
+   arrow(a, (8.5, 1.95), (8.5, 0.95), color=C["ink"], lw=1.6, ms=12)
+   arrow(a, (7.15, 0.45), (6.25, 0.45), color=C["ink"], lw=1.6, ms=12)
+   arrow(a, (3.55, 0.45), (2.65, 0.45), color=C["ink"], lw=1.6, ms=12)
+   arrow(a, (1.3, 0.95), (1.3, 1.95), color=C["ink"], lw=1.6, ms=12)
+   a.set_xlim(-0.2, 10); a.set_ylim(-0.2, 3.1)
+   finish(fig, [a], align=False)
+
+**The filter**, direction by direction (``NoiseFilter``,
+:src:`src/core/numerics/noise_filter/noise_filter.hpp#L19-L81`):
+
+.. math::
+
+   (Fa)_i = \tfrac12 a_i + \tfrac{9}{32}(a_{i-1} + a_{i+1}) - \tfrac1{32}(a_{i-3} + a_{i+3}).
+
+* It removes the 2-cell wave; its own error is 4th order in :math:`\Delta x`, so the scheme
+  stays 2nd order. Its response against wavelength: :ref:`user-noise-filter`.
+* **Why both sides.** :math:`F` is symmetric: :math:`\sum_i (Fa)_i b_i = \sum_i a_i (Fb)_i` on a
+  periodic grid. The ions gain :math:`\sum \mathbf{J}_i\cdot F\mathbf{E}` (they read
+  :math:`F\mathbf{E}`); Ohm's law accounts for :math:`\sum (F\mathbf{J}_i)\cdot\mathbf{E}`. The two
+  are equal, so the :ref:`budget <dev-noise-filter-budget>` closes as before. At the border
+  of a refined level this identity is not exact.
+* **Drift.** Take a cold plasma drifting at a uniform :math:`\mathbf{v}`, with no Hall term: Ohm's
+  law gives :math:`-\mathbf{v}\times\bar{\mathbf{B}}` and the ions feel :math:`F\mathbf{E}`. They must
+  feel :math:`F\mathbf{B}` too, or the drift would create a force. :math:`F` commutes with the
+  averages between positions, so the two cancel.
+
+**What each patch filters, and what is copied**
+
+* **Ohm's side.** Each patch filters :math:`n` and :math:`\mathbf{J}_i` itself, on its domain and
+  one ghost layer (``computeDensity``,
+  :src:`src/core/data/electrons/electrons.hpp#L96-L105`; ``ionCurrentOhmReads_``,
+  :src:`src/core/data/electrons/electrons.hpp#L157-L164`). Nothing filtered is exchanged, but
+  the *unfiltered* moments must be complete 3 nodes further: refined from the coarser level,
+  and on the root level copied from the neighbours (:doc:`/dev/moments`). Pe and the pressure
+  term use :math:`Fn` too.
+* **Particles' side.** Before each push, ``electromagFeltByIons_``
+  (:src:`src/amr/solvers/solver_ppc.hpp#L579-L605`) filters the averaged E and B on each
+  patch's domain nodes, then copies those of the neighbour patches into its ghosts
+  (``copyFilteredElectromagPatchGhosts``). Level ghosts keep the unfiltered values refined
+  from the coarser level.
+* **A density the filter cannot represent.** :math:`F` has negative weights, so across a very
+  sharp density drop :math:`Fn` can be negative although :math:`n` is not. The run then stops
+  on every rank (``updateElectrons``,
+  :src:`src/amr/solvers/solver_hybrid_field_evolvers.hpp#L14-L38`); there is no floor.
+
 Where each operator is
 ----------------------
 
@@ -154,19 +233,20 @@ Where each operator is
 * **Ampère** — ``Ampere::operator()`` (:src:`src/core/numerics/ampere/ampere.hpp#L35-L63`);
   hybrid uses ``AmpereBox{GrownPhysical, 1}``, the layer Ohm reads
   (:src:`src/amr/solvers/solver_field_evolvers.hpp#L113-L117`).
-* **Electrons** — ``Electrons::update``: ``computeFlux`` (G), ``computePressure``,
-  ``computePressureTerm`` (:src:`src/core/data/electrons/electrons.hpp#L321-L330`).
+* **Electrons** — ``Electrons::update``: ``computeDensity`` (with the noise filter), ``computeFlux``
+  (G), ``computePressure``, ``computePressureTerm`` (:src:`src/core/data/electrons/electrons.hpp#L402-L411`).
   The electron velocity is not stored: ``computeVelocity`` writes
   :math:`\mathbf{V}_e = \mathbf{G}/N` into a field the caller owns
-  (:src:`src/core/data/electrons/electrons.hpp#L100-L111`).
+  (:src:`src/core/data/electrons/electrons.hpp#L127-L138`).
 * **Pressure term** — ``IsothermalPressureTerm``, called by the electron pressure closure
   (:src:`src/core/numerics/pressure_term/pressure_term.hpp#L24-L65`).
 * **Ohm** — ``Ohm::operator()(n, Ge, pressureTerm, B, J, E)`` refuses a G or pressure term
   that is not E-centred (:src:`src/core/numerics/ohm/ohm.hpp#L95-L114`); one function per
   term, ``ideal_``, ``resistive_``, ``hyperresistive_``
-  (:src:`src/core/numerics/ohm/ohm.hpp#L171-L299`). ``OhmLevelTransformer`` passes it the
-  ion charge density and ``electrons.flux()``
-  (:src:`src/amr/solvers/solver_hybrid_field_evolvers.hpp#L29-L41`).
+  (:src:`src/core/numerics/ohm/ohm.hpp#L171-L299`). ``OhmLevelTransformer`` passes it
+  ``electrons.density()`` (the ion charge density, filtered with ``noise_filter``) and
+  ``electrons.flux()``
+  (:src:`src/amr/solvers/solver_hybrid_field_evolvers.hpp#L59-L70`).
 
 The tricks
 ----------
@@ -186,15 +266,16 @@ The ion current E works on
    (``chargeFluxE``, :doc:`/dev/moments`), and E is gathered with the transpose of that
    average: the node weights averaged to the E edges.
    :math:`\mathbf{G} = \mathbf{J}_i - \mathbf{J}`, charge-weighted, not mass-weighted
-   (:src:`src/core/data/electrons/electrons.hpp#L80-L98`). :issue:`1466` (electron velocity
+   (:src:`src/core/data/electrons/electrons.hpp#L107-L125`). :issue:`1466` (electron velocity
    from charge).
 
 Ohm reads one node beyond the box
    **Problem.** ``ideal_`` averages G and N from one node outside the box E is computed on.
    **Fix.** ``computeFlux`` fills G on the box grown by one, where J is valid
-   (``evalOnBiggerBox``, :src:`src/core/data/electrons/electrons.hpp#L87-L97`). N and
+   (``evalOnBiggerBox``, :src:`src/core/data/electrons/electrons.hpp#L114-L124`). N and
    :math:`\mathbf{J}_i` there are complete after the border sums; on a refined level they
-   are refined from the coarser level (``fillIonMomentGhosts``, :doc:`/dev/moments`).
+   are refined from the coarser level (``fillIonMomentGhosts``, :doc:`/dev/moments`). The
+   :ref:`noise filter <dev-noise-filter>` reads further, on every level.
 
 A pressure term whose curl is zero
    **Problem.** :math:`-\nabla P_e/N` written as a gradient divided by N has a discrete curl

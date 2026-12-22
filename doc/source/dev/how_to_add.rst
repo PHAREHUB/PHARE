@@ -102,7 +102,7 @@ Add a hybrid field
 #. **Use:** ``auto _ = resourcesManager->setOnPatch(*patch, myField);``.
 #. **Ghosts:** a list in ``HybridMessengerInfo``, filled in ``fillMessengerInfo``, a refiner in
    ``registerQuantities``, and the fill called by the solver (e.g. ``fillFluxBorders``,
-   :src:`src/amr/solvers/solver_ppc.hpp#L626-L629`). See :doc:`messengers`.
+   :src:`src/amr/solvers/solver_ppc.hpp#L670-L673`). See :doc:`messengers`.
 #. **Restarts:** nothing to do, every registered resource is saved
    (:src:`src/amr/resources_manager/resources_manager.hpp#L354-L360`).
 

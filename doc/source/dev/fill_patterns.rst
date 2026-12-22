@@ -43,7 +43,7 @@ Which nodes each pattern writes
    row(axs[2], [6, 7, 8, 9, 10])
    finish(fig, axs)
 
-1D, primal quantity, ghost width 2; orange: nodes of A that a transfer from B
+1D, primal quantity, drawn with 2 ghost layers (hybrid fields have 4, MHD 2 or 4); orange: nodes of A that a transfer from B
 may write. Look at node 8: only the init/regrid and moment-sum patterns touch it.
 
 .. list-table::
@@ -68,9 +68,9 @@ may write. Look at node 8: only the init/regrid and moment-sum patterns touch it
   compile-time setting instead
   (:src:`src/amr/data/field/field_variable_fill_pattern.hpp#L140-L153`).
 * Registrations: hybrid
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L168-L210`,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L854-L934`,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L939-L990`;
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L168-L218`,
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L889-L969`,
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L974-L1025`;
   MHD E :src:`src/amr/messengers/mhd_messenger.hpp#L528-L541`.
 
 
@@ -101,7 +101,7 @@ Look at the hatched cells: both patches hold them; only id 1 keeps particles the
   no communication; periodic copies carry their patch's id
   (``makeNonOwnedBoxes``, :src:`src/amr/resources_manager/amr_utils.hpp#L254-L290`).
 * The hybrid solver builds these boxes once per level
-  (``SolverPPC::make_boxes``, :src:`src/amr/solvers/solver_ppc.hpp#L158-L171`)
+  (``SolverPPC::make_boxes``, :src:`src/amr/solvers/solver_ppc.hpp#L166-L179`)
   and keeps domain particles only in owned cells (:doc:`/dev/grabbing_particles`).
 * No overlap: the set is empty, nothing changes. :pr:`1334`
 
@@ -122,7 +122,7 @@ in ``calculateOverlap`` via the field geometry for copies
 ``computeFillBoxesOverlap`` for refined values
 (:src:`src/amr/data/field/field_variable_fill_pattern.hpp#L155-L194`). New
 levels use ``true``, since they have no values yet
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L942-L943`,
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L977-L978`,
 :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L189-L190`).
 
 The setting is a type, not a value

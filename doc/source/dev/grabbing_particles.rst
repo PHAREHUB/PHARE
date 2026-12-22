@@ -59,9 +59,9 @@ The mechanism
   (:src:`src/core/numerics/ion_updater/ion_updater.hpp#L307-L310`); density and
   flux are then summed over patch borders (:doc:`/dev/moments`).
 * ``fillIonGhostParticles`` runs the grab schedule, then clears every patch
-  ghost array (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L398-L407`).
+  ghost array (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L413-L422`).
 * Push 1 also exchanges moments (border sums, level ghosts) but **no particles**
-  (:src:`src/amr/solvers/solver_ppc.hpp#L621-L666`).
+  (:src:`src/amr/solvers/solver_ppc.hpp#L665-L711`).
 * The receiving patch does not deposit the particle in this step: A already did.
 
 The tricks
@@ -92,7 +92,7 @@ and deposited twice.
 **Fix.** A cell belongs to the covering patch with the smallest global id
 (``makeNonOwnedBoxes``, :src:`src/amr/resources_manager/amr_utils.hpp#L256-L290`);
 after the grab each patch drops particles in cells it does not own
-(:src:`src/amr/solvers/solver_ppc.hpp#L653-L658`). :pr:`1334`.
+(:src:`src/amr/solvers/solver_ppc.hpp#L698-L703`). :pr:`1334`.
 
 Periodic neighbours
 ^^^^^^^^^^^^^^^^^^^

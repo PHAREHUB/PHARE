@@ -530,11 +530,11 @@ Buffer and cluster
 Schematic, not the output of a run: the real boxes depend on the clustering algorithm.
 
 * Tags grow by ``tag_buffer`` cells in every direction (default 1,
-  :src:`pyphare/pyphare/pharein/simulation.py#L792`).
+  :src:`pyphare/pyphare/pharein/simulation.py#L800`).
 * ``"berger"``: Berger-Rigoutsos, boxes at most 10 cells wide; ``"tile"``: SAMRAI's
   tile clustering, the default
   (:src:`src/amr/wrappers/integrator.hpp#L172-L207`,
-  :src:`pyphare/pyphare/pharein/simulation.py#L614`).
+  :src:`pyphare/pyphare/pharein/simulation.py#L621`).
 * Boxes are split between ranks by the ``CascadePartitioner``
   (:src:`src/amr/wrappers/integrator.hpp#L95-L97`, :doc:`/dev/load_balancing`).
 
@@ -552,7 +552,7 @@ The taggers
   threshold, and a cell is tagged if the indicator of at least one quantity exceeds it
   (:src:`src/amr/tagging/per_quantity_tagger_strategy.hpp#L165-L221`). Without
   ``quantities``, B is tagged with ``tagging_threshold`` (default 0.1,
-  :src:`pyphare/pyphare/pharein/simulation.py#L810`,
+  :src:`pyphare/pyphare/pharein/simulation.py#L818`,
   :src:`src/amr/tagging/tagging_quantities.hpp#L46-L47`).
 * The criteria are defined in :ref:`tagging-for-refinement`; the default one is below.
 
@@ -584,8 +584,9 @@ constant in 1D and adds nothing.
 .. note::
 
    The 1D stencil reaches 3 cells away (``stencil_reach``,
-   :src:`src/amr/tagging/default_tagger_strategy.hpp#L32-L33`): at interpolation order 1
-   (2 ghost cells, :doc:`/dev/ghost_cells`) the outer cell layer on each side of a patch
+   :src:`src/amr/tagging/default_tagger_strategy.hpp#L32-L33`): where the fields have only 2
+   ghost cells (MHD with ``Constant``, ``Linear`` or ``WENO3``; hybrid has 4,
+   :doc:`/dev/ghost_cells`) the outer cell layer on each side of a patch
    is not tagged (``margin_``,
    :src:`src/amr/tagging/per_quantity_tagger_strategy.hpp#L148-L155`).
 
@@ -630,33 +631,33 @@ Schematic: the blue part is copied from the old level, the orange part refined f
 #. Allocate the data; ``messenger.registerLevel``.
 #. ``solver.onRegrid()``: before the fill above level 0, after for level 0; the hybrid solver
    clears its cached boxes and resets the ion updater
-   (:src:`src/amr/solvers/solver_ppc.hpp#L115-L119`).
+   (:src:`src/amr/solvers/solver_ppc.hpp#L119-L123`).
 #. ``levelInitializer.initialize``: ``messenger.regrid`` on a regrid (``rebalanceL0_``,
    ``regridRefined_``), else the initial condition on level 0 (``initL0_``) or
    ``messenger.initLevel`` above it (``initRefined_``)
-   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L66-L138`).
+   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L66-L139`).
 #. Rebuild what is derived (``finishRefined_``): moments with the level ghost
    contribution, the moment ghosts beyond the level (refined from the coarser level,
    :doc:`/dev/moments`), J, "old" copies
-   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L140-L206`). A level 0
+   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L141-L208`). A level 0
    rebalance moves its moments instead of depositing them
-   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L100-L115`).
+   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L101-L116`).
 #. Estimate the load (not on a level 0 rebalance)
    (:src:`src/amr/multiphysics_integrator.hpp#L363-L366`).
 
 ``HybridHybridMessengerStrategy::regrid``
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L271-L313`):
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L279-L321`):
 
 * **B**: one schedule from new, old and coarser level; a NaN check keeps copied faces
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1045-L1053`,
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1080-L1088`,
   :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L185-L190`).
 * **E**, **domain particles**: same rule, see :doc:`/dev/field_refinement`,
   :doc:`/dev/particle_splitting`.
 * **Moments**: moved with the level on a level 0 rebalance only
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L284-L288`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L292-L296`).
 * **Level ghost particles (old)**: ``fillTransient`` from the split of the coarser
   domain particles (above level 0); the "new" ones are refined in the next first step
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L291-L307`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L299-L315`).
 
 Load balancing of level 0
 -------------------------
@@ -684,7 +685,7 @@ Level ghost particles are not regridded
 SAMRAI MPI module, according to the code comment (issue :issue:`604`).
 
 **Fix.** ``regrid`` uses ``fillTransient`` only
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L291-L306`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L299-L314`).
 
 Nodes on a ghost box border after a regrid (fixed in SAMRAI)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -696,7 +697,7 @@ nodes on a ghost box border touching an old-level patch were not copied.
 (`SAMRAI pull request 312 <https://github.com/LLNL/SAMRAI/pull/312>`_, which replaced
 `pull request 293 <https://github.com/LLNL/SAMRAI/pull/293>`_). The SAMRAI that PHARE
 downloads (``develop`` branch) contains it, so PHARE has no workaround; the comment at
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L309-L312` is a leftover.
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L317-L320` is a leftover.
 
 Denoise must not depend on the patch layout
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

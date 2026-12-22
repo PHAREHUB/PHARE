@@ -16,7 +16,7 @@ objects: its domain particles and four kinds of ghost particles.
 * ``Ions`` → vector of ``IonPopulation`` + total moments (charge and mass
   density, bulk velocity, charge flux on the moment nodes and on the E edges
   ``chargeFluxE``, momentum tensor)
-  (:src:`src/core/data/ions/ions.hpp#L337-L343`).
+  (:src:`src/core/data/ions/ions.hpp#L338-L344`).
 * ``IonPopulation`` → name, mass, charge, density, flux, momentum tensor, and a
   ``ParticlesPack`` of 5 *pointers*
   (:src:`src/core/data/ions/ion_population/ion_population.hpp#L136-L146`).
@@ -33,7 +33,8 @@ The five arrays of a patch
 .. plot::
    :include-source: False
    :caption: Where the particles of each array sit, for patch A on a refined
-      level whose neighbour B is on the right (2 ghost cells).
+      level whose neighbour B is on the right (a 2-cell particle ghost layer,
+      orders 2 and 3).
 
    from phare_draw import *
    from matplotlib.patches import Rectangle

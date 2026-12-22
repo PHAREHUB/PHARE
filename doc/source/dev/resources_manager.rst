@@ -64,7 +64,7 @@ How it works
 * **Discovery.** An object lists its parts with ``getCompileTimeResourcesViewList()``
   (:src:`src/core/data/electromag/electromag.hpp#L59-L64`) or
   ``getRunTimeResourcesViewList()``
-  (:src:`src/core/data/ions/ions.hpp#L290-L299`); ``registerResources`` walks the tree
+  (:src:`src/core/data/ions/ions.hpp#L291-L300`); ``registerResources`` walks the tree
   (:src:`src/amr/resources_manager/resources_manager.hpp#L174-L204`).
 * **Registration, once.** ``registerResource_`` builds a SAMRAI variable; the id is kept by name
   (:src:`src/amr/resources_manager/resources_manager.hpp#L589-L606`).

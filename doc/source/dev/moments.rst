@@ -59,7 +59,7 @@ Deposit, then sum over patch borders
 
 .. plot::
    :include-source: False
-   :caption: 1D, patches A (nodes 0-5) and B (nodes 5-10), 2 ghost nodes each.
+   :caption: 1D, patches A (nodes 0-5) and B (nodes 5-10), 4 ghost nodes each.
       Each patch only holds its own particles' share on the nodes both store;
       the border sum gives every copy the full value.
 
@@ -82,17 +82,17 @@ Deposit, then sum over patch borders
            b = (bottom or {}).get(n, 0)
            a.add_patch(Rectangle((n - 0.3, b * H), 0.6, v * H, fc=color, ec="white", lw=0.5))
    fig, (a1, a2, a3) = strip(3, [
-       "A deposits its particles (ghost nodes 6-7 hatched)",
-       "B deposits its particles (ghost nodes 3-4 hatched)",
-       "Border sum: on nodes 3-7 each patch adds the other's part"], height=2.2)
+       "A deposits its particles (ghost nodes 6-9 hatched)",
+       "B deposits its particles (ghost nodes 1-4 hatched)",
+       "Border sum: on nodes 1-9 each patch adds the other's part"], height=2.2)
    for a in (a1, a2, a3):
        axis(a)
-   band(a1, (0, 5), (6, 7), -0.9, "A", C["L1"]); bars(a1, a_part, C["L1"])
-   band(a2, (5, 10), (3, 4), -0.9, "B", C["L2"]); bars(a2, b_part, C["L2"])
-   band(a3, (0, 5), (6, 7), -0.9, "A", C["L1"]); band(a3, (5, 10), (3, 4), -1.3, "B", C["L2"])
+   band(a1, (0, 5), (6, 9), -0.9, "A", C["L1"]); bars(a1, a_part, C["L1"])
+   band(a2, (5, 10), (1, 4), -0.9, "B", C["L2"]); bars(a2, b_part, C["L2"])
+   band(a3, (0, 5), (6, 9), -0.9, "A", C["L1"]); band(a3, (5, 10), (1, 4), -1.3, "B", C["L2"])
    bars(a3, {n: a_part.get(n, 0) for n in range(0, 11)}, C["L1"])
    bars(a3, {n: b_part.get(n, 0) for n in range(0, 11)}, C["L2"], bottom=a_part)
-   brace(a3, 2.6, 7.4, 2.75, "A and B both hold these sums", color=C["ink"])
+   brace(a3, 0.6, 9.4, 2.75, "A and B both hold these sums", color=C["ink"])
    finish(fig, [a1, a2, a3])
 
 * **Level ghosts**: on a refined level each patch adds the level ghost particles it owns,
@@ -101,19 +101,19 @@ Deposit, then sum over patch borders
 * **Sum** over patch borders, per population, density and flux: each patch adds the
   neighbours' values on the overlap of the ghost boxes, in place, in one fixed order
   (``fillFluxBorders``, ``fillDensityBorders``,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L411-L426`).
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L426-L441`).
 * **Totals**: ``computeDensitiesAndFluxes`` forms the charge density Σ q·n, the mass density
   Σ m·n, the bulk velocity Σ m·F / Σ m·n, the charge flux Σ q·F on the nodes, and the ion
   current on the E edges ``chargeFluxE``: the charge flux averaged to the E positions, up to
   one node beyond the patch, where Ohm reads it
-  (:src:`src/core/data/ions/ions.hpp#L167-L209`, average:
-  :src:`src/core/data/ions/ions.hpp#L324-L335`).
+  (:src:`src/core/data/ions/ions.hpp#L167-L210`, average:
+  :src:`src/core/data/ions/ions.hpp#L325-L336`).
 * **Ghosts beyond a refined level**: ``fillIonMomentGhosts`` fills the ghosts of the
   charge density and ``chargeFluxE`` (next section).
 
 This runs after each of the two pushes of a step (:doc:`/dev/ppc_order`), when a level is
 created and when a finer level is regridded (``depositMoments_``,
-:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L179-L206`).
+:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L181-L208`).
 
 Ghosts beyond a refined level
 -----------------------------
@@ -121,9 +121,10 @@ Ghosts beyond a refined level
 .. plot::
    :include-source: False
    :caption: 1D, order 1, right edge of a refined level (node 6). Particles exist up to one
-      cell past the edge: node 7, which Ohm reads, gets only part of its density. Its value
-      and that of node 8 (the field ghost nodes) are replaced by values refined from the
-      coarser level, in space and time.
+      cell past the edge: node 7, the first ghost node, which Ohm reads, gets only part of
+      its density. The four ghost nodes 7 to 10 are replaced by values refined from the
+      coarser level, in space and time; with the noise filter the value Ohm reads on node 7
+      reaches out to node 10.
 
    from phare_draw import *
    from matplotlib.patches import Rectangle
@@ -132,22 +133,22 @@ Ghosts beyond a refined level
                              "fillIonMomentGhosts: ghost nodes refined from the coarser level"],
                          height=2.0)
    for a in (a1, a2):
-       a.axvspan(6, 9.4, color=C["ghost"], lw=0)
-       a.plot([1.6, 9.4], [0, 0], color=C["grey"], lw=1)
+       a.axvspan(6, 10.6, color=C["ghost"], lw=0)
+       a.plot([1.6, 10.6], [0, 0], color=C["grey"], lw=1)
        a.plot([6, 6], [-0.25, 1.9], color=C["ink"], lw=2)
-       for n in range(2, 10):
+       for n in range(2, 11):
            text(a, n, -0.35, str(n), fs=11)
        text(a, 3.8, 1.95, "refined level", color=C["L1"])
-       text(a, 7.8, 1.95, "outside", color=C["ghost_edge"])
+       text(a, 8.4, 1.95, "outside", color=C["ghost_edge"])
    for n in range(2, 7):
        for a in (a1, a2):
            a.add_patch(Rectangle((n - 0.15, 0), 0.3, H, fc=C["rho"], ec="white"))
    particles(a1, [(2.4, -0.8), (3.7, -0.8), (5.2, -0.8)], color=C["ion"], size=45)
    particles(a1, [(6.3, -0.8), (6.8, -0.8)], color=C["ghost_edge"], size=45)
-   text(a1, 8.4, -0.8, "no particle here", color=C["grey"])
+   text(a1, 9.0, -0.8, "no particle here", color=C["grey"])
    a1.add_patch(Rectangle((7 - 0.15, 0), 0.3, 0.5 * H, fc=C["bad"], ec="white"))
    text(a1, 7, 0.5 * H + 0.3, "part", color=C["bad"])
-   for n in (7, 8):              # 2 ghost nodes at order 1
+   for n in range(7, 11):        # 4 ghost nodes
        a2.add_patch(Rectangle((n - 0.15, 0), 0.3, H, fc=C["ghost_edge"], ec="white"))
    finish(fig, [a1, a2])
 
@@ -156,14 +157,19 @@ Ghosts beyond a refined level
 * ``fillIonMomentGhosts`` sets the ghost nodes of the charge density and ``chargeFluxE`` to
   NaN, copies them from a same-level neighbour where there is one, and refines the rest from
   the coarser level; domain nodes are not touched
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L429-L460`,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1091-L1130`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L444-L475`,
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1126-L1165`).
 * In time, the fill interpolates between the coarse copies ``chargeDensityOld_`` /
   ``chargeFluxEOld_`` saved by ``prepareStep`` and the coarse values already at the new time, like E
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L869-L879`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L904-L914`).
 * It runs right after the totals, in ``moveIons_``
-  (:src:`src/amr/solvers/solver_ppc.hpp#L660-L666`). The root level is not touched: its
-  ghosts are complete after the border sums.
+  (:src:`src/amr/solvers/solver_ppc.hpp#L705-L711`).
+* **Root level.** Without the noise filter it is not touched: the border sums complete the
+  node Ohm reads. With ``noise_filter``, Ohm reads further out, so the ghosts of the charge
+  density and ``chargeFluxE`` are copied from the neighbour patches
+  (``completeRootIonMomentGhosts_``,
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L731-L735`;
+  :ref:`dev-noise-filter`).
 
 The tricks
 ----------
@@ -180,8 +186,8 @@ the E edges, and the particles read E with the transpose of that average: the no
 averaged to the E edges. Then
 :math:`\sum_p q\,w_p\,\mathbf{v}_p\cdot\mathbf{E}(\mathbf{x}_p) = \sum_\text{edges}\mathbf{J}_i\cdot\mathbf{E}`,
 and :math:`\mathbf{J}_i` has the density's shape (average:
-:src:`src/core/data/ions/ions.hpp#L324-L335`; gather weights:
-:src:`src/core/numerics/interpolator/interpolator.hpp#L702-L740`). :issue:`1577`
+:src:`src/core/data/ions/ions.hpp#L325-L336`; gather weights:
+:src:`src/core/numerics/interpolator/interpolator.hpp#L702-L739`). :issue:`1577`
 (energy-conserving Ohm); maths: :doc:`/numerics/hybrid_ohm`.
 
 Sum in place, in one order
@@ -194,7 +200,7 @@ of the contributing patch boxes, the same on every patch
 (:src:`src/amr/messengers/field_border_sum.hpp#L36-L51`). Overlap = the ghost boxes'
 intersection: ``FieldGhostInterpOverlapFillPattern`` for density,
 ``TensorFieldGhostInterpOverlapFillPattern`` for flux
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L978-L989`). :pr:`1581`
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1013-L1024`). :pr:`1581`
 (same bits on every patch).
 
 Leavers are deposited by the patch they leave
@@ -224,7 +230,7 @@ Time weights only for Old and New
 
 Only the Old and New level ghost arrays are deposited with 1−α and α
 (``fillIonPopMomentGhosts``,
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L464-L511`);
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L479-L526`);
 every other deposit uses weight 1, including pushable level ghosts that enter
 the domain in push 1.
 
@@ -234,7 +240,7 @@ A NaN left is caught in debug builds
 **Problem.** The refine operators write only nodes that are still NaN; a ghost node no
 copy or refinement reaches would keep its NaN, and Ohm reads it.
 **Fix.** In debug builds, a NaN left in these ghosts after the fill throws
-(``throwIfNaNLeftInOhmMoments_``, :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1120-L1130`). Release
+(``throwIfNaNLeftInOhmMoments_``, :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1155-L1165`). Release
 builds skip the scan: a missed ghost is a bug in the fill, not a runtime condition. Hybrid runs are periodic; non-periodic hybrid
 boundaries would need a boundary condition for these moments.
 
