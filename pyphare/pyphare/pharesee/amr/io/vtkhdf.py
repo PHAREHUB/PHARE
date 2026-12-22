@@ -387,12 +387,12 @@ class VtkhdfBackend:
         while f"Level{len(levels)}" in root:
             levels.append(len(levels))
         if not levels:
-            # a file without data (momentum_tensor) fails at open, with a
-            # FormatError naming what is missing, rather than at the first index().
+            # a file without data fails at open, with a FormatError naming
+            # what is missing, rather than at the first index().
             self._fail(
                 "the file has no data (no /VTKHDF/Level0 group, only the Steps table): the "
-                "writer created it but wrote no field (the vtkhdf writer does not write "
-                "momentum_tensor); read this quantity from the phareh5 output instead"
+                "writer created it but wrote no field (before #1197 the vtkhdf writer did "
+                "not write momentum_tensor); read this quantity from the phareh5 output instead"
             )
         self._levels = []
         tables = []

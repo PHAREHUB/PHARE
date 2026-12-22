@@ -633,6 +633,11 @@ class RobustnessTest(TmpDirTest):
         with self.assertRaisesRegex(FormatError, "NumberOfAMRBox"):
             VtkhdfBackend(p)
 
+    def test_file_without_data_fails_at_open(self):
+        p = self.write("e.vtkhdf", self.steps(), no_data=True)
+        with self.assertRaisesRegex(FormatError, "no /VTKHDF/Level0"):
+            open_backend(p)
+
 
 class IdentityTest(TmpDirTest):
     def test_append_accepted_replace_refused(self):
