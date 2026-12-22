@@ -81,8 +81,8 @@ class FromSimTest(unittest.TestCase):
         ph.global_vars.sim = None
 
     def test_field_quantities_keep_their_yee_shape(self):
-        """A flat wrangler buffer must come back shaped like the layout, as an
-        HDF5 read would, and per component: Bx is primal in x and dual in y."""
+        """A wrangler buffer must be shaped like the layout, as an HDF5 read
+        would, and per component: Bx is primal in x and dual in y."""
         for qty, (primal_x, primal_y) in {
             "EM_B_x": (True, False),
             "EM_B_y": (False, True),
@@ -145,7 +145,7 @@ class FromSimTest(unittest.TestCase):
         self.assertGreater(compared, 0)
 
     def test_particles_are_readable_in_memory(self):
-        """the particles branch: flat buffers need reshaping and a per particle dl"""
+        """the particles branch: domain particles, by reference to the C++ arrays"""
         hier = hierarchy_from(simulator=self.simulator, qty="particles", pop="protons")
         levels = hier.levels()
         self.assertGreaterEqual(len(levels), 2)
@@ -154,11 +154,8 @@ class FromSimTest(unittest.TestCase):
         for ilvl, level in levels.items():
             self.assertTrue(level.patches, f"lvl={ilvl}: no patch")
             for patch in level.patches:
-                particles = patch.patch_datas["protons_particles"].dataset
-                self.assertEqual(particles.iCells.shape[1], len(cells))
-                self.assertEqual(particles.deltas.shape, particles.iCells.shape)
-                self.assertEqual(particles.dl.shape, particles.iCells.shape)
-                self.assertEqual(particles.v.shape[1], 3)
+                particles = patch.patch_datas["particles"]
+                self.assertEqual(particles.pop_name, "protons")
                 total += particles.size()
         self.assertGreater(total, 0)
 

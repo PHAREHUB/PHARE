@@ -9,7 +9,7 @@ if(NOT ${PHARE_PROJECT_DIR} STREQUAL ${CMAKE_BINARY_DIR})
 endif()
 
 phare_python3_exec(9 validation           test_validation.py      ${CMAKE_CURRENT_BINARY_DIR})
-phare_python3_exec(9 data-wrangler        data_wrangler.py        ${CMAKE_CURRENT_BINARY_DIR})
+phare_python3_exec(9 data-wrangler        test_data_wrangler.py        ${CMAKE_CURRENT_BINARY_DIR})
 phare_python3_exec(9 adaptive_stable_dt test_adaptive_stable_dt.py ${CMAKE_CURRENT_BINARY_DIR})
 if(testMPI)
   phare_mpi_python3_exec(9 3 adaptive_stable_dt test_adaptive_stable_dt.py ${CMAKE_CURRENT_BINARY_DIR})
