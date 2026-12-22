@@ -108,6 +108,27 @@ struct IonDrift
             ions, [&](auto const& pop) { return pop.charge() != std::begin(ions)->charge(); });
     }
 
+    // n_e and sum_k q_k F_k (component c) on the node i, summed here and not read from the totals
+    // of ions: under a refined level these come from the finer level, the moments of each
+    // population do not, and the momentum exchange cancels only if they agree
+    template<typename Ions>
+    NO_DISCARD static double chargeDensityAt(Ions const& ions, std::size_t const i)
+    {
+        auto ne = 0.;
+        for (auto const& pop : ions)
+            ne += pop.charge() * pop.particleDensity().data()[i];
+        return ne;
+    }
+
+    template<typename Ions>
+    NO_DISCARD static double chargeFluxAt(Ions const& ions, Component const c, std::size_t const i)
+    {
+        auto flux = 0.;
+        for (auto const& pop : ions)
+            flux += pop.charge() * pop.flux()(c).data()[i];
+        return flux;
+    }
+
     // w on the node i
     template<typename Ions>
     NO_DISCARD static double weightAt(Ions const& ions, std::size_t const i)
@@ -115,7 +136,7 @@ struct IonDrift
         auto S = 0.;
         for (auto const& pop : ions)
             S += pop.charge() * pop.charge() * pop.particleDensity().data()[i];
-        return S > 0 ? ions.chargeDensity().data()[i] / S : 0.;
+        return S > 0 ? chargeDensityAt(ions, i) / S : 0.;
     }
 
     // G of the component c on the node i, w = weightAt(ions, i)
@@ -126,7 +147,7 @@ struct IonDrift
         auto Q2 = 0.; // sum_k q_k^2 F_k
         for (auto const& pop : ions)
             Q2 += pop.charge() * pop.charge() * pop.flux()(c).data()[i];
-        return w * Q2 - ions.chargeFlux()(c).data()[i];
+        return w * Q2 - chargeFluxAt(ions, c, i);
     }
 
     // G on every node
@@ -257,8 +278,6 @@ private:
     {
         auto const* ns   = pop.particleDensity().data();
         auto const* fs   = pop.flux()(component).data();
-        auto const* ne   = ions.chargeDensity().data();
-        auto const* fq   = ions.chargeFlux()(component).data();
         auto& Kc         = K(component);
         auto const inner = shrink(layout_.ghostBoxFor(Kc), 1); // the projection reads neighbours
 
@@ -271,7 +290,9 @@ private:
                 auto const qw    = pop.charge() * w;
                 auto const Jnode = GridLayout::template project<jQty, vQty>(
                     J(component), clamped_(inner, ijk...));
-                auto const ownDrift = ns[i] > 0 ? ne[i] * fs[i] / ns[i] - fq[i] : 0.;
+                auto const ownDrift = ns[i] > 0 ? IonDrift::chargeDensityAt(ions, i) * fs[i] / ns[i]
+                                                      - IonDrift::chargeFluxAt(ions, component, i)
+                                                : 0.;
                 value               = etaAt_(Kc, ijk...)
                         * ((1. - qw) * Jnode + IonDrift::driftAt(ions, w, component, i)
                            - qw * ownDrift);
