@@ -28,6 +28,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -102,6 +103,94 @@ TEST(aRefinementConfig, defaultsToLinearWhenTheDictSaysNothing)
 {
     PHARE::initializer::PHAREDict empty;
     EXPECT_EQ(RefinementConfig::FROM(empty).order, FieldRefinementOrder::Linear);
+}
+
+
+namespace
+{
+// the config of a dict holding the given limiter keys
+RefinementConfig configOf(std::string const& limiter, std::optional<double> param = std::nullopt)
+{
+    PHARE::initializer::PHAREDict dict;
+    auto& node      = dict["simulation"]["AMR"]["refinement"];
+    node["limiter"] = limiter;
+    if (param)
+        node["limiter_param"] = *param;
+    return RefinementConfig::FROM(dict);
+}
+
+// the message of the exception thrown by the config of the given keys, empty when none is
+std::string rejectionOf(std::string const& limiter, std::optional<double> param = std::nullopt)
+{
+    try
+    {
+        configOf(limiter, param);
+    }
+    catch (std::exception const& e)
+    {
+        return e.what();
+    }
+    return "";
+}
+} // namespace
+
+
+TEST(aRefinementConfig, hasNoLimiterWhenTheDictSaysNothing)
+{
+    PHARE::initializer::PHAREDict empty;
+    auto const config = RefinementConfig::FROM(empty);
+    EXPECT_EQ(config.limiter, RefinementLimiter{});
+    EXPECT_EQ(config.limiter.rule(), FieldRefinementLimiter::None);
+}
+
+
+TEST(aRefinementConfig, parsesEveryLimiterName)
+{
+    for (auto const& [name, rule] : std::vector<std::pair<std::string, FieldRefinementLimiter>>{
+             {"none", FieldRefinementLimiter::None}, {"mc_gate", FieldRefinementLimiter::MCGate}})
+    {
+        EXPECT_EQ(limiterFromName(name), rule);
+        EXPECT_EQ(limiterName(rule), name);
+        EXPECT_EQ(configOf(name).limiter, RefinementLimiter{rule}) << name;
+    }
+}
+
+
+TEST(aRefinementConfig, readsTheLimiterParameterOfMCGate)
+{
+    EXPECT_EQ(configOf("mc_gate", 0.05).limiter.param(), 0.05);
+    // without it, the rule's default
+    EXPECT_EQ(configOf("mc_gate").limiter.param(),
+              PHARE::core::refinement::MCGateRule::defaultParam);
+}
+
+
+TEST(aRefinementConfig, rejectsAnUnknownLimiterNameAndListsTheKnownOnes)
+{
+    PHARE::initializer::PHAREDict dict;
+    dict["simulation"]["AMR"]["refinement"]["limiter"] = std::string{"minmod"};
+    EXPECT_THROW(RefinementConfig::FROM(dict), std::exception);
+
+    auto const what = rejectionOf("minmod");
+    EXPECT_NE(what.find("unknown refinement limiter"), std::string::npos) << what;
+    for (auto const name : {"none", "mc_gate"})
+    {
+        EXPECT_NE(what.find(name), std::string::npos) << what;
+    }
+}
+
+
+TEST(aRefinementConfig, rejectsAParameterWithoutALimiter)
+{
+    EXPECT_THROW(configOf("none", 0.05), std::exception);
+    auto const none = rejectionOf("none", 0.05);
+    EXPECT_NE(none.find("takes no parameter"), std::string::npos) << none;
+}
+
+
+TEST(aRefinementConfig, rejectsANegativeMCGateParameter)
+{
+    EXPECT_THROW(configOf("mc_gate", -0.05), std::exception);
 }
 
 
@@ -252,7 +341,8 @@ TEST(magneticCompositeRefiner2D, sharedFaceTangentialChildrenAreDivBNeutral)
         for (std::size_t iy = 0; iy < src.shape()[1]; ++iy)
             src(ix, iy) = src_at(ix, iy);
 
-    MagneticCompositeRefiner<GridYee2D, Grid2D, 2> refiner{};
+    MagneticRefiner<GridYee2D, Grid2D> refiner{
+        std::make_unique<CompositeFieldRefiner<GridYee2D, Grid2D, 2>>()};
     refiner.refineBox(src, dst, boxOf<2>({4, 4}, {5, 7}), centering, boxOf<2>({0, 0}, {11, 11}),
                       boxOf<2>({0, 0}, {5, 5}), ratio2(2));
 
@@ -433,7 +523,8 @@ TEST(magneticProlongation2D, misalignedFillBoxReconstructsFiniteDivBFreeInterior
     auto fields = nanBFields(fineLayout);
 
     // ---- gather the shared faces, exactly as KernelTensorFieldRefineOperator::refine does
-    MagneticCompositeRefiner<GridYee2D, Grid2D, 2> refiner{};
+    MagneticRefiner<GridYee2D, Grid2D> refiner{
+        std::make_unique<CompositeFieldRefiner<GridYee2D, Grid2D, 2>>()};
     std::array bQties{HybridQuantity::Scalar::Bx, HybridQuantity::Scalar::By};
     for (std::size_t c = 0; c < bQties.size(); ++c)
     {

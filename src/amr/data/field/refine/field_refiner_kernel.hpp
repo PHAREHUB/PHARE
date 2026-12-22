@@ -4,14 +4,25 @@
 
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
+#include "core/def.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
+#include "core/numerics/refinement/slope_rules.hpp"
+#include "core/utilities/strings.hpp"
 
 #include <SAMRAI/hier/Box.h>
 #include <SAMRAI/hier/IntVector.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
 
 
 namespace PHARE::amr
@@ -25,6 +36,103 @@ namespace PHARE::amr
  * no order check of their own.
  */
 enum class FieldRefinementOrder { Linear = 2 };
+
+
+//! Slope rule limiting the refinement along the dual directions of a quantity, see
+//! core/numerics/refinement/slope_rules.hpp. None is the unlimited refinement.
+enum class FieldRefinementLimiter { None, MCGate };
+
+//! Name of each limiter in the simulation input.
+using LimiterName = std::pair<FieldRefinementLimiter, std::string_view>;
+inline constexpr std::array<LimiterName, 2> limiterNames{{
+    {FieldRefinementLimiter::None, "none"},
+    {FieldRefinementLimiter::MCGate, "mc_gate"},
+}};
+
+NO_DISCARD inline std::string limiterName(FieldRefinementLimiter const rule)
+{
+    return std::string{std::ranges::find(limiterNames, rule, &LimiterName::first)->second};
+}
+
+//! Limiter named `name` in the simulation input (inverse of limiterName); throws when unknown.
+NO_DISCARD inline FieldRefinementLimiter limiterFromName(std::string const& name)
+{
+    auto const named = std::ranges::find(limiterNames, name, &LimiterName::second);
+    if (named != limiterNames.end())
+        return named->first;
+
+    std::string known;
+    for (auto const& entry : limiterNames)
+        known += (known.empty() ? "" : ", ") + std::string{entry.second};
+    throw std::runtime_error("unknown refinement limiter: " + name + " (" + known + ")");
+}
+
+/**
+ * @brief Call `fn` with `std::type_identity<Rule>` for the slope rule of `limiter`.
+ *
+ * The one place mapping the runtime choice to a rule type: a new rule is a type in
+ * slope_rules.hpp, an enumerator with its name (limiterNames) and a case here.
+ * FieldRefinementLimiter::None has no rule type (it is CompositeFieldRefiner): callers handle it
+ * first.
+ */
+template<typename Fn>
+decltype(auto) withRule(FieldRefinementLimiter const limiter, Fn&& fn)
+{
+    switch (limiter)
+    {
+        case FieldRefinementLimiter::None: break;
+        case FieldRefinementLimiter::MCGate:
+            return fn(std::type_identity<core::refinement::MCGateRule>{});
+    }
+    throw std::logic_error("no slope rule for this FieldRefinementLimiter: the unlimited "
+                           "refinement is CompositeFieldRefiner");
+}
+
+/**
+ * @brief Slope limiter of the field refinement and the parameter its rule runs with.
+ *
+ * Checked at construction: "none" takes no parameter, a rule's parameter is a finite
+ * non-negative number, and an absent one is the rule's default.
+ */
+class RefinementLimiter
+{
+public:
+    RefinementLimiter() = default;
+
+    explicit RefinementLimiter(FieldRefinementLimiter const rule,
+                               std::optional<double> const param = std::nullopt)
+        : rule_{rule}
+    {
+        if (rule == FieldRefinementLimiter::None)
+        {
+            if (param)
+                throw std::runtime_error(
+                    "refinement limiter 'none' takes no parameter (refinement_limiter_param given: "
+                    + core::to_string_exact(*param) + ")");
+            return;
+        }
+
+        if (param and (!std::isfinite(*param) or *param < 0.))
+            throw std::runtime_error("refinement_limiter_param of '" + limiterName(rule)
+                                     + "' must be a finite non-negative number (given: "
+                                     + core::to_string_exact(*param) + ")");
+
+        param_ = param ? *param : withRule(rule, []<typename Rule>(std::type_identity<Rule>) {
+            return Rule::defaultParam;
+        });
+    }
+
+    NO_DISCARD FieldRefinementLimiter rule() const { return rule_; }
+
+    //! the parameter of the rule; 0 for None
+    NO_DISCARD double param() const { return param_; }
+
+    bool operator==(RefinementLimiter const&) const = default;
+
+private:
+    FieldRefinementLimiter rule_ = FieldRefinementLimiter::None;
+    double param_                = 0.;
+};
 
 /**
  * @brief Runtime-dispatched field-refinement seam.
@@ -64,24 +172,26 @@ struct IFieldRefineKernel
 
 
 /**
- * @brief Build a composite field-refinement kernel for a given order.
+ * @brief Build the field-refinement kernel of an order and limiter: the unlimited compile-time
+ * table (CompositeFieldRefiner) without a limiter, the sweep kernel of the selected rule
+ * (SweepFieldRefiner) otherwise.
  *
- * Defined with the concrete kernels (composite_field_refiner.hpp); declared here so the refine
+ * Defined with the concrete kernels (sweep_field_refiner.hpp); declared here so the refine
  * operators and the messengers depend only on the seam.
  */
 template<typename GridLayoutT, typename FieldT>
 std::unique_ptr<IFieldRefineKernel<GridLayoutT, FieldT>>
-makeRefineKernel(FieldRefinementOrder order);
+makeRefineKernel(FieldRefinementOrder order, RefinementLimiter const& limiter = {});
 
 /**
  * @brief Build the stage-1 magnetic refinement kernel of the div-free magnetic prolongation.
  *
- * Fills every fine face per component with the composite tensor stencils, and makes no ∇·B claim:
+ * Fills every fine face per component with the kernel of makeRefineKernel, and makes no ∇·B claim:
  * ∇·B-freeness comes from the stage-2 touch-up (magnetic_refine_patch_strategy.hpp).
  */
 template<typename GridLayoutT, typename FieldT>
 std::unique_ptr<IFieldRefineKernel<GridLayoutT, FieldT>>
-makeMagneticRefineKernel(FieldRefinementOrder order);
+makeMagneticRefineKernel(FieldRefinementOrder order, RefinementLimiter const& limiter = {});
 
 
 } // namespace PHARE::amr

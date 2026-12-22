@@ -11,22 +11,24 @@ namespace PHARE::amr
 {
 
 /**
- * @brief Runtime selection of the field-refinement order.
+ * @brief Runtime selection of the field-refinement order and slope limiter.
  *
  * The refine-op members of the messengers are built from the runtime kernels
- * (makeRefineKernel / makeMagneticRefineKernel), whose stencil is selected by this order.
- * FieldRefinementOrder::Linear (order 2) is the only supported value for now; this struct is the
- * extension point for higher orders. Distinct from the EXISTING particle split-operator template
- * param named RefinementParams (MessengerFactory / HybridHybridMessengerStrategy) — do not
- * conflate.
+ * (makeRefineKernel / makeMagneticRefineKernel), whose stencil is selected by this order and
+ * limiter. FieldRefinementOrder::Linear (order 2) is the only supported order for now; this struct
+ * is the extension point for higher orders. Not to be confused with RefinementParams, the
+ * particle split-operator template parameter of MessengerFactory / HybridHybridMessengerStrategy.
  */
 struct RefinementConfig
 {
     FieldRefinementOrder order = FieldRefinementOrder::Linear;
+    RefinementLimiter limiter{};
 
     //! Read the optional field-refinement selection from the dict. Absent "AMR"/"refinement"/
     //! "order" nodes at any level of the path ⇒ the RefinementConfig default order. Only order 2
     //! (Linear) is supported; this is the one place a raw dict value is validated against it.
+    //! "limiter" and "limiter_param" are optional too: absent, the refinement is unlimited. A
+    //! parameter the limiter does not accept is rejected here (RefinementLimiter).
     RefinementConfig static FROM(PHARE::initializer::PHAREDict const& dict)
     {
         PHARE::amr::RefinementConfig config;
@@ -35,6 +37,13 @@ struct RefinementConfig
             throw std::runtime_error("unsupported field refinement order: "
                                      + std::to_string(rawOrder) + " (only 2 is supported)");
         config.order = static_cast<FieldRefinementOrder>(rawOrder);
+
+        std::string const root = "simulation/AMR/refinement/";
+        auto const name        = cppdict::get_optional<std::string>(dict, root + "limiter");
+        config.limiter
+            = RefinementLimiter{name ? limiterFromName(*name) : FieldRefinementLimiter::None,
+                                cppdict::get_optional<double>(dict, root + "limiter_param")};
+
         return config;
     }
 };

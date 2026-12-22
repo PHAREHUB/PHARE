@@ -369,6 +369,13 @@ AMR is explained on :doc:`/user_guide/amr`. Here are only the options.
      - Order of the operator that fills fine-level fields from the coarse
        level. Only 2 (linear) exists.
      - 2
+   * - ``refinement_limiter``
+     - Slope limiter of that operator: ``"none"`` or ``"mc_gate"`` (see
+       :doc:`amr`).
+     - ``"none"``
+   * - ``refinement_limiter_param``
+     - Parameter of the limiter (``"mc_gate"`` only).
+     - 0.06 for ``"mc_gate"``
 
 Models
 ~~~~~~
