@@ -785,13 +785,13 @@ void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, Hy
 
     auto const push = mode == core::UpdaterMode::domain_only ? core::FrictionPush::trial
                                                              : core::FrictionPush::real;
-    auto& W         = frictionTerms_.W;
-    auto& P         = frictionTerms_.P;
     for (auto& patch :
          rm.enumerate(level, ions, electromagAvg_, electromagIons_, Javg_, frictionTerms_))
     {
         auto const& boxing  = levelBoxing.at(amr::to_string(patch->getGlobalId()));
         auto const friction = prepare(boxing.layout);
+        auto& W             = frictionTerms_.W;
+        auto& P             = frictionTerms_.P;
 
         // the terms read the moments: all are set before the updater resets them
         friction.weight(ions, W, push);
