@@ -4,6 +4,8 @@
 #include "core/numerics/godunov_fluxes/godunov_utils.hpp"
 #include "messenger_info.hpp"
 
+#include <array>
+
 
 
 namespace PHARE
@@ -22,6 +24,8 @@ namespace amr
         std::string modelTotalEnergy;
 
         std::string modelElectric;
+
+        std::array<bool, 3> magneticFromPotential{};
 
         std::vector<std::string> initDensity;
         std::vector<std::string> initMomentum;

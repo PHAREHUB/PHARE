@@ -8,6 +8,7 @@ from pyphare.pharesee.hierarchy import hierarchy_from
 from pyphare.simulator.simulator import Simulator
 from tests.diagnostic import all_timestamps
 from tests.simulator.test_initialization import InitializationTest
+from tests.simulator.test_initialization import vector_potential_init
 
 
 class MHDInitializationTest(InitializationTest):
@@ -29,6 +30,11 @@ class MHDInitializationTest(InitializationTest):
         timestamps=None,
         diag_outputs="",
         max_mhd_level=1,
+        vecpot=False,
+        mhd_quantities=("rho", "V", "P"),
+        magnetic=None,
+        simulation_kwargs=None,
+        pressure=None,
         **kwargs,
     ):
         # the shared hybrid+MHD base passes this positionally: an MHD-only run
@@ -76,6 +82,7 @@ class MHDInitializationTest(InitializationTest):
             hall=hall,
             model_options=["MHDModel"],
             max_mhd_level=max_mhd_level,
+            **(simulation_kwargs or {}),
         )
         diag_outputs = sim.diag_options["options"]["dir"]
         L = sim.simulation_domain()
@@ -117,8 +124,18 @@ class MHDInitializationTest(InitializationTest):
         def p(*xyz):
             return 1.0
 
+        if magnetic is None:
+            magnetic = (
+                vector_potential_init(ndim, L) if vecpot else dict(bx=bx, by=by, bz=bz)
+            )
+
         ph.MHDModel(
-            density=density or _density, vx=vx, vy=vy, vz=vz, bx=bx, by=by, bz=bz, p=p
+            density=density or _density,
+            vx=vx,
+            vy=vy,
+            vz=vz,
+            p=pressure or p,
+            **magnetic,
         )
 
         if timestamps is None:
@@ -126,7 +143,7 @@ class MHDInitializationTest(InitializationTest):
 
         ph.ElectromagDiagnostics(quantity="B", write_timestamps=timestamps)
 
-        for quantity in ["rho", "V", "P"]:
+        for quantity in mhd_quantities:
             ph.MHDDiagnostics(quantity=quantity, write_timestamps=timestamps)
 
         Simulator(sim).initialize().reset()

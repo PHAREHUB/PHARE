@@ -5,11 +5,13 @@
 #include "core/models/physical_state.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
 #include "core/data/vecfield/vecfield_initializer.hpp"
+#include "core/data/vecfield/magnetic_field_initializer.hpp"
 #include "core/data/field/initializers/field_user_initializer.hpp"
 #include "core/numerics/primite_conservative_converter/to_conservative_converter.hpp"
 
 #include "initializer/data_provider.hpp"
 
+#include <array>
 #include <string>
 #include <sstream>
 
@@ -124,6 +126,8 @@ namespace core
                                            // store conservative quantities on the grid
         }
 
+        std::array<bool, 3> magneticFromPotential() const { return Binit_.fromPotential(); }
+
         field_type rho;
         VecFieldT V;
         VecFieldT B;
@@ -138,7 +142,7 @@ namespace core
     private:
         initializer::InitFunction<dimension> rhoinit_;
         VecFieldInitializer<dimension> Vinit_;
-        VecFieldInitializer<dimension> Binit_;
+        MagneticFieldInitializer<dimension> Binit_;
         initializer::InitFunction<dimension> Pinit_;
 
         double const gamma_;
