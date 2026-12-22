@@ -96,6 +96,8 @@ Units with :math:`e = \mu_0 = 1`, a periodic box, one or more ion populations.
    a.set_xlim(-1.3, 1.6)
    finish(fig, [a], align=False)
 
+.. _dev-noise-filter-budget:
+
 The energy budget
 -----------------
 
@@ -482,15 +484,15 @@ electrons then form :math:`\mathbf{G} = \mathbf{J}_i - \mathbf{J}` directly on t
 fix 1 needs it. Both brackets of the budget vanish.
 
 * The weights: ``Interpolator::computeGatherWeights_`` averages the node weights to the dual
-  positions (:src:`src/core/numerics/interpolator/interpolator.hpp#L702-L740`); the E and B
+  positions (:src:`src/core/numerics/interpolator/interpolator.hpp#L702-L739`); the E and B
   gathers both use them. Along a direction where a component is on the nodes (:math:`E_z` in
   2D, :math:`E_y` and :math:`E_z` in 1D, :math:`B_x` along x) they are the node weights
   themselves.
 * The ion current: ``Ions::computeChargeFluxOnENodes`` averages the charge flux
-  :math:`\sum_s q_s\mathbf{F}_s` to the E edges, up to one node beyond the patch
-  (:src:`src/core/data/ions/ions.hpp#L198-L209`, :src:`src/core/data/ions/ions.hpp#L324-L335`).
+  :math:`\sum_s q_s\mathbf{F}_s` to the E edges, ghost layers included
+  (:src:`src/core/data/ions/ions.hpp#L198-L209`, :src:`src/core/data/ions/ions.hpp#L324-L333`).
 * The electrons: :math:`\mathbf{G} = \mathbf{J}_i - \mathbf{J}` on the E edges
-  (:src:`src/core/data/electrons/electrons.hpp#L80-L98`).
+  (:src:`src/core/data/electrons/electrons.hpp#L107-L125`).
 
 B is read like E
 ----------------
@@ -563,8 +565,8 @@ sharper one.
 
 In the code, ``Interpolator::operator()`` reads E and B with the one set of weights
 ``computeGatherWeights_`` makes (:src:`src/core/numerics/interpolator/interpolator.hpp#L569-L602`).
-The stencil of B then reaches as far into the ghost cells as E's: the last field ghost node, at
-every order. B's ghost nodes are all filled before each push (``fillMagneticGhosts`` sets them
+The stencil of B then reaches as far into the ghost cells as E's: at most to the last field
+ghost node (:doc:`/dev/ghost_cells`). B's ghost nodes are all filled before each push (``fillMagneticGhosts`` sets them
 to NaN, then fills them), so a missed node would show as NaN on the particles.
 
 One more ghost layer of moments
@@ -624,7 +626,7 @@ there:
   are one cell wide at order 1, so the first ghost node gets only part of its density (half of
   it at order 1). ``fillIonMomentGhosts`` refills the ghost nodes of the charge density and of
   the charge flux from the coarser level, in space and time, then averages the flux to the E edges
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L429-L466`; drawing on
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L444-L485`; drawing on
   :doc:`/dev/moments`). Without it, the Hall field on the edge row of a refined level would be
   computed from a partial density and flux.
 
@@ -635,6 +637,16 @@ there:
   weights, then averaged, give the same positive weights to the same moment nodes in both: the ratio
   is a mean of ion velocities, as it is inside the level. The same holds on the coarse level after a
   synchronisation, where :math:`\mathbf{J}_i` is averaged from the coarsened flux.
+
+With the noise filter
+---------------------
+
+``noise_filter=True`` hands Ohm's law a filtered density :math:`Fn` and ion current
+:math:`F\mathbf{J}_i`, and pushes the ions with :math:`F\mathbf{E}` and :math:`F\mathbf{B}`.
+The filter :math:`F` is symmetric, :math:`\sum (F\mathbf{J}_i)\cdot\mathbf{E} =
+\sum \mathbf{J}_i\cdot F\mathbf{E}`, so both brackets of the budget still vanish. Filtering one
+side only would not do it. It also reads more ghost layers of moments than the one above.
+The code and a drawing: :ref:`dev-noise-filter`; the option: :ref:`user-noise-filter`.
 
 What it gives
 -------------

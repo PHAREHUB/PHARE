@@ -148,8 +148,9 @@ How it works
   the particles and fields saved at that time and goes on from there. Keep the model and electron
   blocks in the script: it is the same simulation, continued.
 * **Check at start.** The new script must describe the same grid as the one
-  that wrote the restart: ``cells``, ``dl`` and ``max_nbr_levels`` are compared,
-  and PHARE stops if one differs. Nothing else is compared: keep every other
+  that wrote the restart: ``cells``, ``dl``, ``max_nbr_levels`` and
+  :ref:`noise_filter <user-noise-filter>` are compared, and PHARE stops if one differs.
+  A restart file written before ``noise_filter`` existed is refused too. Nothing else is compared: keep every other
   setting identical too (model, populations, ``interp_order``, scheme options,
   ``time_step``); only ``final_time`` (or ``time_step_nbr``), the diagnostics
   and the restart options should change.
@@ -256,7 +257,7 @@ Common mistakes
 * ``ERROR: Simulation not restartable - variable mismatch`` then
   ``cells current([100]) ne previous([200])`` and
   ``ValueError: deserialized Restart simulation is incompatible with configured simulation parameters``
-  — the script changed ``cells`` (or ``dl`` or ``max_nbr_levels``). Use the
+  — the script changed ``cells`` (or ``dl``, ``max_nbr_levels`` or ``noise_filter``). Use the
   values of the run that wrote the restart.
 * ``RuntimeError: Unable to open file restarts/00025.00000/restore.000000/nodes.0000002/proc.0000000 (File accessibility) Unable to open file``
   (together with an HDF5 ``No such file or directory`` message) — you started

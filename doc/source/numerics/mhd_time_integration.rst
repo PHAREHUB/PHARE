@@ -206,7 +206,7 @@ diffusive limit only applies when ``eta`` is not zero; hyper-resistivity gives n
 :src:`src/core/numerics/riemann_solvers/mhd_speeds.hpp#L26-L32`).
 :math:`C_{\text{wave}}` and :math:`C_{\text{diff}}` are ``cfl_wave`` and ``cfl_diffusive``,
 positive numbers (the docstring advises values in (0, 1], 1 being the estimated limit; ``cfl_diffusive`` defaults to
-``cfl_wave``) (:src:`pyphare/pyphare/pharein/simulation.py#L912-L922`). The estimate is not a
+``cfl_wave``) (:src:`pyphare/pyphare/pharein/simulation.py#L921-L931`). The estimate is not a
 guarantee: in the documentation run above the first- and second-order integrators failed at Courant
 numbers of 0.2 (``Euler``) and 0.8 (``TVDRK2``). How the coarsest level's limit becomes
 its step and the finer levels' limits set their sub-steps is on

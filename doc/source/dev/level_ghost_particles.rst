@@ -37,7 +37,7 @@ Where they live
 
 * Width: the particle ghost width, 1 fine cell at interpolation order 1, 2 at
   orders 2 and 3 (``particle_ghost_width``,
-  :src:`src/core/models/options/hybrid_options.hpp#L28`).
+  :src:`src/core/models/options/hybrid_options.hpp#L26`).
 * Filled with SAMRAI's ``PatchLevelBorderFillPattern``: patch box grown by the
   ghost width, minus the whole level (``RefinerType::LevelBorderParticles``,
   :src:`src/amr/messengers/refiner.hpp#L162-L167`).
@@ -113,17 +113,17 @@ One coarse step, three arrays
    finish(fig, [a1, a2, a3])
 
 * ``firstStep``: New is split from the coarse level, which has already
-  advanced (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L544-L568`).
+  advanced (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L563-L587`).
 * Every fine substep pushes the copy; entrants become domain particles, leavers
   are erased (``IonUpdater::updateAndDepositAll_``,
   :src:`src/core/numerics/ion_updater/ion_updater.hpp#L292-L305`).
 * ``fillIonPopMomentGhosts``: each patch deposits the Old and New particles it owns
   (next tricks), Old × (1−α) and New × α, into the density and the flux, with
   α = (t_fine − t_start)/(t_end − t_start)
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L470-L517`,
-  ``timeInterpCoef_`` :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1040-L1044`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L489-L536`,
+  ``timeInterpCoef_`` :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1079-L1083`).
 * ``lastStep``: swap, empty New, reset the copy
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L578-L601`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L597-L620`).
 * 4 substeps: the fine dt is the coarse dt / 2² (``getMaxFinerLevelDt``,
   :src:`src/amr/multiphysics_integrator.hpp#L582-L589`).
 
@@ -136,7 +136,7 @@ Three arrays, not one
 **Problem.** The pushed copy empties during the substeps: nothing refills the
 layer from outside, so it cannot give the border moments.
 **Fix.** Old and New give the moments (time interpolation); the copy gives
-the entrants (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L506-L513`).
+the entrants (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L525-L532`).
 
 One patch deposits each particle
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -148,7 +148,7 @@ would add both.
 (``LevelGhostOwnership``, :src:`src/core/numerics/moments/level_ghost_ownership.hpp#L11-L30`);
 the order does not depend on the MPI ranks, and periodic images agree on it. Built with the
 level's schedules by ``makeLevelGhostOwnershipOfLevel``, which the outputs also call
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L725-L733`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L759-L767`).
 :pr:`1580` (level ghosts deposited once).
 
 New is split once per coarse step
@@ -156,8 +156,8 @@ New is split once per coarse step
 
 **Problem.** Splitting is a SAMRAI refine :term:`schedule` across levels and
 :term:`MPI` ranks: too costly at every substep.
-**Fix.** Split once at ``firstStep`` (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L559`), then interpolate in time; α outside
-[0, 1] throws (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L485-L493`).
+**Fix.** Split once at ``firstStep`` (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L578`), then interpolate in time; α outside
+[0, 1] throws (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L504-L512`).
 
 Domain particles that leave the level are dropped
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -179,7 +179,7 @@ Regrid fills Old by splitting only
 
 **Problem.** A SAMRAI regrid schedule for Old caused occasional MPI failures.
 **Fix.** ``regrid`` uses a plain fill (``fillTransient``)
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L291-L305`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L299-L313`).
 :issue:`604` (levelGhostOld regrid failures).
 
 Restarts keep them
@@ -192,7 +192,7 @@ A limit: fast particles
 ^^^^^^^^^^^^^^^^^^^^^^^
 
 The copy is filled once per coarse step
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L596-L598`), so
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L615-L617`), so
 a particle farther out than the layer cannot enter during that coarse step.
 Entry is complete only if particles move less than the layer width over 4 fine
 steps. Border moments are not affected (they come from Old and New).
