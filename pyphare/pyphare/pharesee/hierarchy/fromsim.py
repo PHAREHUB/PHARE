@@ -40,8 +40,13 @@ def make_layout_for(simulator, patch, qty, dl):
     box = Box(patch.lower, patch.upper)
     origin = origin_from(patch)
     if model == "hybrid":
-        # check for particle quantity?
-        return gridlayout.HybridGridLayoutFor(box, origin, dl, simulator.interp_order())
+        return gridlayout.HybridGridLayoutFor(
+            box,
+            origin,
+            dl,
+            simulator.interp_order(),
+            is_particle_layout=(qty == "particles"),
+        )
     return gridlayout.MHDGridLayoutFor(
         box, origin, dl, simulator.simulation.reconstruction
     )
@@ -63,7 +68,12 @@ def hierarchy_from_sim(simulator, qty, pop=""):
         getters = quantidic(ilvl, dw)
 
         if isFieldQty(qty):
-            wpatches = getters[qty]()
+            if qty.startswith("flux_"):
+                if pop == "":
+                    raise ValueError("must specify pop argument for flux")
+                wpatches = getters[qty](pop)
+            else:
+                wpatches = getters[qty]()
             for patch in wpatches:
                 patch_datas = {}
                 layout = make_layout_for(simulator, patch, qty, lvl_cell_width)
