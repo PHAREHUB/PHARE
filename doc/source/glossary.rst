@@ -87,9 +87,9 @@ Particles
 
    patch ghost particle
       A particle of a patch that has just moved out of the patch into cells
-      of a same-level neighbour (the patch's ghost layer). The patch deposits
-      it, then the neighbour takes it into its own domain, and the patch ghost
-      array is emptied. See :doc:`/dev/grabbing_particles`.
+      of a same-level neighbour (the patch's ghost layer). The patch sets it
+      aside until the neighbour takes it into its own domain, then the patch ghost
+      array is emptied; the neighbour deposits it. See :doc:`/dev/grabbing_particles`.
 
    level ghost particle
       A particle in the ghost layer at the border of a refined level, made by

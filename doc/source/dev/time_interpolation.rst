@@ -151,11 +151,11 @@ Which fields, and when they are filled
 
 * Hybrid fill times are in the PPC step: B and Bpred at ``newTime``, E at
   ``newTime``, :math:`E_\text{avg}` at ``(currentTime + newTime)/2``
-  (:src:`src/amr/solvers/solver_ppc.hpp#L428`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L509`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L529`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L562`); the ion moments at ``newTime``,
-  after each of the two pushes (:src:`src/amr/solvers/solver_ppc.hpp#L665`).
+  (:src:`src/amr/solvers/solver_ppc.hpp#L468`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L549`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L569`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L602`); the ion moments at ``newTime``,
+  after each of the two pushes (:src:`src/amr/solvers/solver_ppc.hpp#L775`).
 
 .. claim C-ti-04
 

@@ -101,7 +101,7 @@ Look at the hatched cells: both patches hold them; only id 1 keeps particles the
   no communication; periodic copies carry their patch's id
   (``makeNonOwnedBoxes``, :src:`src/amr/resources_manager/amr_utils.hpp#L254-L290`).
 * The hybrid solver builds these boxes once per level
-  (``SolverPPC::make_boxes``, :src:`src/amr/solvers/solver_ppc.hpp#L158-L171`)
+  (``SolverPPC::make_boxes``, :src:`src/amr/solvers/solver_ppc.hpp#L198-L211`)
   and keeps domain particles only in owned cells (:doc:`/dev/grabbing_particles`).
 * No overlap: the set is empty, nothing changes. :pr:`1334`
 

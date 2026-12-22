@@ -62,9 +62,9 @@ with E on the cell edges (:src:`src/core/numerics/faraday/faraday.hpp#L44-L57`):
 
 * **Hybrid:** the three Faraday updates of the predictor–predictor–corrector step all
   start from :math:`\mathbf B^n` and subtract a curl
-  (:src:`src/amr/solvers/solver_ppc.hpp#L419-L425`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L458-L463`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L500-L505`).
+  (:src:`src/amr/solvers/solver_ppc.hpp#L459-L465`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L498-L503`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L540-L545`).
 * **MHD:** each Euler stage updates B from the edge field of that stage, and every
   integrator adds the edge fields of its stages with the same weights as the fluxes, so the
   update is the curl of a weighted E (:doc:`mhd_time_integration`;
@@ -319,8 +319,8 @@ fine level (refluxing, :doc:`/dev/refluxing`):
   of its four sub-steps; the coarse edges get the mean of the two fine edges along them (or
   the value of the fine node on top); the coarse level recomputes
   :math:`\mathbf B=\mathbf B_\text{old}-\Delta t\,\nabla\times\mathbf E`
-  (:src:`src/amr/solvers/solver_ppc.hpp#L277-L288`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L309-L321`,
+  (:src:`src/amr/solvers/solver_ppc.hpp#L317-L328`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L349-L361`,
   :src:`src/amr/data/field/coarsening/electric_field_coarsener.hpp#L45-L145`).
 * **MHD:** the fine level has summed its stage-weighted edge electric field and fluxes; the
   coarse level repeats one Euler update from its saved start state with them, B through

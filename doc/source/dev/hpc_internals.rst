@@ -57,9 +57,12 @@ What every rank must do together
    * - level 0 load gather (``auto`` only, when due)
      - ``tolerance_rebalance_check`` (:src:`src/amr/wrappers/integrator.hpp#L135-L141`), :doc:`load_balancing`
    * - ``mpi::any_errors`` (exception builds)
-     - after the particle push (:src:`src/amr/solvers/solver_ppc.hpp#L615-L616`), the MHD level advance
+     - after the particle push (:src:`src/amr/solvers/solver_ppc.hpp#L675-L676`), the MHD level advance
        (:src:`src/amr/solvers/solver_mhd.hpp#L385-L386`), end of ``initialize`` and of each step
-       (:src:`src/simulator/simulator.hpp#L555`, :src:`src/simulator/simulator.hpp#L625`)
+       (:src:`src/simulator/simulator.hpp#L560`, :src:`src/simulator/simulator.hpp#L630`)
+   * - collision counters (runs with ``collisions``): pairs summed over ranks, every 100
+       collision steps until the warning is printed
+     - ``SolverPPC::warnOnCollisions_`` (:src:`src/amr/solvers/solver_ppc.hpp#L161-L177`), :doc:`/theory/collisions`
    * - wall-clock checks: rank 0's clock
      - ``mpi::unix_timestamp_now`` (:src:`src/mpi/mpi_utils.cpp#L101-L104`)
    * - restart dump: barrier; diagnostics dump: HDF5 metadata
@@ -79,7 +82,7 @@ Errors across ranks
   (``mpi::log_error``, :src:`src/mpi/mpi_utils.cpp#L67-L73`); ``any_errors`` is always false.
 * **Exception builds** (``useExceptionsInsteadOfMPIAbort``, forced by ``devMode``, :src:`res/cmake/def.cmake#L25-L31`): the
   failing rank prints to standard error; at the next ``any_errors`` all ranks close diagnostics and throw
-  (:src:`src/simulator/simulator.hpp#L625-L631`); Python prints on rank 0 and exits with code 1 while
+  (:src:`src/simulator/simulator.hpp#L630-L636`); Python prints on rank 0 and exits with code 1 while
   ``exit_on_exception`` is true (the default, :src:`pyphare/pyphare/simulator/simulator.py#L344-L348`).
 
 Timers
@@ -103,7 +106,7 @@ Check for errors inside the step
    **Problem.** In exception builds a failing rank leaves its step; the others would wait at the next exchange.
 
    **Fix.** ``any_errors`` right after the parts that can fail, then throw everywhere
-   (:src:`src/amr/solvers/solver_ppc.hpp#L611-L616`).
+   (:src:`src/amr/solvers/solver_ppc.hpp#L671-L676`).
 
 Data layout and hot loops
 -------------------------

@@ -39,7 +39,7 @@ Which messenger
   (its model, its model) (``registerMessengers_``,
   :src:`src/amr/multiphysics_integrator.hpp#L1055-L1096`).
 * Created once at setup by the ``Simulator`` (``registerAndSetupMessengers``,
-  :src:`src/simulator/simulator.hpp#L341`).
+  :src:`src/simulator/simulator.hpp#L346`).
 
 
 What a schedule is

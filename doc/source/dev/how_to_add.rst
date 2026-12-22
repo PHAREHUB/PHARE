@@ -38,7 +38,7 @@ Add a boundary condition
 New boundary type:
 
 #. Add it at the end of ``enum class BoundaryType`` (:src:`src/core/boundary/boundary_defs.hpp#L16`).
-#. Expose it to Python: ``.value("my_name", ...)`` in :src:`src/python3/cpp_etc.cpp#L234-L238`.
+#. Expose it to Python: ``.value("my_name", ...)`` in :src:`src/python3/cpp_etc.cpp#L235-L239`.
 #. A ``Boundary`` dataclass with ``type = "my-name"`` in ``pharein/boundary.py``, declared *above*
    ``_type_to_class`` (built from the classes defined before it,
    :src:`pyphare/pyphare/pharein/boundary.py#L150-L156`).
@@ -102,7 +102,7 @@ Add a hybrid field
 #. **Use:** ``auto _ = resourcesManager->setOnPatch(*patch, myField);``.
 #. **Ghosts:** a list in ``HybridMessengerInfo``, filled in ``fillMessengerInfo``, a refiner in
    ``registerQuantities``, and the fill called by the solver (e.g. ``fillFluxBorders``,
-   :src:`src/amr/solvers/solver_ppc.hpp#L626-L629`). See :doc:`messengers`.
+   :src:`src/amr/solvers/solver_ppc.hpp#L761-L764`). See :doc:`messengers`.
 #. **Restarts:** nothing to do, every registered resource is saved
    (:src:`src/amr/resources_manager/resources_manager.hpp#L354-L360`).
 

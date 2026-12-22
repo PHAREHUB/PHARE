@@ -49,7 +49,7 @@ When a dump happens
   step is ``dt`` and the run stops after ``time_step_nbr`` steps, not when
   ``t`` reaches the final time (:src:`src/simulator/simulator.hpp#L79-L88`);
   adaptive ``dt``: the last step is cut to land on the final time exactly
-  (:src:`src/simulator/simulator.hpp#L587-L604`).
+  (:src:`src/simulator/simulator.hpp#L592-L609`).
 * Constant ``dt``: requested times are on the step grid; ``t_req`` is due at
   the nearest step end, ``t_req − t < dt / 2``, and the data are labelled
   ``t_req``, not ``t``, which shows the drift: ``0.009000000000000001`` for
@@ -185,7 +185,7 @@ Fine-level and emergency dumps
    **Fix.** ``fine_dump_lvl_max``: a refined level dumps its diagnostics at its own sub-step ends,
    ignoring write timestamps (:src:`src/amr/multiphysics_integrator.hpp#L605-L621`,
    :src:`src/diagnostic/diagnostic_manager.hpp#L241-L257`). ``allow_emergency_dumps``: some errors
-   dump all levels first (:src:`src/simulator/simulator.hpp#L636-L647`), only in builds where errors
+   dump all levels first (:src:`src/simulator/simulator.hpp#L641-L652`), only in builds where errors
    are exceptions (``devMode``, :doc:`/dev/hpc_internals`). Both write one level at a time
    (``dump_level``), when levels may be at different times: they skip the momentum tensors,
    computed only when written (``isLazyFluidQuantity``,

@@ -55,7 +55,7 @@ number of sub-steps :math:`n`.
 * **Fixed time step (hybrid and MHD):** the bound is the level's fixed step,
   the coarse step divided by :math:`\text{ratio}^2`, so :math:`n = 4` at every
   level, sub-step :math:`\Delta t/4`. Hybrid only has a fixed step (the hybrid
-  solver refuses an adaptive one, :src:`src/amr/solvers/solver_ppc.hpp#L330`).
+  solver refuses an adaptive one, :src:`src/amr/solvers/solver_ppc.hpp#L370`).
 
 .. claim C-sc-04
 

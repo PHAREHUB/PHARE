@@ -10,6 +10,7 @@ The runs (all serial, one MPI rank, 1D unless said):
   R2  the shock tube with different reconstructions / Riemann solvers  mhd_shock_solvers.py      -> mhd_shock_*.txt
   R3  order in time, MP5, 64 cells, ten periods                       mhd_convergence_scan.py   -> mhd_time_order_*.txt
   R4  hybrid energy budget, 2D uniform plasma (numerics/hybrid_ohm)  hybrid_energy.py          -> hybrid_energy_*.txt
+  R5  field noise and heating with collisions (theory/collisions)     collisions_noise.py       -> collisions_noise_*.txt
 
 Every data file starts with a header: PHARE commit (git rev-parse HEAD at run time, and whether src/ and pyphare/ match it), build directory, command, date.
 --check does not touch the committed files: it reruns into a temporary folder and compares with them (relative
@@ -72,6 +73,10 @@ RUNS.append(("hybrid_energy_z_o1.txt", ENERGY, ["z", "1", "0.01", "20", "OUT"], 
 RUNS.append(("hybrid_energy_z_o3.txt", ENERGY, ["z", "3", "0.01", "20", "OUT"], "2_3_4"))
 RUNS.append(("hybrid_energy_xy_o1_dt0.01.txt", ENERGY, ["xy", "1", "0.01", "2", "OUT"], "2_1_4"))
 RUNS.append(("hybrid_energy_xy_o1_dt0.005.txt", ENERGY, ["xy", "1", "0.005", "2", "OUT"], "2_1_4"))
+NOISE = "collisions_noise.py"
+for nu0, refined in [("0", "0"), ("0.005", "0"), ("0.02", "0"), ("0.1", "0"), ("0", "1"), ("0.1", "1")]:
+    case = "refined" if refined == "1" else "uniform"
+    RUNS.append((f"collisions_noise_nu{nu0}_{case}.txt", NOISE, [nu0, refined, "OUT"], "1_1_2"))
 
 # --check tolerances. The committed files were written with single-precision diagnostics (float32 output, ~1e-13
 # resolution on B ~ 1e-6); a CI build may write double precision and use another compiler (gcc, clang, -O3). So:
@@ -90,6 +95,13 @@ SHOCK_ABS = 1e-5  # absolute floor for the shock-tube profiles (single vs double
 # the last time), and dK at the last time within ENERGY_DK_REL of the committed value.
 ENERGY_GAIN_MAX = 1e-4
 ENERGY_DK_REL = 0.25
+# collisions noise: chaotic too, and one seed's noise differs from another's by ~30 %; the page quotes ratios
+# between cases over 4 seeds. Checked, seed by seed: the field energies within NOISE_REL of the committed ones,
+# the temperature ratios within NOISE_T_ABS (about 4 times their spread over seeds: 0.25 % on level 0, 2.5 % on 1);
+# and the level 0 heating averaged over the seeds within NOISE_T_MEAN_ABS, which tells 1.15 % from 0.15 %.
+NOISE_REL = 0.5
+NOISE_T_ABS = {3: 0.01, 4: 0.1}  # column -> absolute tolerance (T_end/T_0 on level 0, level 1)
+NOISE_T_MEAN_ABS = 0.005
 
 
 def quick_args(name, argv):
@@ -169,6 +181,10 @@ def compare(name, new, old):
         return [f"{name}: sample times {[r[0] for r in rows_new]} do not match the committed "
                 f"{[r[0] for r in rows_old]} (incomplete history)"]
     old_by = {r[0]: r for r in rows_old}
+    if name.startswith("collisions_noise_"):
+        new_mean, old_mean = (sum(float(r[3]) for r in rows) / len(rows) for rows in (rows_new, rows_old))
+        if abs(new_mean - old_mean) > NOISE_T_MEAN_ABS:
+            problems.append(f"{name}: level 0 T ratio over the seeds {new_mean:.4f} vs committed {old_mean:.4f}")
     for i, r in enumerate(rows_new):
         o = old_by.get(r[0])
         if o is None:
@@ -199,6 +215,13 @@ def compare(name, new, old):
                     problems.append(f"{name} t={r[0]}: the ions heat (dK = {dK:.3g} %)")
                 if abs(dK - float(o[1])) > ENERGY_DK_REL * abs(float(o[1])):
                     problems.append(f"{name} t={r[0]}: dK {dK:.4g} vs committed {float(o[1]):.4g}")
+            continue
+        if name.startswith("collisions_noise_"):
+            for c in range(1, len(r)):
+                x, y = float(r[c]), float(o[c])
+                tolerance = NOISE_T_ABS.get(c, NOISE_REL * abs(y))
+                if not math.isfinite(x) or abs(x - y) > tolerance:
+                    problems.append(f"{name} seed {r[0]} column {c}: {x:.4g} vs committed {y:.4g}")
             continue
         if name.startswith("mhd_shock_"):
             for label, c in (("rho", 1), ("By", 2)):

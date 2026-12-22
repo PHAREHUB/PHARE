@@ -53,7 +53,7 @@ The five arrays of a patch
    finish(fig, [a])
 
 * ``domainParticles``: cell in the patch and owned by it — the plasma of A.
-* ``patchGhostParticles``: just left A for B; deposited by A, then grabbed by B
+* ``patchGhostParticles``: just left A for B, waiting for B to grab it
   (:doc:`/dev/grabbing_particles`).
 * ``levelGhostParticlesOld`` / ``New`` / ``levelGhostParticles`` (pushable copy):
   split from the coarse level, outside the level only (:doc:`/dev/level_ghost_particles`).
@@ -97,11 +97,11 @@ ParticleArray: a vector and a cell map
    finish(fig, [a1, a2])
 
 * ``nbr_particles_in(box)``, ``export_particles(box, dest)`` only visit the
-  cells of the box (:src:`src/core/data/particles/particle_array.hpp#L149-L179`).
+  cells of the box (:src:`src/core/data/particles/particle_array.hpp#L149-L180`).
 * ``partition`` (:src:`src/core/utilities/cellmap.hpp#L390-L435`) is what the
   pusher's *selectors* use ("still in my domain?", "in the ghost layer?").
 * ``push_back``, ``change_icell`` and ``erase`` on an index range keep the map
-  up to date (:src:`src/core/data/particles/particle_array.hpp#L99-L190`); the
+  up to date (:src:`src/core/data/particles/particle_array.hpp#L99-L198`); the
   iterator ``erase`` does not (comment at L101-L112).
 
 The tricks

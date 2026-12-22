@@ -88,7 +88,7 @@ One stage, on the grid
    - \nu\nabla^2\mathbf{J}`; the ideal term is built on the B nodes (next section).
 
 * The four calls are in ``predictor1_``, ``predictor2_``, ``corrector_``
-  (:src:`src/amr/solvers/solver_ppc.hpp#L411-L533`); which B, E and moments go in at each
+  (:src:`src/amr/solvers/solver_ppc.hpp#L451-L573`); which B, E and moments go in at each
   stage is on :doc:`/numerics/hybrid_time_integration`.
 * Derivatives come from ``curl``, ``grad``, ``laplacian``
   (:src:`src/core/numerics/differential_operators.hpp`): lazy views evaluated where read,

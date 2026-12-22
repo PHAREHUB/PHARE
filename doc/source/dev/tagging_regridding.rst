@@ -530,11 +530,11 @@ Buffer and cluster
 Schematic, not the output of a run: the real boxes depend on the clustering algorithm.
 
 * Tags grow by ``tag_buffer`` cells in every direction (default 1,
-  :src:`pyphare/pyphare/pharein/simulation.py#L792`).
+  :src:`pyphare/pyphare/pharein/simulation.py#L862`).
 * ``"berger"``: Berger-Rigoutsos, boxes at most 10 cells wide; ``"tile"``: SAMRAI's
   tile clustering, the default
   (:src:`src/amr/wrappers/integrator.hpp#L172-L207`,
-  :src:`pyphare/pyphare/pharein/simulation.py#L614`).
+  :src:`pyphare/pyphare/pharein/simulation.py#L683`).
 * Boxes are split between ranks by the ``CascadePartitioner``
   (:src:`src/amr/wrappers/integrator.hpp#L95-L97`, :doc:`/dev/load_balancing`).
 
@@ -552,7 +552,7 @@ The taggers
   threshold, and a cell is tagged if the indicator of at least one quantity exceeds it
   (:src:`src/amr/tagging/per_quantity_tagger_strategy.hpp#L165-L221`). Without
   ``quantities``, B is tagged with ``tagging_threshold`` (default 0.1,
-  :src:`pyphare/pyphare/pharein/simulation.py#L810`,
+  :src:`pyphare/pyphare/pharein/simulation.py#L880`,
   :src:`src/amr/tagging/tagging_quantities.hpp#L46-L47`).
 * The criteria are defined in :ref:`tagging-for-refinement`; the default one is below.
 
@@ -630,7 +630,7 @@ Schematic: the blue part is copied from the old level, the orange part refined f
 #. Allocate the data; ``messenger.registerLevel``.
 #. ``solver.onRegrid()``: before the fill above level 0, after for level 0; the hybrid solver
    clears its cached boxes and resets the ion updater
-   (:src:`src/amr/solvers/solver_ppc.hpp#L115-L119`).
+   (:src:`src/amr/solvers/solver_ppc.hpp#L122-L126`).
 #. ``levelInitializer.initialize``: ``messenger.regrid`` on a regrid (``rebalanceL0_``,
    ``regridRefined_``), else the initial condition on level 0 (``initL0_``) or
    ``messenger.initLevel`` above it (``initRefined_``)

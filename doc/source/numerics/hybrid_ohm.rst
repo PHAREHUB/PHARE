@@ -618,8 +618,8 @@ moments on the patch's own nodes only.
 That layer must hold the complete moments, as if the particles of the next patch or level were
 there:
 
-* **Inside a level**, the neighbouring patch's particles reach it through the patch ghost
-  particles and the border sums, as for any other moment (:doc:`/dev/moments`).
+* **Inside a level**, the neighbouring patch deposits its own particles, and the border sums
+  bring their part, as for any other moment (:doc:`/dev/moments`).
 * **At the edge of a refined level** nobody deposits the whole layer: the level ghost particles
   are one cell wide at order 1, so the first ghost node gets only part of its density (half of
   it at order 1). ``fillIonMomentGhosts`` refills the ghost nodes of the charge density and of

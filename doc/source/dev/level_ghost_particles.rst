@@ -115,8 +115,8 @@ One coarse step, three arrays
 * ``firstStep``: New is split from the coarse level, which has already
   advanced (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L538-L562`).
 * Every fine substep pushes the copy; entrants become domain particles, leavers
-  are erased (``IonUpdater::updateAndDepositAll_``,
-  :src:`src/core/numerics/ion_updater/ion_updater.hpp#L292-L305`).
+  are erased (``IonUpdater::updateAll_``,
+  :src:`src/core/numerics/ion_updater/ion_updater.hpp#L299-L312`).
 * ``fillIonPopMomentGhosts``: each patch deposits the Old and New particles it owns
   (next tricks), Old × (1−α) and New × α, into the density and the flux, with
   α = (t_fine − t_start)/(t_end − t_start)
@@ -164,7 +164,7 @@ Domain particles that leave the level are dropped
 
 **Problem.** Keeping them would count that plasma twice (also in Old/New).
 **Fix.** Only leavers in the *non-level-ghost box* become patch ghosts; the
-others are erased (:src:`src/core/numerics/ion_updater/ion_updater.hpp#L266-L290`).
+others are erased (:src:`src/core/numerics/ion_updater/ion_updater.hpp#L272-L297`).
 
 Entrants of the first push are deposited, not kept
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -172,7 +172,7 @@ Entrants of the first push are deposited, not kept
 **Problem.** The first push only predicts moments; particles stay at time n
 (:doc:`/dev/ppc_order`).
 **Fix.** A temporary copy is pushed; entrants are deposited and thrown away
-(:src:`src/core/numerics/ion_updater/ion_updater.hpp#L208-L234`).
+(:src:`src/core/numerics/ion_updater/ion_updater.hpp#L222-L242`).
 
 Regrid fills Old by splitting only
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -204,7 +204,7 @@ A copy enters through one patch only
 the same level ghost particle: it could enter twice.
 **Fix.** After the push, a patch keeps in its copy only the particles still in level ghost
 cells outside every same-level neighbour (``inLevelGhostLayer``,
-:src:`src/core/numerics/ion_updater/ion_updater.hpp#L165-L172`): one entering a neighbour's
+:src:`src/core/numerics/ion_updater/ion_updater.hpp#L179-L186`): one entering a neighbour's
 cell is dropped, the neighbour's own copy enters there. :pr:`1579` (corner duplicate fix).
 
 Go deeper

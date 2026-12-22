@@ -53,7 +53,7 @@ is
 
 For example, protons at :math:`n = 1` and :math:`T = 0.1` have a mean free path of
 :math:`10\, d_i` for :math:`\nu_0 = 5.32\times 10^{-3}`. A small temperature anisotropy
-decays as :math:`e^{-t/(0.83\,\tau_i)}` (NRL rate, bracket :math:`\to 4/15`). For one species
+decays as :math:`e^{-t/(0.83\,\tau_i)}` (the NRL isotropization rate for a small anisotropy). For one species
 the accuracy warning below, :math:`s_{th} > 0.02`, means :math:`\Delta t > \tau_i/380`: it only constrains strongly
 collisional set-ups, :math:`\Omega_p\tau_i \lesssim 1`.
 
@@ -67,6 +67,9 @@ each AMR level, with that level's time step. Coarse cells covered by a finer lev
 too: their particles feed the finer level's border and new refined regions. The level ghost
 particles of a refined level, copies of coarse particles around its border, are not collided
 during the level's substeps: they come from the coarser level, collided at its own cadence.
+A collision at step :math:`j` covers the steps :math:`j` to :math:`j + \mathtt{every} - 1`, so a
+run whose number of steps is not a multiple of ``every`` collides for up to
+:math:`(\mathtt{every} - 1)\,\Delta t` more than it lasts.
 
 1. Populations with the same mass and charge form one species group.
 2. Particles are paired within each group (consecutive particles of a random order, an odd group
@@ -143,12 +146,28 @@ than 1% of the pairs reach :math:`s > 1`, which for Maxwellians happens around
 :math:`s_{th} \approx 0.04`.
 
 Collisions add noise to the fields. In a 1D Maxwellian plasma (64 cells, 100 particles per cell,
-100 :math:`\Omega_p^{-1}`), the energy of the magnetic fluctuations grows by 9 % at
-:math:`\nu_0 = 0.005` and 29 % at :math:`\nu_0 = 0.02`, with a slight cooling of the ions,
-below 0.5 %. In earlier refined runs at :math:`\nu_0 = 0.1`, the electric field near a
-coarse-fine boundary grew by 13 to 20 %. No heating from placing the collisions after the push
-was detected; the expected effect (Vay et al. 2025, for explicit PIC) is about
-:math:`10^{-4}` of the energy over the runs tried, below their noise.
+:math:`\beta_i = 0.18`, 100 :math:`\Omega_p^{-1}`, 4 seeds per case, mean ± standard error), the
+energy of the transverse magnetic fluctuations is unchanged at :math:`\nu_0 = 0.005`
+(1.00 ± 0.06 times that without collisions) and grows by 15 ± 11 % at :math:`\nu_0 = 0.02`
+and 31 ± 10 % at :math:`\nu_0 = 0.1` (:math:`\Omega_p \tau_i \approx 1.4`). On the coarse
+nodes within 3 cells of :math:`x = 4.8` and :math:`8\,d_i`, collisions at :math:`\nu_0 = 0.1`
+multiply the energy of the transverse electric field by 2.6 ± 0.2 without refinement.
+Refining the cells between them doubles it without collisions (2.0 ± 0.4), and collisions then
+multiply it by 2.9 ± 0.4. Without refinement the ion temperature stays within 0.2 % of its
+initial value; at :math:`\nu_0 = 0.1` the ions end 0.22 ± 0.07 % colder than without
+collisions. With refinement and :math:`\nu_0 = 0.1`, the coarse-level ions heat by
+1.15 ± 0.12 % (0.15 ± 0.08 % without collisions). Colliding only the fine level heats them as
+much (1.47 ± 0.14 %, measured with a temporary switch), colliding only the coarse level too
+(1.32 ± 0.10 %): the heating comes from the fields, not from the collisions of the coarse ions.
+Under the fine level, coarse ions partly feel the field noise of the fine particles (the
+coarsened fine E). The likely reason is that without collisions both levels hold nearly the
+same particles, while collisions make the two sets independent, so that the coarse ions are
+heated by noise they did not make; a simplified two-level model shows this behaviour. The
+larger field noise with collisions is not ruled out as a cause. No heating from placing the collisions after the push was detected in the
+unrefined runs; the expected effect (Vay et al. 2025, for explicit PIC) is about
+:math:`10^{-4}` of the energy over the runs tried, below their noise. The runs are
+``validation/scripts/collisions_noise.py`` (registered in ``run_doc_runs.py``), their results
+``validation/data/collisions_noise_*.txt``.
 
 A collision step costs about 60 ns per particle (90 ns with two species), whatever the
 dimension: about 2.5 particle pushes in 1D, less than one in 2D and 3D. ``every`` larger than 1
@@ -161,6 +180,9 @@ Limitations
 The Coulomb logarithm is a constant. Collisions require a constant time step, and act on hybrid
 levels only, not on MHD levels. Electron-ion collisions are not modelled: ``nu0`` does not set
 the resistivity of Ohm's law, which must be chosen consistently by the user.
+With refinement, collisions make the coarse-level ions heat: about 1 % on average over level 0
+in 100 :math:`\Omega_p^{-1}`, with a quarter of the domain refined,
+:math:`\Omega_p \tau_i \approx 1.4` and 100 particles per cell (see Accuracy and cost).
 
 The default refinement splits give equal weights, and nothing in this paragraph concerns them.
 Unequal weights (see the Algorithm) carry two effects of the finite number of particles per cell

@@ -47,9 +47,9 @@ Where a particle deposits
        text(a, 2.75, -0.75, "x = 2.3", ha="left", color=C["ion"])
    finish(fig, [a1, a2])
 
-* **Reset** density and flux of each population before a push
+* **Reset** density and flux of each population before each deposit of domain particles
   (``resetMoments``, :src:`src/core/numerics/moments/moments.hpp#L32-L42`).
-* **Deposit** domain and patch ghost particles on the moment (:term:`primal`) nodes:
+* **Deposit** domain particles on the moment (:term:`primal`) nodes:
   density += w·S, flux += w·v·S, S the particle shape, density and flux in one fused kernel
   (``Interpolator::operator()``,
   :src:`src/core/numerics/interpolator/interpolator.hpp#L614-L635`).
@@ -161,8 +161,8 @@ Ghosts beyond a refined level
 * In time, the fill interpolates between the coarse copies ``chargeDensityOld_`` /
   ``chargeFluxEOld_`` saved by ``prepareStep`` and the coarse values already at the new time, like E
   (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L869-L879`).
-* It runs right after the totals, in ``moveIons_``
-  (:src:`src/amr/solvers/solver_ppc.hpp#L660-L666`). The root level is not touched: its
+* It runs right after the totals, at the end of ``completeMoments_``
+  (:src:`src/amr/solvers/solver_ppc.hpp#L770-L776`). The root level is not touched: its
   ghosts are complete after the border sums.
 
 The tricks
@@ -197,12 +197,14 @@ intersection: ``FieldGhostInterpOverlapFillPattern`` for density,
 (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L978-L989`). :pr:`1581`
 (same bits on every patch).
 
-Leavers are deposited by the patch they leave
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In push 2, leavers are deposited by the patch they enter
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Problem.** A particle changing patch must be counted once.
-**Fix.** The patch it left deposits it from its patch ghost array; the receiver
-grabs it after the sum (:doc:`/dev/grabbing_particles`).
+**Fix.** In push 2, its new patch grabs it first, then deposits it with its other domain
+particles (``depositDomain_``, :src:`src/amr/solvers/solver_ppc.hpp#L736-L744`; :doc:`/dev/grabbing_particles`). Push 1
+hands no particle over: the patch a pushed copy leaves deposits it
+(:src:`src/core/numerics/ion_updater/ion_updater.hpp#L210-L219`), and the border sum gives the neighbour its part.
 
 One patch per particle
 ^^^^^^^^^^^^^^^^^^^^^^

@@ -44,7 +44,7 @@ Three phases
   (hybrid: :math:`E_\text{avg}`, MHD: the step's fluxes and E)
   (:src:`src/amr/multiphysics_integrator.hpp#L696-L702`,
   :src:`src/amr/multiphysics_integrator.hpp#L720-L724`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L277-L298`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L317-L338`,
   :src:`src/amr/solvers/solver_mhd.hpp#L312-L344`).
 * A level that has finer levels adds, once, after its own reflux, so that the
   contribution of all finer levels travels up the chain
@@ -108,7 +108,7 @@ field redone with it.
 
 1. **Accumulate:** each fine sub-step adds ¼·:math:`E_\text{avg}`, the field
    that its corrector Faraday step used
-   (:src:`src/amr/solvers/solver_ppc.hpp#L277-L288`).
+   (:src:`src/amr/solvers/solver_ppc.hpp#L317-L328`).
 
 .. claim C-rf-06
 
@@ -126,15 +126,15 @@ field redone with it.
    *whole* coarse level, with :math:`B_\text{old}` its own copy of B saved at the
    start of the coarse step and :math:`\Delta t` the whole coarse step, then
    refills the B ghosts
-   (:src:`src/amr/solvers/solver_ppc.hpp#L257-L272`,
-   :src:`src/amr/solvers/solver_ppc.hpp#L309-L321`).
+   (:src:`src/amr/solvers/solver_ppc.hpp#L297-L312`,
+   :src:`src/amr/solvers/solver_ppc.hpp#L349-L361`).
 
 .. claim C-rx-06
 
 * Away from the fine level the redo gives the same B as the coarse corrector
   did: the same starting B (the predictors write another array) and the same
-  :math:`E_\text{avg}` (:src:`src/amr/solvers/solver_ppc.hpp#L389-L402`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L499-L504`).
+  :math:`E_\text{avg}` (:src:`src/amr/solvers/solver_ppc.hpp#L429-L442`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L539-L544`).
 
 .. claim C-rf-08
 

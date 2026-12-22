@@ -66,17 +66,43 @@ One step, four stages
    finish(fig, [a1, a2, a3, a4], gap=0.5)
 
 * Predictor 1: B^p from B^n, E^n; J from B^p; E^p from Ohm with moments at n
-  (``predictor1_``, :src:`src/amr/solvers/solver_ppc.hpp#L410-L446`).
+  (``predictor1_``, :src:`src/amr/solvers/solver_ppc.hpp#L450-L486`).
 * Average: E, B at n+½ = (n + predicted)/2; E ghosts filled at t+Δt/2
-  (``average_``, :src:`src/amr/solvers/solver_ppc.hpp#L535-L563`).
+  (``average_``, :src:`src/amr/solvers/solver_ppc.hpp#L575-L603`).
 * Push 1 / push 2: ``moveIons_`` in mode ``domain_only`` / ``all``
-  (:src:`src/amr/solvers/solver_ppc.hpp#L591-L668`).
+  (:src:`src/amr/solvers/solver_ppc.hpp#L630-L655`); its steps are in the next section.
 * Predictor 2 uses the predicted moments; corrector uses those of push 2
-  (``predictor2_``, ``corrector_``, :src:`src/amr/solvers/solver_ppc.hpp#L449-L532`).
-* After each push: level ghost Old/New deposits, border sums, totals, then, on a
-  refined level, the ghosts of the charge density and E-edge ion current from the
-  coarser level (:doc:`/dev/moments`); after push 2 only, before the totals: neighbours
-  grab the leavers (:doc:`/dev/grabbing_particles`).
+  (``predictor2_``, ``corrector_``, :src:`src/amr/solvers/solver_ppc.hpp#L489-L571`).
+
+From a push to complete moments
+-------------------------------
+
+One chain for push 1 (copies), one for push 2 (the particles move). Each box is a function
+that ``moveIons_`` calls; the last one is the same for both.
+
+.. flow::
+
+   Push 1: pushIons_ | pushes copies and deposits them
+   then
+   completeMoments_ | level ghosts, border sums, totals, ghosts of refined levels | /dev/moments
+
+   Push 2: pushIons_ | moves the particles, sets the leavers aside, no deposit
+   then
+   exchangeLeavers_ | each neighbour grabs its leavers | /dev/grabbing_particles
+   then
+   collide_ | ion-ion collisions, only if asked for | /theory/collisions
+   then
+   depositDomain_ | each patch deposits its domain particles
+   then
+   completeMoments_ | level ghosts, border sums, totals, ghosts of refined levels | /dev/moments
+
+* ``collide_`` acts only with ``Simulation(collisions={...})``, once every ``every`` steps of
+  the level, and changes velocities only (:src:`src/amr/solvers/solver_ppc.hpp#L711-L733`). It comes after the
+  exchange, when every particle of a cell is on the patch owning that cell, and before the
+  deposit, so that the moments are those of the collided particles.
+* ``completeMoments_`` (:src:`src/amr/solvers/solver_ppc.hpp#L747-L777`): level ghost Old/New deposits, border
+  sums, totals, then, on a refined level, the ghosts of the charge density and E-edge ion
+  current from the coarser level.
 
 The tricks
 ----------
@@ -87,8 +113,8 @@ Push 1 works on copies
 **Problem.** Moving the real particles in push 1 would start push 2 from the
 wrong place.
 **Fix.** ``updateAndDepositDomain_`` pushes a copy in ``tmp_particles_``
-(:src:`src/core/numerics/ion_updater/ion_updater.hpp#L184-L236`); its memory is
-released at regrid (``onRegrid``, :src:`src/amr/solvers/solver_ppc.hpp#L115-L119`).
+(:src:`src/core/numerics/ion_updater/ion_updater.hpp#L198-L244`); its memory is
+released at regrid (``onRegrid``, :src:`src/amr/solvers/solver_ppc.hpp#L122-L126`).
 
 Every particle gets both half pushes
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -104,19 +130,20 @@ Particles change patch only in push 2
 **Problem.** Exchanging particles in push 1, whose particles are thrown away,
 would waste communication.
 **Fix.** The grab and the single-owner clean-up run only in mode ``all``
-(:src:`src/amr/solvers/solver_ppc.hpp#L635-L658`); moments are exchanged after
+(:src:`src/amr/solvers/solver_ppc.hpp#L647-L652`); moments are exchanged after
 both pushes.
 
 Level ghost entrants of push 1
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Copies of level ghost particles entering the domain in push 1 are deposited,
-not kept (comment at :src:`src/core/numerics/ion_updater/ion_updater.hpp#L223-L231`).
+not kept (comment at :src:`src/core/numerics/ion_updater/ion_updater.hpp#L237-L239`).
 
 Go deeper
 ---------
 
-* :doc:`/dev/moments` · :doc:`/dev/grabbing_particles` · :doc:`/dev/level_ghost_particles`
+* :doc:`/dev/moments` · :doc:`/dev/grabbing_particles` · :doc:`/dev/level_ghost_particles` ·
+  :doc:`/theory/collisions`
 
 Related
 -------
