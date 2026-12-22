@@ -15,6 +15,7 @@
 #include "amr/data/field/coarsening/moments_coarsener.hpp"
 #include "amr/types/amr_types.hpp"
 #include "amr/messengers/messenger_info.hpp"
+#include "amr/physical_models/models.hpp"
 #include "amr/resources_manager/amr_utils.hpp"
 #include "amr/messengers/hybrid_messenger_info.hpp"
 #include "amr/messengers/hybrid_messenger_strategy.hpp"
@@ -42,8 +43,6 @@
 #include <string>
 #include <vector>
 #include <utility>
-#include <iomanip>
-#include <iostream>
 
 
 
@@ -394,9 +393,11 @@ namespace amr
 
             domainGhostPartRefiners_.fill(level.getLevelNumber(), fillTime);
 
-            for (auto patch : resourcesManager_->enumerate(level, ions))
-                for (auto& pop : ions)
-                    pop.patchGhostParticles().clear();
+            amr::onLevel(amr::make_level_accessor<GridLayoutT>(level, *resourcesManager_, ions),
+                         [&](auto& view) {
+                             for (auto& pop : std::get<0>(view.args))
+                                 pop.patchGhostParticles().clear();
+                         });
         }
 
 
@@ -434,38 +435,35 @@ namespace amr
         {
             PHARE_LOG_SCOPE(1, "HybridHybridMessengerStrategy::fillIonPopMomentGhosts");
 
+            if (level.getLevelNumber() == 0) // no levelGhost on root level
+                return;
+
             auto alpha = timeInterpCoef_(afterPushTime, level.getLevelNumber());
-            if (level.getLevelNumber() > 0 and (alpha < 0 or alpha > 1))
-            {
-                std::cout << std::setprecision(12) << alpha << "\n";
+            if (alpha < 0 or alpha > 1)
                 throw std::runtime_error("ion moment ghost time interp coef invalid : alpha: "
-                                         + std::to_string(alpha) + " beforePushTime "
-                                         + std::to_string(afterPushTime) + " on level "
-                                         + std::to_string(level.getLevelNumber()));
-            }
-            for (auto const& patch : level)
-            {
-                auto dataOnPatch = resourcesManager_->setOnPatch(*patch, ions);
-                auto layout      = layoutFromPatch<GridLayoutT>(*patch);
+                                         + core::to_string_with_precision(alpha, 12)
+                                         + " beforePushTime " + std::to_string(afterPushTime)
+                                         + " on level " + std::to_string(level.getLevelNumber()));
 
-                for (auto& pop : ions)
-                {
-                    auto& particleDensity = pop.particleDensity();
-                    auto& flux            = pop.flux();
+            auto const per_pop = [&](auto& pop, auto const& layout, auto const& ownership) {
+                auto& particleDensity = pop.particleDensity();
+                auto& flux            = pop.flux();
 
-                    if (level.getLevelNumber() > 0) // no levelGhost on root level
-                    {
-                        // levelGhostParticlesOld and New, those this patch owns, with (1-alpha)
-                        // and alpha coefs, respectively
-                        auto const& ownership = levelGhostOwnership_.at(level.getLevelNumber())
-                                                    .at(patch->getGlobalId());
-                        core::depositOwned(interpolate_, pop.levelGhostParticlesOld(),
-                                           particleDensity, flux, layout, ownership, 1. - alpha);
-                        core::depositOwned(interpolate_, pop.levelGhostParticlesNew(),
-                                           particleDensity, flux, layout, ownership, alpha);
-                    }
-                }
-            }
+                // levelGhostParticlesOld and New, those this patch owns, with (1-alpha) and alpha
+                // coefs, respectively
+                core::depositOwned(interpolate_, pop.levelGhostParticlesOld(), particleDensity,
+                                   flux, layout, ownership, 1. - alpha);
+                core::depositOwned(interpolate_, pop.levelGhostParticlesNew(), particleDensity,
+                                   flux, layout, ownership, alpha);
+            };
+
+            auto const& ownerships = levelGhostOwnership_.at(level.getLevelNumber());
+            amr::onLevel(amr::make_level_accessor<GridLayoutT>(level, *resourcesManager_, ions),
+                         [&](auto& view) {
+                             auto const& ownership = ownerships.at(view.globalId());
+                             for (auto& pop : std::get<0>(view.args))
+                                 per_pop(pop, view.layout, ownership);
+                         });
         }
 
 
@@ -474,12 +472,12 @@ namespace amr
         void depositLevelGhostParticlesOld(IonsT& ions, level_t& level) override
         {
             auto const& ownership = levelGhostOwnership_.at(level.getLevelNumber());
-            for (auto& patch : resourcesManager_->enumerate(level, ions))
-            {
-                auto const layout = layoutFromPatch<GridLayoutT>(*patch);
-                core::depositParticles(ions, layout, interpolate_,
-                                       core::LevelGhostDeposit{ownership.at(patch->getGlobalId())});
-            }
+            amr::onLevel(amr::make_level_accessor<GridLayoutT>(level, *resourcesManager_, ions),
+                         [&](auto& view) {
+                             core::depositParticles(
+                                 std::get<0>(view.args), view.layout, interpolate_,
+                                 core::LevelGhostDeposit{ownership.at(view.globalId())});
+                         });
         }
 
 
@@ -534,22 +532,21 @@ namespace amr
 
             PHARE_LOG_SCOPE(3, "HybridHybridMessengerStrategy::lastStep");
 
-            auto& hybridModel = static_cast<HybridModel&>(model);
-            for (auto& patch : level)
-            {
-                auto& ions       = hybridModel.state.ions;
-                auto dataOnPatch = resourcesManager_->setOnPatch(*patch, ions);
-                for (auto& pop : ions)
-                {
-                    auto& levelGhostParticlesOld = pop.levelGhostParticlesOld();
-                    auto& levelGhostParticlesNew = pop.levelGhostParticlesNew();
-                    auto& levelGhostParticles    = pop.levelGhostParticles();
+            amr::onLevel(
+                amr::make_level_accessor<GridLayoutT>(level, *resourcesManager_,
+                                                      static_cast<HybridModel&>(model).state.ions),
+                [&](auto& view) {
+                    for (auto& pop : std::get<0>(view.args))
+                    {
+                        auto& levelGhostParticlesOld = pop.levelGhostParticlesOld();
+                        auto& levelGhostParticlesNew = pop.levelGhostParticlesNew();
+                        auto& levelGhostParticles    = pop.levelGhostParticles();
 
-                    std::swap(levelGhostParticlesNew, levelGhostParticlesOld);
-                    levelGhostParticlesNew.clear();
-                    levelGhostParticles = levelGhostParticlesOld;
-                }
-            }
+                        std::swap(levelGhostParticlesNew, levelGhostParticlesOld);
+                        levelGhostParticlesNew.clear();
+                        levelGhostParticles = levelGhostParticlesOld;
+                    }
+                });
         }
 
 
@@ -569,19 +566,16 @@ namespace amr
         {
             PHARE_LOG_SCOPE(3, "HybridHybridMessengerStrategy::prepareStep");
 
-            auto& hybridModel = static_cast<HybridModel&>(model);
-            for (auto& patch : level)
-            {
-                auto dataOnPatch = resourcesManager_->setOnPatch(
-                    *patch, hybridModel.state.electromag, hybridModel.state.J,
-                    hybridModel.state.ions, Bold_, Eold_);
+            auto& state = static_cast<HybridModel&>(model).state;
+            amr::onLevel(amr::make_level_accessor<GridLayoutT>(level, *resourcesManager_,
+                                                               state.electromag, Bold_, Eold_),
+                         [&](auto& view) {
+                             auto& [electromag, Bold, Eold] = view.args;
+                             view.setTime(currentTime, Bold, Eold);
 
-                resourcesManager_->setTime(Bold_, *patch, currentTime);
-                resourcesManager_->setTime(Eold_, *patch, currentTime);
-
-                Bold_.copyData(hybridModel.state.electromag.B);
-                Eold_.copyData(hybridModel.state.electromag.E);
-            }
+                             Bold.copyData(electromag.B);
+                             Eold.copyData(electromag.E);
+                         });
         }
 
 
@@ -949,19 +943,18 @@ namespace amr
 
         void copyLevelGhostOldToPushable_(level_t& level, IPhysicalModel& model)
         {
-            auto& hybridModel = static_cast<HybridModel&>(model);
-            for (auto& patch : level)
-            {
-                auto& ions       = hybridModel.state.ions;
-                auto dataOnPatch = resourcesManager_->setOnPatch(*patch, ions);
-                for (auto& pop : ions)
-                {
-                    auto& levelGhostParticlesOld = pop.levelGhostParticlesOld();
-                    auto& levelGhostParticles    = pop.levelGhostParticles();
+            amr::onLevel(
+                amr::make_level_accessor<GridLayoutT>(level, *resourcesManager_,
+                                                      static_cast<HybridModel&>(model).state.ions),
+                [&](auto& view) {
+                    for (auto& pop : std::get<0>(view.args))
+                    {
+                        auto& levelGhostParticlesOld = pop.levelGhostParticlesOld();
+                        auto& levelGhostParticles    = pop.levelGhostParticles();
 
-                    levelGhostParticles = levelGhostParticlesOld;
-                }
-            }
+                        levelGhostParticles = levelGhostParticlesOld;
+                    }
+                });
         }
 
 
@@ -1011,15 +1004,20 @@ namespace amr
 
         void setNaNsOnFieldGhosts(FieldT& field, level_t const& level)
         {
-            for ([[maybe_unused]] auto& patch : resourcesManager_->enumerate(level, field))
-                setNaNsOnFieldGhosts(field);
+            amr::onLevel(amr::make_level_accessor<GridLayoutT>(level, *resourcesManager_, field),
+                         [&](auto& view) {
+                             auto& [field_v] = view.args;
+                             setNaNsOnFieldGhosts(field_v);
+                         });
         }
 
         void setNaNsOnVecfieldGhosts(VecFieldT& vf, level_t const& level)
         {
-            for ([[maybe_unused]] auto& patch : resourcesManager_->enumerate(level, vf))
-                for (auto& field : vf)
-                    setNaNsOnFieldGhosts(field);
+            amr::onLevel(amr::make_level_accessor<GridLayoutT>(level, *resourcesManager_, vf),
+                         [&](auto& view) {
+                             for (auto& field : std::get<0>(view.args))
+                                 setNaNsOnFieldGhosts(field);
+                         });
         }
 
         VecFieldT Bold_{stratName + "_Bold", core::HybridQuantity::Vector::B};
