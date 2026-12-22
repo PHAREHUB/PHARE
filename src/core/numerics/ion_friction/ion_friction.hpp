@@ -27,14 +27,14 @@ namespace PHARE::core
  *
  * with n_e = sum_k q_k n_k the charge density, Ve = (sum_k q_k F_k - J) / n_e the electron
  * velocity and V_s = F_s / n_s the bulk velocity of s. Over all ions it sums to - n_e (eta J + D),
- * the reaction of the friction in Ohm's law, D = eta G (IonDrift below). So the field pushing the
+ * the reaction of the friction in Ohm's law, D = eta Q (IonDrift below). So the field pushing the
  * ions of s, E_s = E + F_s / q_s, is split in two:
  *
- *     E_s = [E - eta (J + G)]  +  K_s,     K_s = eta (J + G) + F_s / q_s.
+ *     E_s = [E - eta (J + Q)]  +  K_s,     K_s = eta (J + Q) + F_s / q_s.
  *             yeeField              populationField
  *
  * - yeeField, on the E points, is the same for all the ions: it removes what Ohm's law added. With
- *   one population it is all there is: G = 0, K = 0, E_s = E - eta J.
+ *   one population it is all there is: Q = 0, K = 0, E_s = E - eta J.
  * - K_s only exchanges momentum between the populations: sum_s q_s n_s K_s = 0 on every moment
  *   node. It stays on these nodes, and the particles gather it with the weights of their deposit
  *   (PushFields), so the kicks of all the particles cancel too. Projected on the E points, where
@@ -63,8 +63,8 @@ namespace PHARE::core
  *
  * Time centering. The ions are pushed twice per step (doc/source/numerics/
  * hybrid_time_integration.rst): a trial push from the time-n moments, then the real push from
- * the time-n particles with the predicted n+1 moments. E average holds the mean of eta (J + G)
- * at n and at n+1, so G and K are centered the same way: the trial push (FrictionPush::trial)
+ * the time-n particles with the predicted n+1 moments. E average holds the mean of eta (J + Q)
+ * at n and at n+1, so Q and K are centered the same way: the trial push (FrictionPush::trial)
  * keeps those of the time-n moments, the real push (FrictionPush::real) uses the average of these
  * and of those of the predicted moments. Pushing the real particles with the predicted terms alone
  * would make the friction first order in time.
@@ -87,19 +87,19 @@ inline void setFrictionTerm(double& held, double const value, FrictionPush const
 /* Ion moments of the friction, on every moment node: no layout, no eta, no state.
  *
  *     S = sum_k q_k^2 n_k,     w = n_e / S  (0 where S = 0, no ion),
- *     G = w sum_s q_s^2 F_s - sum_k q_k F_k,
+ *     Q = w sum_s q_s^2 F_s - sum_k q_k F_k,
  *
- * eta G = D is the differential drift term of Ohm's law, D = (m_e / e) sum_s nu_es (V_s - U): the
+ * eta Q = D is the differential drift term of Ohm's law, D = (m_e / e) sum_s nu_es (V_s - U): the
  * friction of the electrons on the drift of each population relative to the mean ion velocity
  * U = sum_k q_k F_k / n_e (eta J is the friction on U itself). D = 0 with one population or when
- * all charges are equal (hasMixedCharges): the electrons compute G only otherwise (electrons.hpp),
- * Ohm adds eta G projected on the E points (ohm.hpp).
+ * all charges are equal (hasMixedCharges): the electrons compute Q only otherwise (electrons.hpp),
+ * Ohm adds eta Q projected on the E points (ohm.hpp).
  */
 struct IonDrift
 {
-    // Exact comparison on purpose: this only skips computing G, which is exactly 0 when all
+    // Exact comparison on purpose: this only skips computing Q, which is exactly 0 when all
     // charges are equal (they are read from the input, so equal charges are the same double).
-    // Charges that differ, even slightly, give a non-zero G that must be computed: a tolerance
+    // Charges that differ, even slightly, give a non-zero Q that must be computed: a tolerance
     // would drop it.
     template<typename Ions>
     NO_DISCARD static bool hasMixedCharges(Ions const& ions)
@@ -139,7 +139,7 @@ struct IonDrift
         return S > 0 ? chargeDensityAt(ions, i) / S : 0.;
     }
 
-    // G of the component c on the node i, w = weightAt(ions, i)
+    // Q of the component c on the node i, w = weightAt(ions, i)
     template<typename Ions>
     NO_DISCARD static double driftAt(Ions const& ions, double const w, Component const c,
                                      std::size_t const i)
@@ -150,15 +150,15 @@ struct IonDrift
         return w * Q2 - chargeFluxAt(ions, c, i);
     }
 
-    // G on every node
+    // Q on every node
     template<typename Ions, typename VecField>
-    static void drift(Ions const& ions, VecField& G, FrictionPush const push = FrictionPush::trial)
+    static void drift(Ions const& ions, VecField& Q, FrictionPush const push = FrictionPush::trial)
     {
         for (std::size_t i = 0; i < ions.chargeDensity().size(); ++i)
         {
             auto const w = weightAt(ions, i);
             for (auto const c : {Component::X, Component::Y, Component::Z})
-                setFrictionTerm(G(c).data()[i], driftAt(ions, w, c, i), push);
+                setFrictionTerm(Q(c).data()[i], driftAt(ions, w, c, i), push);
         }
     }
 };
@@ -219,14 +219,14 @@ public:
             });
     }
 
-    // Es = E - eta (J + G), G projected from the moment nodes as Ohm's law does
+    // Es = E - eta (J + Q), Q projected from the moment nodes as Ohm's law does
     template<typename VecField>
-    void yeeField(VecField const& J, VecField const& G, VecField const& E, VecField& Es) const
+    void yeeField(VecField const& J, VecField const& Q, VecField const& E, VecField& Es) const
     {
         yeeField(J, E, Es);
-        removeDrift_<Component::X, Scalar::Vx, Scalar::Ex>(G, Es);
-        removeDrift_<Component::Y, Scalar::Vy, Scalar::Ey>(G, Es);
-        removeDrift_<Component::Z, Scalar::Vz, Scalar::Ez>(G, Es);
+        removeDrift_<Component::X, Scalar::Vx, Scalar::Ex>(Q, Es);
+        removeDrift_<Component::Y, Scalar::Vy, Scalar::Ey>(Q, Es);
+        removeDrift_<Component::Z, Scalar::Vz, Scalar::Ez>(Q, Es);
     }
 
 
@@ -256,20 +256,20 @@ private:
 
 
     template<auto component, auto vQty, auto eQty, typename VecField>
-    void removeDrift_(VecField const& G, VecField& Es) const
+    void removeDrift_(VecField const& Q, VecField& Es) const
     {
         auto& Esc        = Es(component);
         auto const inner = shrink(layout_.ghostBoxFor(Esc), 1); // the projection reads neighbours
 
         layout_.evalOnGhostBox(Esc, [&](auto const&... ijk) {
             Esc(ijk...) -= etaAt_(Esc, ijk...)
-                           * GridLayout::template project<vQty, eQty>(G(component),
+                           * GridLayout::template project<vQty, eQty>(Q(component),
                                                                       clamped_(inner, ijk...));
         });
     }
 
 
-    /* K = eta (J + G + F_s / (eta q_s)) = eta [ (1 - q w) J + G - q w (n_e V_s - sum_k q_k F_k) ],
+    /* K = eta (J + Q + F_s / (eta q_s)) = eta [ (1 - q w) J + Q - q w (n_e V_s - sum_k q_k F_k) ],
      * F_s the force on one ion. The J part is zero when the charges are equal (q w = 1)
      */
     template<auto component, auto jQty, auto vQty, typename Pop, typename Ions, typename VecField>

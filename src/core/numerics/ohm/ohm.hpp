@@ -92,13 +92,13 @@ public:
         run_(n, Ve, pressureTerm, B, J, static_cast<VecField const*>(nullptr), Enew);
     }
 
-    // same, with the differential drift term D = eta G of the ion populations (IonDrift in
-    // ion_friction.hpp): G on the moment nodes, nullptr when the charges are all equal (D = 0)
+    // same, with the differential drift term D = eta Q of the ion populations (IonDrift in
+    // ion_friction.hpp): Q on the moment nodes, nullptr when the charges are all equal (D = 0)
     template<typename VecField, typename Field>
     void operator()(Field const& n, VecField const& Ve, VecField const& pressureTerm,
-                    VecField const& B, VecField const& J, VecField const* G, VecField& Enew)
+                    VecField const& B, VecField const& J, VecField const* Q, VecField& Enew)
     {
-        run_(n, Ve, pressureTerm, B, J, G, Enew);
+        run_(n, Ve, pressureTerm, B, J, Q, Enew);
     }
 
 private:
@@ -106,7 +106,7 @@ private:
 
     template<typename VecField, typename Field>
     void run_(Field const& n, VecField const& Ve, VecField const& pressureTerm, VecField const& B,
-              VecField const& J, VecField const* G, VecField& Enew)
+              VecField const& J, VecField const* Q, VecField& Enew)
     {
         for (auto const c : {Component::X, Component::Y, Component::Z})
             if (layout_.centering(pressureTerm(c)) != layout_.centering(Enew(c)))
@@ -115,18 +115,18 @@ private:
         // lift the resistive / hyper-resistive runtime flags into compile-time tags: the per-cell
         // E_Eq_ branches only via if constexpr, skipping the projection / laplacian when eta or
         // nu is zero without ever testing the flags inside the evalOnBox loop.
-        // D = eta G is a friction: there is none without resistivity
-        Constexprifier{isResistive, isHyperResistive, isResistive and G != nullptr}(
+        // D = eta Q is a friction: there is none without resistivity
+        Constexprifier{isResistive, isHyperResistive, isResistive and Q != nullptr}(
             [&]<bool withResistivity, bool withHyperResistivity, bool withDrift>() {
                 solve_<withResistivity, withHyperResistivity, withDrift>(n, Ve, pressureTerm, B, J,
-                                                                         G, Enew);
+                                                                         Q, Enew);
             });
     }
 
     template<bool withResistivity, bool withHyperResistivity, bool withDrift, typename VecField,
              typename Field>
     void solve_(Field const& n, VecField const& Ve, VecField const& pressureTerm, VecField const& B,
-                VecField const& J, VecField const* G, VecField& Enew) const
+                VecField const& J, VecField const* Q, VecField& Enew) const
     {
         using Pack = OhmPack<VecField, Field>;
 
@@ -134,15 +134,15 @@ private:
 
         layout_.evalOnBox(Exnew, [&](auto&... args) {
             this->template E_Eq_<Component::X, withResistivity, withHyperResistivity, withDrift>(
-                Pack{Enew, n, Ve, B, J, G}, pressureTerm(Component::X), args...);
+                Pack{Enew, n, Ve, B, J, Q}, pressureTerm(Component::X), args...);
         });
         layout_.evalOnBox(Eynew, [&](auto&... args) {
             this->template E_Eq_<Component::Y, withResistivity, withHyperResistivity, withDrift>(
-                Pack{Enew, n, Ve, B, J, G}, pressureTerm(Component::Y), args...);
+                Pack{Enew, n, Ve, B, J, Q}, pressureTerm(Component::Y), args...);
         });
         layout_.evalOnBox(Eznew, [&](auto&... args) {
             this->template E_Eq_<Component::Z, withResistivity, withHyperResistivity, withDrift>(
-                Pack{Enew, n, Ve, B, J, G}, pressureTerm(Component::Z), args...);
+                Pack{Enew, n, Ve, B, J, Q}, pressureTerm(Component::Z), args...);
         });
     }
 
@@ -152,7 +152,7 @@ private:
         VecField& Exyz;
         Field const& n;
         VecField const &Ve, &B, &J;
-        VecField const* G; // differential drift, read only when withDrift
+        VecField const* Q; // differential drift, read only when withDrift
     };
 
 
@@ -160,7 +160,7 @@ private:
              typename OhmPack, typename PressureTerm, typename... IDXs>
     void E_Eq_(OhmPack&& pack, PressureTerm const& pressureTerm, IDXs const&... ijk) const
     {
-        auto const& [E, n, Ve, B, J, G] = pack;
+        auto const& [E, n, Ve, B, J, Q] = pack;
         auto& Exyz                      = E(Tag);
 
         static_assert(Components::check<Tag>());
@@ -170,7 +170,7 @@ private:
         if constexpr (withResistivity)
             E_ += resistive_<Tag>(J, {ijk...});
         if constexpr (withDrift)
-            E_ += drift_<Tag>(*G, {ijk...});
+            E_ += drift_<Tag>(*Q, {ijk...});
         if constexpr (withHyperResistivity)
             E_ += hyperresistive_<Tag>(J, B, n, {ijk...});
 
@@ -266,18 +266,18 @@ private:
         }
     }
 
-    // D = eta G, G (moment nodes) projected on the E point
+    // D = eta Q, Q (moment nodes) projected on the E point
     template<auto component, typename VecField>
-    auto drift_(VecField const& G, MeshIndex<VecField::dimension> index) const
+    auto drift_(VecField const& Q, MeshIndex<VecField::dimension> index) const
     {
-        auto const& Gc = G(component);
+        auto const& Qc = Q(component);
 
         if constexpr (component == Component::X)
-            return eta * GridLayout::template project<Scalar::Vx, Scalar::Ex>(Gc, index);
+            return eta * GridLayout::template project<Scalar::Vx, Scalar::Ex>(Qc, index);
         if constexpr (component == Component::Y)
-            return eta * GridLayout::template project<Scalar::Vy, Scalar::Ey>(Gc, index);
+            return eta * GridLayout::template project<Scalar::Vy, Scalar::Ey>(Qc, index);
         if constexpr (component == Component::Z)
-            return eta * GridLayout::template project<Scalar::Vz, Scalar::Ez>(Gc, index);
+            return eta * GridLayout::template project<Scalar::Vz, Scalar::Ez>(Qc, index);
     }
 
     template<auto component, typename VecField, typename Field>

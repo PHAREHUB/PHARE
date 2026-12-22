@@ -749,8 +749,8 @@ TYPED_TEST(TwoPopulationElectronsTest, ThatElectronVelocityIsChargeWeighted)
 
 
 
-// charges 1 and 2: update() fills G of Ohm's differential drift term D = eta G,
-// G = (n_e / S) sum_s q_s^2 F_s - sum_s q_s F_s, S = sum_s q_s^2 n_s, n_e = sum_s q_s n_s
+// charges 1 and 2: update() fills Q of Ohm's differential drift term D = eta Q,
+// Q = (n_e / S) sum_s q_s^2 F_s - sum_s q_s F_s, S = sum_s q_s^2 n_s, n_e = sum_s q_s n_s
 TYPED_TEST(TwoPopulationElectronsTest, ThatDriftTermIsComputedWithMixedCharges)
 {
     auto& ions      = this->ions;

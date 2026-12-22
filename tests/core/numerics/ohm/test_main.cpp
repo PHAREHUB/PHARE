@@ -558,10 +558,10 @@ TYPED_TEST(OhmTest, ThatElectricFieldIsThePressureTermWhenNothingElseActs)
 }
 
 
-// differential drift D = eta G: Ohm with G gives the E of Ohm without G plus eta G at each E
-// point. G is linear in space, so its projection on the E points is exact. Without
+// differential drift D = eta Q: Ohm with Q gives the E of Ohm without Q plus eta Q at each E
+// point. Q is linear in space, so its projection on the E points is exact. Without
 // resistivity there is no D.
-TYPED_TEST(OhmTest, ThatDriftTermAddsEtaG)
+TYPED_TEST(OhmTest, ThatDriftTermAddsEtaQ)
 {
     using Ohm_t           = TestFixture::Ohm_t;
     constexpr auto dim    = TestFixture::dim;
@@ -570,21 +570,21 @@ TYPED_TEST(OhmTest, ThatDriftTermAddsEtaG)
     auto const at         = [&](auto const& field, auto const&... ijk) {
         return layout.fieldNodeCoordinates(field, layout.localToAMR(Point{ijk...}.as_signed()));
     };
-    auto const Gof = [](Component const c, auto const& x) {
+    auto const Qof = [](Component const c, auto const& x) {
         auto v = 0.3 + 0.1 * static_cast<double>(c);
         for (std::size_t d = 0; d < dim; ++d)
             v += 0.05 * static_cast<double>(d + 1 + static_cast<std::size_t>(c)) * x[d];
         return v;
     };
 
-    UsableVecField<dim> G{"G", layout, HybridQuantity::Vector::V};
+    UsableVecField<dim> Q{"Q", layout, HybridQuantity::Vector::V};
     UsableVecField<dim> Eref{"Eref", layout, HybridQuantity::Vector::E};
     for (auto const c : components)
-        layout.evalOnGhostBox(G(c),
-                              [&](auto const&... ijk) { G(c)(ijk...) = Gof(c, at(G(c), ijk...)); });
+        layout.evalOnGhostBox(Q(c),
+                              [&](auto const&... ijk) { Q(c)(ijk...) = Qof(c, at(Q(c), ijk...)); });
 
     Ohm_t{this->ohm_info, layout}(this->n, this->V, this->pressureTerm, this->B, this->J, Eref);
-    Ohm_t{this->ohm_info, layout}(this->n, this->V, this->pressureTerm, this->B, this->J, &G,
+    Ohm_t{this->ohm_info, layout}(this->n, this->V, this->pressureTerm, this->B, this->J, &Q,
                                   this->Enew);
 
     auto const eta = this->ohm_info.eta;
@@ -593,7 +593,7 @@ TYPED_TEST(OhmTest, ThatDriftTermAddsEtaG)
     {
         auto& Ec = this->Enew(c);
         layout.evalOnBox(Ec, [&](auto const&... ijk) {
-            auto const expected = Eref(c)(ijk...) + eta * Gof(c, at(Ec, ijk...));
+            auto const expected = Eref(c)(ijk...) + eta * Qof(c, at(Ec, ijk...));
             EXPECT_NEAR(Ec(ijk...), expected, 1e-10 * (1. + std::abs(expected)));
         });
     }
@@ -605,7 +605,7 @@ TYPED_TEST(OhmTest, ThatDriftTermAddsEtaG)
         return OhmInfo::FROM(dict);
     }();
     Ohm_t{ideal, layout}(this->n, this->V, this->pressureTerm, this->B, this->J, Eref);
-    Ohm_t{ideal, layout}(this->n, this->V, this->pressureTerm, this->B, this->J, &G, this->Enew);
+    Ohm_t{ideal, layout}(this->n, this->V, this->pressureTerm, this->B, this->J, &Q, this->Enew);
     for (auto const c : components)
         layout.evalOnBox(this->Enew(c), [&](auto const&... ijk) {
             EXPECT_EQ(this->Enew(c)(ijk...), Eref(c)(ijk...));

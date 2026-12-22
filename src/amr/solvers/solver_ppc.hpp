@@ -71,29 +71,29 @@ private:
     Electromag electromagIons_{"EMIons"};
     VecFieldT Javg_{this->name() + "_Javg", core::HybridQuantity::Vector::J};
 
-    // the friction terms G and K of each population on the moment nodes (keepsFrictionTerms_),
+    // the friction terms Q and K of each population on the moment nodes (keepsFrictionTerms_),
     // kept from the trial push and averaged with the predicted ones for the real push
     // (core::FrictionPush)
     struct FrictionTerms
     {
-        VecFieldT G;
+        VecFieldT Q;
         std::vector<VecFieldT> K; // one per population, never resized once registered
 
         NO_DISCARD bool isUsable() const
         {
-            return G.isUsable() and core::all(K, [](auto const& k) { return k.isUsable(); });
+            return Q.isUsable() and core::all(K, [](auto const& k) { return k.isUsable(); });
         }
         NO_DISCARD bool isSettable() const
         {
-            return G.isSettable() and core::all(K, [](auto const& k) { return k.isSettable(); });
+            return Q.isSettable() and core::all(K, [](auto const& k) { return k.isSettable(); });
         }
         // const too: allocate() is const (as Electromag)
-        NO_DISCARD auto getCompileTimeResourcesViewList() { return std::forward_as_tuple(G); }
-        NO_DISCARD auto getCompileTimeResourcesViewList() const { return std::forward_as_tuple(G); }
+        NO_DISCARD auto getCompileTimeResourcesViewList() { return std::forward_as_tuple(Q); }
+        NO_DISCARD auto getCompileTimeResourcesViewList() const { return std::forward_as_tuple(Q); }
         NO_DISCARD auto& getRunTimeResourcesViewList() { return K; }
         NO_DISCARD auto const& getRunTimeResourcesViewList() const { return K; }
     };
-    FrictionTerms frictionTerms_{{this->name() + "_frictionG", core::HybridQuantity::Vector::V},
+    FrictionTerms frictionTerms_{{this->name() + "_frictionQ", core::HybridQuantity::Vector::V},
                                  {}};
     std::unordered_map<std::size_t, double> oldTime_;
 
@@ -792,15 +792,15 @@ void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, Hy
     {
         auto const& boxing  = levelBoxing.at(amr::to_string(patch->getGlobalId()));
         auto const friction = prepare(boxing.layout);
-        auto& G             = frictionTerms_.G;
+        auto& Q             = frictionTerms_.Q;
         auto& K             = frictionTerms_.K;
 
         // the terms read the moments: all are set before the updater resets them
-        core::IonDrift::drift(ions, G, push);
+        core::IonDrift::drift(ions, Q, push);
         for (std::size_t iPop = 0; auto const& pop : ions)
             friction.populationField(pop, ions, Javg_, K[iPop++], push);
 
-        friction.yeeField(Javg_, G, electromagAvg_.E, electromagIons_.E);
+        friction.yeeField(Javg_, Q, electromagAvg_.E, electromagIons_.E);
         ionUpdater_.updatePopulations(ions, electromagIons_, boxing, dt, mode, K);
     }
 }

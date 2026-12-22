@@ -46,13 +46,13 @@ public:
     NO_DISCARD bool isUsable() const
     {
         return ions_.isUsable() && J_.isUsable() && Ve_.isUsable()
-               && core::all(driftTerm_, [](auto const& G) { return G.isUsable(); });
+               && core::all(driftTerm_, [](auto const& Q) { return Q.isUsable(); });
     }
 
     NO_DISCARD bool isSettable() const
     {
         return Ve_.isSettable() && ions_.isSettable() && J_.isSettable()
-               && core::all(driftTerm_, [](auto const& G) { return G.isSettable(); });
+               && core::all(driftTerm_, [](auto const& Q) { return Q.isSettable(); });
     }
 
     NO_DISCARD auto getCompileTimeResourcesViewList() const
@@ -120,7 +120,7 @@ public:
     }
 
 
-    // G of the differential drift term D = eta G of Ohm's law (IonDrift in ion_friction.hpp),
+    // Q of the differential drift term D = eta Q of Ohm's law (IonDrift in ion_friction.hpp),
     // from the ion moments. Nothing to do when the charges are all equal (D = 0)
     void computeDriftTerm()
     {
@@ -140,7 +140,7 @@ private:
     Ions ions_;
     VecField J_;
     VecField Ve_;
-    std::vector<VecField> driftTerm_; // empty, or the G of the drift term
+    std::vector<VecField> driftTerm_; // empty, or the Q of the drift term
 };
 
 
@@ -380,7 +380,7 @@ public:
     void computePressureTerm(GridLayout const& layout) { momentModel_.computePressureTerm(layout); }
     NO_DISCARD VecField const& pressureTerm() const { return momentModel_.pressureTerm(); }
 
-    // G of the differential drift term of Ohm's law, nullptr when the charges are all equal
+    // Q of the differential drift term of Ohm's law, nullptr when the charges are all equal
     NO_DISCARD VecField const* driftTerm() const { return momentModel_.driftTerm(); }
 
 private:
