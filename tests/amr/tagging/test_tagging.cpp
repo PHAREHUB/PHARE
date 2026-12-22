@@ -991,12 +991,22 @@ TEST(DefaultStrategy, ReadsCellCentredValues)
 }
 
 template<typename Model>
+auto& magneticFieldOf(Model& model)
+{
+    if constexpr (requires { model.state.electromag; })
+        return model.state.electromag.B;
+    else
+        return model.state.B;
+}
+
+template<typename Model>
 std::pair<std::vector<int>, std::string> alternatingByTagsAndWarning()
 {
     Model model;
-    fillB(model, 0., 0., 0.);
-    fillField(model.state.electromag.B.getComponent(PHARE::core::Component::Y),
-              [](auto const& idx) { return idx[0] % 2 ? 10. : -10.; });
+    auto [Bx, By, Bz] = magneticFieldOf(model)();
+    fillField(Bx, [](auto const&) { return 0.; });
+    fillField(By, [](auto const& idx) { return idx[0] % 2 ? 10. : -10.; });
+    fillField(Bz, [](auto const&) { return 0.; });
     auto tags = sentinelTags(model);
     testing::internal::CaptureStdout();
     DefaultTaggerStrategy<Model> const strategy{quantitiesDict({{"By", 0.5}})};
@@ -1007,7 +1017,8 @@ std::pair<std::vector<int>, std::string> alternatingByTagsAndWarning()
 
 TEST(DefaultStrategy, OneDimensionalBorderDependsOnGhostWidth)
 {
-    auto const [twoGhosts, twoGhostsWarning] = alternatingByTagsAndWarning<MockHybridModel<1, 1>>();
+    static_assert(ghostWidth<MockMHDModel<1>> == 2 and ghostWidth<MockHybridModel<1, 2>> == 4);
+    auto const [twoGhosts, twoGhostsWarning] = alternatingByTagsAndWarning<MockMHDModel<1>>();
     EXPECT_EQ(twoGhosts.front(), 0);
     EXPECT_EQ(twoGhosts.back(), 0);
     EXPECT_TRUE(allEqual(std::vector<int>(twoGhosts.begin() + 1, twoGhosts.end() - 1), 1));
@@ -1392,13 +1403,15 @@ TEST(LohnerCrossDerivatives, BoundedOnRandomFields)
 
 TEST(LohnerCrossDerivatives, CrossDerivativesTagsEveryCellAtGhostWidthTwo)
 {
-    using Model = MockHybridModel<2>;
+    using Model = MockMHDModel<2>;
     static_assert(ghostWidth<Model> == 2);
     Model model;
     auto const expectTagged = [&](std::uint32_t jump, std::vector<std::uint32_t> const& tagged) {
-        fillB(model, 1., 0., 0.);
-        fillField(model.state.electromag.B.getComponent(PHARE::core::Component::Y),
+        auto [Bx, By, Bz] = model.state.B();
+        fillField(Bx, [](auto const&) { return 1.; });
+        fillField(By,
                   [&](auto const& idx) { return idx[0] >= ghostWidth<Model> + jump ? 1. : 0.; });
+        fillField(Bz, [](auto const&) { return 0.; });
         auto tags = sentinelTags(model);
         LohnerCrossDerivativesTaggerStrategy<Model>{quantitiesDict({{"B", 0.5}})}.tag(
             model, model.layout, tags.data());

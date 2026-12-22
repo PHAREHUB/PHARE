@@ -66,15 +66,20 @@ One step, four stages
    finish(fig, [a1, a2, a3, a4], gap=0.5)
 
 * Predictor 1: B^p from B^n, E^n; J from B^p; E^p from Ohm with moments at n
-  (``predictor1_``, :src:`src/amr/solvers/solver_ppc.hpp#L410-L446`).
+  (``predictor1_``, :src:`src/amr/solvers/solver_ppc.hpp#L418-L454`).
 * Average: E, B at n+½ = (n + predicted)/2; E ghosts filled at t+Δt/2
-  (``average_``, :src:`src/amr/solvers/solver_ppc.hpp#L535-L563`).
+  (``average_``, :src:`src/amr/solvers/solver_ppc.hpp#L543-L571`).
 * Push 1 / push 2: ``moveIons_`` in mode ``domain_only`` / ``all``
-  (:src:`src/amr/solvers/solver_ppc.hpp#L590-L664`).
+  (:src:`src/amr/solvers/solver_ppc.hpp#L633-L713`). With ``noise_filter``, both push with
+  :math:`F\mathbf{E}`, :math:`F\mathbf{B}`, filtered from the averages just before
+  (:ref:`dev-noise-filter`).
 * Predictor 2 uses the predicted moments; corrector uses those of push 2
-  (``predictor2_``, ``corrector_``, :src:`src/amr/solvers/solver_ppc.hpp#L449-L532`).
-* After each push: level ghost Old/New, border sums, totals (:doc:`/dev/moments`);
-  after push 2 only: neighbours grab the leavers (:doc:`/dev/grabbing_particles`).
+  (``predictor2_``, ``corrector_``, :src:`src/amr/solvers/solver_ppc.hpp#L457-L540`).
+* After each push: level ghost Old/New deposits, border sums, totals, then, on a
+  refined level, the ghosts of the charge density and E-edge ion current from the
+  coarser level (:doc:`/dev/moments`; with ``noise_filter``, also copied from the neighbour
+  patches on the root level); after push 2 only, before the totals: neighbours
+  grab the leavers (:doc:`/dev/grabbing_particles`).
 
 The tricks
 ----------
@@ -85,8 +90,8 @@ Push 1 works on copies
 **Problem.** Moving the real particles in push 1 would start push 2 from the
 wrong place.
 **Fix.** ``updateAndDepositDomain_`` pushes a copy in ``tmp_particles_``
-(:src:`src/core/numerics/ion_updater/ion_updater.hpp#L186-L238`); its memory is
-released at regrid (``onRegrid``, :src:`src/amr/solvers/solver_ppc.hpp#L115-L119`).
+(:src:`src/core/numerics/ion_updater/ion_updater.hpp#L184-L236`); its memory is
+released at regrid (``onRegrid``, :src:`src/amr/solvers/solver_ppc.hpp#L119-L123`).
 
 Every particle gets both half pushes
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -102,14 +107,14 @@ Particles change patch only in push 2
 **Problem.** Exchanging particles in push 1, whose particles are thrown away,
 would waste communication.
 **Fix.** The grab and the single-owner clean-up run only in mode ``all``
-(:src:`src/amr/solvers/solver_ppc.hpp#L635-L658`); moments are exchanged after
+(:src:`src/amr/solvers/solver_ppc.hpp#L679-L703`); moments are exchanged after
 both pushes.
 
 Level ghost entrants of push 1
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Copies of level ghost particles entering the domain in push 1 are deposited,
-not kept (comment at :src:`src/core/numerics/ion_updater/ion_updater.hpp#L225-L233`).
+not kept (comment at :src:`src/core/numerics/ion_updater/ion_updater.hpp#L223-L231`).
 
 Go deeper
 ---------

@@ -37,7 +37,7 @@ Which messenger
 
 * One object per model pair, shared by all levels using it; level 0 uses
   (its model, its model) (``registerMessengers_``,
-  :src:`src/amr/multiphysics_integrator.hpp#L1002-L1043`).
+  :src:`src/amr/multiphysics_integrator.hpp#L1055-L1096`).
 * Created once at setup by the ``Simulator`` (``registerAndSetupMessengers``,
   :src:`src/simulator/simulator.hpp#L341`).
 
@@ -70,7 +70,7 @@ patches, on every MPI :term:`rank`.
 
 * **Algorithm** (what to move): quantities, refine operator, fill pattern;
   built once at setup (``registerQuantities``,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L161-L205`).
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L168-L220`).
 * **Schedule** (who sends what to whom): an algorithm applied to a level;
   costly and collective to build; valid while its levels exist.
 * **Fill**: ``schedule->fillData(time)``, run by the messenger at each call.
@@ -84,7 +84,7 @@ The kinds of transfer
 
 ``RefinerType`` (:src:`src/amr/messengers/refiner.hpp#L21-L33`) decides how a
 schedule is built (``makeSchedule_``, :src:`src/amr/messengers/refiner.hpp#L72-L179`; the
-border sums in ``BorderSumRefiner``, :src:`src/amr/messengers/refiner.hpp#L381-L463`):
+border sums in ``BorderSumRefiner``, :src:`src/amr/messengers/refiner.hpp#L377-L475`):
 
 .. list-table::
    :header-rows: 1
@@ -95,10 +95,11 @@ border sums in ``BorderSumRefiner``, :src:`src/amr/messengers/refiner.hpp#L381-L
      - Hybrid refiners
    * - ``GhostField``
      - copy from the level, refine elsewhere (:doc:`/dev/ghost_cells`)
-     - ``magGhostsRefiners_``, ``elecGhostsRefiners_``
+     - ``magGhostsRefiners_``, ``elecGhostsRefiners_``, ``momentGhostsRefiners_``
+       (ion charge density and E-edge current, refined levels, :doc:`/dev/moments`)
    * - ``PatchGhostField``
      - copy from the level only
-     - ``chargeDensityPatchGhostsRefiners_``
+     - ``chargeDensityPatchGhostsRefiners_``, ``chargeFluxEPatchGhostsRefiners_``
    * - ``InitField``
      - refine everything from the coarser level
      - ``electricInitRefiners_``, ``momentRebalanceRefiners_``
@@ -113,14 +114,19 @@ border sums in ``BorderSumRefiner``, :src:`src/amr/messengers/refiner.hpp#L381-L
      - same-level particle exchange (:doc:`/dev/grabbing_particles`)
      - ``domainGhostPartRefiners_``
    * - ``PatchFieldBorderSum`` (``Vec``, ``Tensor``)
-     - add neighbours' values on shared ghost-box nodes (:doc:`/dev/moments`)
-     - ``popDensityBorderSumRefiners_``, ``popFluxBorderSumRefiners_``
+     - add neighbours' values on shared ghost-box nodes, in place, in one order
+       (:doc:`/dev/moments`)
+     - ``popDensityBorderSumRefiners_``, ``popFluxBorderSumRefiners_``; momentum
+       tensor for outputs in ``HybridLazyMoments`` (:doc:`/dev/output_moments`)
    * - ``PatchVecFieldBorderMax``
      - same nodes, keep the larger value
-     - ``magMaxRootRefiners_``
+     - ``magMaxRootRefiners_`` (level-0 B, once at init)
    * - ``LevelBorderField``
      - level ghosts only; unused
      - (none)
+
+With ``noise_filter``, one more same-level schedule copies the filtered E and B into patch
+ghosts (``filteredElectromagPatchGhostsSchedules``, :ref:`dev-noise-filter`).
 
 The hybrid messenger's calls during a step (``prepareStep``, ``firstStep``,
 ``fill...``, ``lastStep``, ``synchronize``, ``reflux``, ``postSynchronize``)
@@ -143,20 +149,20 @@ When schedules are built
    * - same-level
      - patch ghosts, moment sums, particle exchange
      - when level L is created; rebuilt if L was replaced
-       (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L667-L710`)
+       (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L744-L787`)
    * - inter-level
-     - B and E ghosts, level ghost particles (New), coarsening, reflux
+     - B, E and ion moment ghosts, level ghost particles (New), coarsening, reflux
      - in ``onHierarchyChanged``; rebuilt if any level 0..L was replaced
-       (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L714-L733`)
-   * - init-only
-     - filling a new level
+       (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L791-L809`)
+   * - one fill only
+     - filling a new level; sums of the output moments
      - at fill time, then dropped (``fillTransient``,
        :src:`src/amr/messengers/refiner.hpp#L193-L203`)
 
 Calls: ``registerLevel`` / ``onHierarchyChanged``
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L210-L246`),
-from ``initializeLevelData`` (:src:`src/amr/multiphysics_integrator.hpp#L351-L354`)
-and ``resetHierarchyConfiguration`` (:src:`src/amr/multiphysics_integrator.hpp#L370-L416`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L225-L261`),
+from ``initializeLevelData`` (:src:`src/amr/multiphysics_integrator.hpp#L352-L355`)
+and ``resetHierarchyConfiguration`` (:src:`src/amr/multiphysics_integrator.hpp#L418-L469`).
 
 
 The tricks
@@ -171,8 +177,8 @@ Rebuilt exactly when their levels change
 **Fix.** Each schedule set records the levels it was built on (weak
 pointers); ``onHierarchyChanged`` runs for every level and rebuilds only stale
 sets (``builtOnCurrentLevels_``,
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L736-L755`;
-:src:`src/amr/multiphysics_integrator.hpp#L400-L405`). :pr:`1419`
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L814-L833`;
+:src:`src/amr/multiphysics_integrator.hpp#L454-L458`). :pr:`1419`
 
 Level 0 ghost refiners are same-level
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -182,7 +188,7 @@ coarser level.
 
 **Fix.** On the root level they are registered as same-level schedules: copy
 plus boundary conditions
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L695-L700`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L770-L776`).
 
 Init schedules read only the coarser level
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -200,10 +206,13 @@ Ghosts after init and regrid
 **Problem.** Init/regrid schedules read coarser levels at their latest time,
 which can be ahead of a level created mid-step.
 
-**Fix (MHD only).** ``fillGhostsAtInitTime_`` / ``refillGhostsAtInitTime_``
+**Fix.** MHD: ``fillGhostsAtInitTime_`` / ``refillGhostsAtInitTime_``
 refill them with time interpolation
-(:src:`src/amr/messengers/mhd_messenger.hpp#L472-L499`). The hybrid messenger
-has no such refill; its ghosts are next filled in the first sub-step. :pr:`1494`
+(:src:`src/amr/messengers/mhd_messenger.hpp#L472-L499`). :pr:`1494`. Hybrid: only the
+ion moment ghosts Ohm reads are refilled, with a one-fill schedule, the ions stamped
+with the init time so the time interpolation uses it (``fillIonMomentGhosts``,
+:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L153-L167`); B and E ghosts
+are next filled in the first sub-step.
 
 
 Go deeper

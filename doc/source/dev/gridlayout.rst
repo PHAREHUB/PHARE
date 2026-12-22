@@ -18,8 +18,8 @@ The picture
 
 .. plot::
    :include-source: False
-   :caption: 1 · One direction, a patch of 4 cells starting at AMR cell 8, 2 ghosts
-      (interpolation order 1). Numbers above the markers: local array index; bottom row: AMR
+   :caption: 1 · One direction, a patch of 4 cells starting at AMR cell 8, 4 ghosts
+      (hybrid). Numbers next to the markers: local array index; bottom row: AMR
       cell index. 2 · ``project<Bz, Ex>`` in 2D: the Ex value at the circled edge is the
       average of the two Bz around it.
 
@@ -28,28 +28,28 @@ The picture
    fig, ax = strip(2, titles=["Local and AMR indices, primal and dual",
                               "project<Bz, Ex>(Bz, i, j) in 2D"])
    a = ax[0]
-   lo, hi, g = 8, 12, 2
+   lo, hi, g = 8, 12, 4
    for x0 in (lo - g, hi):
        a.add_patch(__import__("matplotlib").patches.Rectangle((x0, -1.5), g, 3.0, fc=C["ghost"], ec="none", zorder=0))
    a.plot([lo - g, hi + g], [0, 0], color=C["grey"], lw=1)
    for k, x in enumerate(range(lo - g, hi + g + 1)):
        ghost = x < lo or x > hi
        mark(a, "primal", x, 0.6, color=C["grey"] if ghost else C["E"])
-       text(a, x, 1.05, str(k), fs=12)
+       text(a, x, 1.05, str(k), fs=11)
    for k in range(hi - lo + 2 * g):
        x = lo - g + k + 0.5
        ghost = x < lo or x > hi
        mark(a, "dual", x, -0.5, color=C["grey"] if ghost else C["B"])
-       text(a, x, -0.95, str(k), fs=12)
+       text(a, x, -0.95, str(k), fs=11)
    for c in range(lo - g, hi + g):
-       text(a, c + 0.5, -1.35, str(c), fs=12, color=C["grey"])
+       text(a, c + 0.5, -1.35, str(c), fs=11, color=C["grey"])
    text(a, lo - g - 0.2, 0.6, "primal", ha="right", color=C["E"])
    text(a, lo - g - 0.2, -0.5, "dual", ha="right", color=C["B"])
    text(a, lo - g - 0.2, -1.35, "AMR cell", ha="right", color=C["grey"])
-   text(a, (lo + hi) / 2, 1.45, "domain", bold=True)
-   text(a, lo - g / 2, 1.45, "ghosts", color=C["ghost_edge"])
-   text(a, hi + g / 2, 1.45, "ghosts", color=C["ghost_edge"])
-   a.update_datalim([(lo - g - 2.6, 0)])
+   text(a, (lo + hi) / 2, 1.95, "domain", bold=True)
+   text(a, lo - g / 2, 1.95, "ghosts", color=C["ghost_edge"])
+   text(a, hi + g / 2, 1.95, "ghosts", color=C["ghost_edge"])
+   a.update_datalim([(lo - g - 3.4, 0)])
 
    a = ax[1]
    grid(a, (0, 0, 2, 2))
@@ -63,13 +63,13 @@ The picture
 
 * **One layout per patch**, built on demand by ``layoutFromPatch`` from the SAMRAI patch
   box, mesh size and origin (dl = 1, origin = 0 for SAMRAI's temporary patches that have no
-  geometry) (:src:`src/amr/resources_manager/amr_utils.hpp#L178-L218`).
+  geometry) (:src:`src/amr/resources_manager/amr_utils.hpp#L179-L221`).
 * **Centering table per model**, a compile-time array indexed by the quantity's enum
   (``initLayoutCentering_``, :src:`src/core/data/grid/impl/yee/gridlayout_hybrid_yee.hpp#L52-L98`).
   MHD differs: ρ, ρv, P, Etot at cell centres
   (:src:`src/core/data/grid/impl/yee/gridlayout_mhd_yee.hpp#L59-L79`).
 * **Index tables** per centering and direction: first/last domain index, last ghost index;
-  the first ghost index is 0 (:src:`src/core/data/grid/gridlayout.hpp#L1123-L1230`).
+  the first ghost index is 0 (:src:`src/core/data/grid/gridlayout.hpp#L1123-L1231`).
 * **Loop boxes**: ``evalOnBox`` (domain), ``evalOnGhostBox``, ``evalOnShrinkedGhostBox``,
   ``evalOnBiggerBox`` (:src:`src/core/data/grid/gridlayout.hpp#L964-L988`).
 * **Two index spaces**: local (array position, 0 = first ghost) and AMR (cell index on the
@@ -91,7 +91,7 @@ Same number of ghosts for primal and dual
 Dual index i is half a cell after primal index i
    **Problem.** Derivatives and averages need a fixed neighbour convention.
    **Fix.** Position :math:`i\,\Delta x` (primal), :math:`(i+\tfrac12)\Delta x` (dual), from
-   the AMR index (``fieldNodeCoordinates``, :src:`src/core/data/grid/gridlayout.hpp#L439-L465`).
+   the AMR index (``fieldNodeCoordinates``, :src:`src/core/data/grid/gridlayout.hpp#L438-L472`).
    So primal → dual uses :math:`i, i+1`; dual → primal uses :math:`i-1, i`
    (``Partial``, :src:`src/core/numerics/differential_operators.hpp#L48-L83`).
 
@@ -107,10 +107,11 @@ Averaging stencils derived from centerings
 
 Ghost width from the numerics
    **Problem.** Ghosts must cover the widest stencil and whole coarse cells (ratio 2).
-   **Fix.** Hybrid: 2, 4, 4 for interpolation order 1, 2, 3
-   (:src:`src/core/models/options/hybrid_options.hpp#L24-L25`). MHD: reconstruction width
+   **Fix.** Hybrid: 4 at every interpolation order, the larger need of the particle gather and
+   of the :ref:`noise filter <dev-noise-filter>`
+   (:src:`src/core/utilities/ghost_width_calculator.hpp#L36-L44`). MHD: reconstruction width
    rounded up to even, i.e. 2 (``Constant``, ``Linear``, ``WENO3``) or 4 (``WENOZ``, ``MP5``)
-   (:src:`src/core/utilities/ghost_width_calculator.hpp#L48-L67`).
+   (:src:`src/core/utilities/ghost_width_calculator.hpp#L47-L66`).
 
 Reading a field at another centering, outside solvers
    **Problem.** Diagnostics and tagging want every field at one place, without a copy.

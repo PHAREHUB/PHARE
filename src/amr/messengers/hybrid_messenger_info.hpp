@@ -40,6 +40,7 @@ namespace amr
         std::string modelMagnetic;
         std::string modelElectric;
         std::string modelIonChargeFlux;
+        std::string modelIonChargeFluxE; // ion current on the E nodes, read by Ohm (#1577)
         std::string modelIonDensity;
 
         // store names of vector fields that need to be initialized by refinement
@@ -67,6 +68,12 @@ namespace amr
         std::vector<std::string> sumBorderFields;
         std::vector<std::string> ghostMagnetic;
         std::vector<std::string> ghostElectric;
+
+        // with the noise filter, Ohm reads the ion moments on every ghost layer and the ions are
+        // pushed with filteredElectromag, whose patch ghosts are copied from the neighbours (empty
+        // without it)
+        bool filtersNoise = false;
+        std::vector<std::string> filteredElectromag;
 
         // below are the descriptions of the electric field that we use in the refluxing
         std::string refluxElectric;

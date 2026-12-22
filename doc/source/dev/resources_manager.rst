@@ -18,9 +18,9 @@ Why it exists
 * Core objects know nothing about SAMRAI, which stores data per patch (*patch data*).
 * The model state is built once, as empty *views*; the resources manager points them
   at the right patch data
-  (:src:`src/amr/resources_manager/resources_manager.hpp#L71-L113`).
+  (:src:`src/amr/resources_manager/resources_manager.hpp#L72-L114`).
 * Registered: ``Field``, ``TensorField``, ``ParticleArray`` packs
-  (:src:`src/amr/resources_manager/resources_manager.hpp#L80-L84`).
+  (:src:`src/amr/resources_manager/resources_manager.hpp#L85-L89`).
 
 The picture
 -----------
@@ -64,18 +64,18 @@ How it works
 * **Discovery.** An object lists its parts with ``getCompileTimeResourcesViewList()``
   (:src:`src/core/data/electromag/electromag.hpp#L59-L64`) or
   ``getRunTimeResourcesViewList()``
-  (:src:`src/core/data/ions/ions.hpp#L262-L272`); ``registerResources`` walks the tree
-  (:src:`src/amr/resources_manager/resources_manager.hpp#L169-L199`).
+  (:src:`src/core/data/ions/ions.hpp#L291-L300`); ``registerResources`` walks the tree
+  (:src:`src/amr/resources_manager/resources_manager.hpp#L174-L204`).
 * **Registration, once.** ``registerResource_`` builds a SAMRAI variable; the id is kept by name
-  (:src:`src/amr/resources_manager/resources_manager.hpp#L571-L588`).
+  (:src:`src/amr/resources_manager/resources_manager.hpp#L589-L606`).
 * **Allocation.** ``allocate_`` creates missing patch data
-  (:src:`src/amr/resources_manager/resources_manager.hpp#L626-L646`).
+  (:src:`src/amr/resources_manager/resources_manager.hpp#L644-L664`).
 * **Pointing.** ``setOnPatch(patch, obj...)`` calls ``obj.setBuffer(pointer)`` and
   returns a ``ResourcesGuard``
-  (:src:`src/amr/resources_manager/resources_manager.hpp#L595-L609`,
+  (:src:`src/amr/resources_manager/resources_manager.hpp#L613-L627`,
   :src:`src/amr/resources_manager/resources_guards.hpp#L27-L58`).
 * **Loops.** Prefer ``enumerate(level, obj...)``
-  (:src:`src/amr/resources_manager/resources_manager.hpp#L383-L454`; :pr:`1014`).
+  (:src:`src/amr/resources_manager/resources_manager.hpp#L401-L472`; :pr:`1014`).
 
 What the SAMRAI side holds
 --------------------------
@@ -92,9 +92,9 @@ Times and restarts
 ------------------
 
 * Each patch data carries a time
-  (:src:`src/amr/resources_manager/resources_manager.hpp#L260-L295`).
+  (:src:`src/amr/resources_manager/resources_manager.hpp#L265-L300`).
 * :term:`restart`: ``registerForRestarts`` hands every id to SAMRAI
-  (:src:`src/amr/resources_manager/resources_manager.hpp#L328-L333`).
+  (:src:`src/amr/resources_manager/resources_manager.hpp#L333-L338`).
 
 The tricks
 ----------
@@ -107,7 +107,7 @@ A guard unsets to ``nullptr``, not to the previous state
 **What the code does.** On exit, ``ResourcesGuard`` calls ``setBuffer(nullptr)``,
 not the previous state; nothing checks nesting
 (:src:`src/amr/resources_manager/resources_guards.hpp#L18-L25`,
-:src:`src/amr/resources_manager/resources_manager.hpp#L611-L622`).
+:src:`src/amr/resources_manager/resources_manager.hpp#L629-L640`).
 
 A forgotten guard is caught only in debug builds
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -115,7 +115,7 @@ A forgotten guard is caught only in debug builds
 **Problem.** A guard not kept is destroyed at once; the views are empty.
 
 **Fix.** ``setOnPatch`` is ``NO_DISCARD``
-(:src:`src/amr/resources_manager/resources_manager.hpp#L250-L256`);
+(:src:`src/amr/resources_manager/resources_manager.hpp#L255-L261`);
 ``Field::operator()`` throws only in debug builds
 (:src:`src/core/data/field/field.hpp#L74-L81`).
 
@@ -125,14 +125,14 @@ Resources are found by name
 **Problem.** Same name, same resource; an unknown name stops the run.
 
 **Fix.** Re-registering a name is ignored
-(:src:`src/amr/resources_manager/resources_manager.hpp#L579`); an empty or unknown name
-throws (:src:`src/amr/resources_manager/resources_manager.hpp#L601-L606`).
+(:src:`src/amr/resources_manager/resources_manager.hpp#L597`); an empty or unknown name
+throws (:src:`src/amr/resources_manager/resources_manager.hpp#L619-L624`).
 
 .. admonition:: Known issue
    :class: note
 
    Restarts register every resource, including temporaries (issue :issue:`664`,
-   :src:`src/amr/resources_manager/resources_manager.hpp#L349-L356`).
+   :src:`src/amr/resources_manager/resources_manager.hpp#L354-L361`).
 
 Go deeper
 ---------

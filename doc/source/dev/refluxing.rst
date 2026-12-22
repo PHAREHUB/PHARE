@@ -42,13 +42,13 @@ Three phases
   belongs to (:math:`1/\text{ratio}^2 = 1/4` with a fixed time step;
   ``substepWeight_``, :pr:`1570`)
   (hybrid: :math:`E_\text{avg}`, MHD: the step's fluxes and E)
-  (:src:`src/amr/multiphysics_integrator.hpp#L643-L649`,
-  :src:`src/amr/multiphysics_integrator.hpp#L667-L671`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L277-L298`,
+  (:src:`src/amr/multiphysics_integrator.hpp#L696-L702`,
+  :src:`src/amr/multiphysics_integrator.hpp#L720-L724`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L285-L306`,
   :src:`src/amr/solvers/solver_mhd.hpp#L312-L344`).
 * A level that has finer levels adds, once, after its own reflux, so that the
   contribution of all finer levels travels up the chain
-  (:src:`src/amr/multiphysics_integrator.hpp#L715-L723`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L768-L776`).
 
 .. claim C-rx-04
 
@@ -57,7 +57,7 @@ When it runs
 
 .. flow::
 
-   synchronize | hybrid: coarsen E, charge density, charge flux. MHD: nothing | /dev/coarsening
+   synchronize | hybrid: coarsen E, charge density, charge flux on the nodes and on the E edges. MHD: nothing | /dev/coarsening
    then
    messenger.reflux | coarsen the summed flux onto the coarse level, refill coarse patch ghosts
    then
@@ -68,7 +68,7 @@ When it runs
    postSynchronize | refill patch ghosts (hybrid)
 
 This is one pass of ``standardLevelSynchronization``, finest pair first
-(:src:`src/amr/multiphysics_integrator.hpp#L699-L730`); when the levels meet is
+(:src:`src/amr/multiphysics_integrator.hpp#L752-L783`); when the levels meet is
 on :doc:`subcycling`.
 
 .. claim C-rx-01
@@ -108,7 +108,7 @@ field redone with it.
 
 1. **Accumulate:** each fine sub-step adds ¼·:math:`E_\text{avg}`, the field
    that its corrector Faraday step used
-   (:src:`src/amr/solvers/solver_ppc.hpp#L277-L288`).
+   (:src:`src/amr/solvers/solver_ppc.hpp#L285-L296`).
 
 .. claim C-rf-06
 
@@ -117,8 +117,8 @@ field redone with it.
    :doc:`coarsening` (average of 2 fine edges along a dual direction, copy
    of the coincident fine node otherwise), then the coarse patch ghosts are
    refilled
-   (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L191-L201`,
-   :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L641-L646`).
+   (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L198-L208`,
+   :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L702-L707`).
 
 .. claim C-rx-05
 
@@ -126,21 +126,21 @@ field redone with it.
    *whole* coarse level, with :math:`B_\text{old}` its own copy of B saved at the
    start of the coarse step and :math:`\Delta t` the whole coarse step, then
    refills the B ghosts
-   (:src:`src/amr/solvers/solver_ppc.hpp#L257-L272`,
-   :src:`src/amr/solvers/solver_ppc.hpp#L309-L321`).
+   (:src:`src/amr/solvers/solver_ppc.hpp#L265-L280`,
+   :src:`src/amr/solvers/solver_ppc.hpp#L317-L329`).
 
 .. claim C-rx-06
 
 * Away from the fine level the redo gives the same B as the coarse corrector
   did: the same starting B (the predictors write another array) and the same
-  :math:`E_\text{avg}` (:src:`src/amr/solvers/solver_ppc.hpp#L389-L402`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L499-L504`).
+  :math:`E_\text{avg}` (:src:`src/amr/solvers/solver_ppc.hpp#L397-L410`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L507-L512`).
 
 .. claim C-rf-08
 
 * The coarse B is never coarsened from the fine B: B is not in any
-  synchronizer, only E, charge density and charge flux are
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L933-L945`).
+  synchronizer, only E, charge density and the charge flux (on the nodes and on the E edges) are
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1029-L1046`).
   The coarse edge E is an average of fine edges or a copy, so the change of the
   flux through a coarse face is the sum of the changes of its fine faces
   (:src:`src/amr/data/field/coarsening/electric_field_coarsener.hpp#L45-L145`).

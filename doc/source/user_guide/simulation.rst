@@ -281,6 +281,10 @@ These apply to hybrid runs (the default).
        ``"constant"`` or ``"spatial"`` (``hyper_mode`` also applies to the
        MHD ``nu``, see :doc:`mhd_inputs`).
      - ``0.0``, ``0.0001``, ``"constant"``
+   * - ``noise_filter``
+     - Filter the particle noise read by Ohm's law and by the ion push, see
+       :ref:`user-noise-filter`.
+     - ``False``
 
 Valid ``refined_particle_nbr`` values (the first of each list is the default):
 

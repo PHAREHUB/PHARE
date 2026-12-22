@@ -182,9 +182,9 @@ B.
   but with one face velocity for both sides. In 2D, :math:`E_x` and :math:`E_y` come from the
   faces of one direction only; :math:`E_z` in 2D, and all three components in 3D, average the
   weights of the faces that meet at the edge
-  (:src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L60-L72`,
-  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L73-L112`,
-  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L186-L225`).
+  (:src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L56-L113`,
+  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L115-L169`,
+  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L171-L226`).
 
 What "more diffusive" looks like
 --------------------------------

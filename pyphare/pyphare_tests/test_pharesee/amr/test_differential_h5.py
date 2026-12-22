@@ -74,54 +74,54 @@ GETTERS = {
 # the approved differences; values = upper bound of the relative difference
 APPROVED = {
     "GetB": ("hierarchy.VectorField", "amr.VectorField", "U", "f", "float64", FILE_DTYPE,
-             (105, 85), (105, 85), 1.2e-7),
+             (109, 89), (109, 89), 1.2e-7),
     "GetE": ("hierarchy.VectorField", "amr.VectorField", "U", "f", "float64", FILE_DTYPE,
-             (105, 85), (105, 85), 1.2e-7),
+             (109, 89), (109, 89), 1.2e-7),
     "GetNi": ("hierarchy.ScalarField", "amr.ScalarField", "U", "f", FILE_DTYPE, FILE_DTYPE,
-              (105, 85), (105, 85), 0.0),
+              (109, 89), (109, 89), 0.0),
     "GetMassDensity": ("hierarchy.ScalarField", "amr.ScalarField", "U", "f", FILE_DTYPE,
-                       FILE_DTYPE, (105, 85), (105, 85), 0.0),
+                       FILE_DTYPE, (109, 89), (109, 89), 0.0),
     "GetN": ("hierarchy.ScalarField", "amr.ScalarField", "U", "f", FILE_DTYPE, FILE_DTYPE,
-             (105, 85), (105, 85), 0.0),
+             (109, 89), (109, 89), 0.0),
     "GetVi": ("hierarchy.VectorField", "amr.VectorField", "U", "f", FILE_DTYPE, FILE_DTYPE,
-              (105, 85), (105, 85), 0.0),
+              (109, 89), (109, 89), 0.0),
     "GetChargeFlux": ("hierarchy.VectorField", "amr.VectorField", "U", "f", FILE_DTYPE,
-                      FILE_DTYPE, (105, 85), (105, 85), 0.0),
+                      FILE_DTYPE, (109, 89), (109, 89), 0.0),
     "GetFlux": ("hierarchy.VectorField", "amr.VectorField", "U", "f", FILE_DTYPE, FILE_DTYPE,
-                (105, 85), (105, 85), 0.0),
+                (109, 89), (109, 89), 0.0),
     # h5 default: master's Yee stencil, averaged to nodes
     "GetJ": ("hierarchy.VectorField", "amr.VectorField", "U", "f", "float64", FILE_DTYPE,
-             (105, 85), (105, 85), 1.2e-7),
+             (109, 89), (109, 89), 1.2e-7),
     # node stencil vs master's Yee stencil: a (1,2,1)/4 smoothing, tens of % on noisy data
     "GetJ(stencil=node)": ("hierarchy.VectorField", "amr.VectorField", "U", "f", "float64",
-                           FILE_DTYPE, (105, 85), (105, 85), 1.0),
+                           FILE_DTYPE, (109, 89), (109, 89), 1.0),
     # h5 default: master's code, the same per-cell object (dual/dual, no NaN ring)
     "GetDivB": ("hierarchy.ScalarField", "hierarchy.ScalarField", "U", "U", "float64",
-                "float64", (104, 84), (104, 84), 0.0),
+                "float64", (108, 88), (108, 88), 0.0),
     # explicit node stencil: the new reader's node divB (NaN at coarse-fine faces), equal to
     # master's per-cell values averaged to the nodes elsewhere
     "GetDivB(stencil=node)": ("hierarchy.ScalarField", "amr.ScalarField", "U", "f", "float64",
-                              FILE_DTYPE, (104, 84), (105, 85), 1.2e-7),
+                              FILE_DTYPE, (108, 88), (109, 89), 1.2e-7),
     # box= is not master's: with the default (Yee) stencil it asks for selection_box= or
     # stencil="node" instead of switching stencil silently
     "GetDivB(box=...)": ("raises TypeError", "raises TypeError", None, None, None, None, None,
                          None, None),
     "GetPe": ("hierarchy.ScalarField", "amr.ScalarField", "U", "f", "float64", FILE_DTYPE,
-              (105, 85), (105, 85), 1.2e-7),
+              (109, 89), (109, 89), 1.2e-7),
     # all_primal=False on the new h5 path returns master's object
     "GetB(all_primal=False)": ("hierarchy.PatchHierarchy", "hierarchy.PatchHierarchy", "U",
-                               "U", FILE_DTYPE, FILE_DTYPE, (105, 84), (105, 84), 0.0),
+                               "U", FILE_DTYPE, FILE_DTYPE, (109, 88), (109, 88), 0.0),
     # not on the new reader: master's reader serves them on the new h5 path too, with
     # master's inputs (test_run_amr.RaisesTest compares the values)
     "GetPressure": ("hierarchy.PatchHierarchy", "hierarchy.PatchHierarchy", "U", "U",
-                    "float64", "float64", (105, 85), (105, 85), None),
+                    "float64", "float64", (109, 89), (109, 89), None),
     "GetPi": ("hierarchy.PatchHierarchy", "hierarchy.PatchHierarchy", "U", "U", FILE_DTYPE,
-              FILE_DTYPE, (105, 85), (105, 85), None),
+              FILE_DTYPE, (109, 89), (109, 89), None),
     # master's tags hierarchy has no dataset on its patches in this run
     "GetTags": ("hierarchy.PatchHierarchy", "hierarchy.PatchHierarchy", "U", "U", None,
                 None, None, None, None),
     "GetRanks": ("hierarchy.ScalarField", "hierarchy.ScalarField", "U", "U", "float64",
-                 "float64", (104, 84), (104, 84), None),
+                 "float64", (108, 88), (108, 88), None),
     "GetParticles": ("raises FileNotFoundError", "raises FileNotFoundError", None, None, None, None,
                      None, None, None),
     "GetParticleCount": ("raises FileNotFoundError", "raises FileNotFoundError", None, None, None, None,

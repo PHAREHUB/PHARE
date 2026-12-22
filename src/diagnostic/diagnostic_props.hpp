@@ -57,6 +57,14 @@ void DiagnosticProperties::forward_file_attribute(std::string const& key, auto& 
 }
 
 
+// the ion momentum tensors, which the time loop does not compute: their outputs compute them when
+// written, only when all levels are at the same time (amr::HybridLazyMoments)
+NO_DISCARD inline bool isLazyFluidQuantity(DiagnosticProperties const& diagnostic)
+{
+    return diagnostic.type == "fluid" and diagnostic.quantity.ends_with("/momentum_tensor");
+}
+
+
 
 } // namespace PHARE::diagnostic
 

@@ -6,6 +6,8 @@
 
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "amr/messengers/messenger_info.hpp"
 
@@ -59,6 +61,15 @@ namespace solver
          * data
          */
         virtual void allocate(patch_t& patch, double const allocateTime) = 0;
+
+
+        /**
+         * @brief restartPatchData returns the name and patch-data id of every resource the model
+         * reads back from a restart file, so a restart can check they were all restored on the
+         * levels this model owns. The external field is left out: a restart recomputes it from
+         * the restarting script, which may declare one the file never held
+         */
+        virtual std::vector<std::pair<std::string, int>> restartPatchData() const = 0;
 
 
 

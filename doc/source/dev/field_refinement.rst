@@ -29,8 +29,10 @@ The 1D rule, on the running example
 
 The example used on the sub-cycling pages: level 0 has 8 cells of size 1, level 1
 covers coarse cells 2 to 5, so its fine cells are 4 to 11, of size 1/2. Its
-left level-ghost cells are the fine cells 2 and 3 (hybrid, interpolation order 1:
-two ghost cells, :src:`src/core/models/options/hybrid_options.hpp#L24`).
+left level-ghost cells are the fine cells 0 to 3 (hybrid: four ghost cells,
+:src:`src/core/utilities/ghost_width_calculator.hpp#L36-L44`). Only the two next
+to the level, fine cells 2 and 3, are drawn and computed below; the two others
+follow the same rule.
 
 .. plot::
    :include-source: false
@@ -89,7 +91,7 @@ coarse values each fine value is built from.
   this rule; only Bx gets the second stage (below).
 * The fine index :math:`f` belongs to coarse index :math:`\lfloor f/2 \rfloor`,
   also when :math:`f` is negative
-  (``toCoarseIndex``, :src:`src/amr/resources_manager/amr_utils.hpp#L141-L147`).
+  (``toCoarseIndex``, :src:`src/amr/resources_manager/amr_utils.hpp#L142-L148`).
 
 .. claim C-fr-01 C-fr-02 C-ex-01 C-ex-02 C-ex-04 C-ex-05
 
@@ -148,9 +150,14 @@ Who is refined, with which operator
      - none: Ampère on each level
      - none: computed from the refined B
    * - hybrid
-     - ion density and flux
+     - ion density and flux, per population
      - none: deposited from particles (:doc:`/dev/level_ghost_particles`)
      - none
+   * - hybrid
+     - total charge density, E-edge ion current
+     - domain: density summed from the populations; ion current = charge flux summed on the
+       moment nodes, then averaged to the E edges; ghost nodes: composite rule above
+     - composite rule above, in time (``fillIonMomentGhosts``, :doc:`/dev/moments`)
    * - MHD
      - :math:`\rho`, :math:`\rho \mathbf v`, :math:`E_\text{tot}`
      - composite rule (conservative variables)
@@ -173,7 +180,7 @@ Who is refined, with which operator
 * Hybrid operators: ``fieldRefineOp_`` and ``EfieldRefineOp_`` use the composite
   fill, ``BInitRefineOp_`` and ``BRefineOp_`` the magnetic one
   (``makeRefineOperators_``,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L787-L806`);
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L868-L887`);
   MHD: :src:`src/amr/messengers/mhd_messenger.hpp#L503-L524`.
 
 B is refined in two stages to keep div B = 0

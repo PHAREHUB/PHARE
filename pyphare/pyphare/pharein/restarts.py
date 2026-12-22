@@ -194,12 +194,12 @@ def is_restartable_compared_to(curr_sim, prev_sim):
     def _do(op, keys):
         for key in keys:
             curr = getattr(curr_sim, key)
-            prev = getattr(prev_sim, key)
+            prev = getattr(prev_sim, key, None)  # None: written before the option existed
             if np.any([op(curr, prev)]):
                 failed.append((key, curr, prev, op))
 
     # use negative operator for printing
-    _do(operator.ne, ["cells", "dl", "max_nbr_levels"])
+    _do(operator.ne, ["cells", "dl", "max_nbr_levels", "noise_filter"])
 
     if failed:
         print("ERROR: Simulation not restartable - variable mismatch")

@@ -3,6 +3,7 @@
 
 #include "phare_mpi.hpp" // IWYU pragma: keep
 #include "core/models/quantities/hybrid_quantities.hpp"
+#include "core/numerics/noise_filter/noise_filter.hpp"
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/utilities/algorithm.hpp"
 #include "mpi/mpi_utils.hpp"
@@ -57,6 +58,9 @@ private:
 
     Electromag electromagPred_{"EMPred"};
     Electromag electromagAvg_{"EMAvg"};
+    // with the noise filter only: F electromagAvg_, what the ions are pushed with. Faraday and the
+    // refluxing read electromagAvg_
+    Electromag electromagFiltered_{"EMFiltered"};
 
     VecFieldT Bold_{this->name() + "_Bold", core::HybridQuantity::Vector::B};
     VecFieldT fluxSumE_{this->name() + "_fluxSumE", core::HybridQuantity::Vector::E};
@@ -151,6 +155,10 @@ private:
                   double const currentTime, double const newTime);
 
 
+    Electromag& electromagFeltByIons_(level_t& level, HybridModel& model, Messenger& fromCoarser,
+                                      double const time);
+
+
     void moveIons_(level_t& level, HybridModel& model, Messenger& fromCoarser,
                    double const currentTime, double const newTime, core::UpdaterMode mode);
 
@@ -182,14 +190,6 @@ private:
         return *level;
     }
 
-    void update_electrons(auto& level, auto& model)
-    {
-        auto& rm = *model.resourcesManager;
-        for (auto& patch : rm.enumerate(level, model.state.electrons))
-            model.state.electrons.update(amr::layoutFromPatch<GridLayout>(*patch));
-    }
-
-
     using Boxing_t = core::UpdaterSelectionBoxing<IonUpdater_t, GridLayout>;
     struct LevelBoxing
     {
@@ -213,6 +213,8 @@ void SolverPPC<HybridModel, AMR_Types>::registerResources(IPhysicalModel_t& mode
     auto& hmodel = dynamic_cast<HybridModel&>(model);
     hmodel.resourcesManager->registerResources(electromagPred_);
     hmodel.resourcesManager->registerResources(electromagAvg_);
+    if (hmodel.state.electrons.filtersNoise())
+        hmodel.resourcesManager->registerResources(electromagFiltered_);
 
     hmodel.resourcesManager->registerResources(Bold_);
     hmodel.resourcesManager->registerResources(fluxSumE_);
@@ -228,6 +230,8 @@ void SolverPPC<HybridModel, AMR_Types>::allocate(IPhysicalModel_t& model, patch_
     auto& hmodel = dynamic_cast<HybridModel&>(model);
     hmodel.resourcesManager->allocate(electromagPred_, patch, allocateTime);
     hmodel.resourcesManager->allocate(electromagAvg_, patch, allocateTime);
+    if (hmodel.state.electrons.filtersNoise())
+        hmodel.resourcesManager->allocate(electromagFiltered_, patch, allocateTime);
 
     hmodel.resourcesManager->allocate(Bold_, patch, allocateTime);
     hmodel.resourcesManager->allocate(fluxSumE_, patch, allocateTime);
@@ -250,6 +254,10 @@ void SolverPPC<HybridModel, AMR_Types>::fillMessengerInfo(
     hybridInfo.ghostMagnetic.emplace_back(Bpred.name());
     hybridInfo.refluxElectric  = Eavg.name();
     hybridInfo.fluxSumElectric = fluxSumE_.name();
+
+    if (hybridInfo.filtersNoise) // set by the model, which fills the info first
+        hybridInfo.filteredElectromag
+            = {electromagFiltered_.E.name(), electromagFiltered_.B.name()};
 }
 
 
@@ -439,7 +447,7 @@ void SolverPPC<HybridModel, AMR_Types>::predictor1_(level_t& level, HybridModel&
     Ohm_t ohm{ohm_info, level, model};
     {
         PHARE_LOG_SCOPE(1, "SolverPPC::predictor1_.ohm");
-        update_electrons(level, model);
+        updateElectrons(level, model);
         ohm(electromagPred_.B, electromagPred_.E, model.state.electrons);
         setTime(electromagPred_.E);
     }
@@ -477,7 +485,7 @@ void SolverPPC<HybridModel, AMR_Types>::predictor2_(level_t& level, HybridModel&
     Ohm_t ohm{ohm_info, level, model};
     {
         PHARE_LOG_SCOPE(1, "SolverPPC::predictor2_.ohm");
-        update_electrons(level, model);
+        updateElectrons(level, model);
         ohm(electromagPred_.B, electromagPred_.E, model.state.electrons);
         setTime(electromagPred_.E);
     }
@@ -520,7 +528,7 @@ void SolverPPC<HybridModel, AMR_Types>::corrector_(level_t& level, HybridModel& 
     {
         PHARE_LOG_SCOPE(1, "SolverPPC::corrector_.ohm");
 
-        update_electrons(level, model);
+        updateElectrons(level, model);
         ohm(electromag.B, electromag.E, model.state.electrons);
         setTime(model.state.electromag.E);
     }
@@ -563,6 +571,40 @@ void SolverPPC<HybridModel, AMR_Types>::average_(level_t& level, HybridModel& mo
 }
 
 
+/* electromagAvg_, or with the noise filter F electromagAvg_, F the filter Ohm's law reads the ion
+ * moments through (NoiseFilter). Each patch filters its domain nodes, then copies those of its
+ * neighbours into its ghosts, which the particles leaving the patch read. The level ghosts, where
+ * there is nothing to copy, keep the unfiltered values refined from the coarser level.
+ */
+template<typename HybridModel, typename AMR_Types>
+SolverPPC<HybridModel, AMR_Types>::Electromag&
+SolverPPC<HybridModel, AMR_Types>::electromagFeltByIons_(level_t& level, HybridModel& model,
+                                                         Messenger& fromCoarser, double const time)
+{
+    if (not model.state.electrons.filtersNoise())
+        return electromagAvg_;
+
+    PHARE_LOG_SCOPE(1, "SolverPPC::electromagFeltByIons_");
+
+    TimeSetter setTime{level, model, time};
+    for (auto& patch :
+         model.resourcesManager->enumerate(level, electromagAvg_, electromagFiltered_))
+    {
+        electromagFiltered_.copyData(electromagAvg_);
+
+        core::NoiseFilter<GridLayout> const filter{amr::layoutFromPatch<GridLayout>(*patch)};
+        filter(electromagAvg_.E, electromagFiltered_.E);
+        filter(electromagAvg_.B, electromagFiltered_.B);
+    }
+    setTime(electromagFiltered_.B);
+    setTime(electromagFiltered_.E);
+
+    fromCoarser.copyFilteredElectromagPatchGhosts(level, time);
+
+    return electromagFiltered_;
+}
+
+
 void _debug_log_move_ions(auto& level, auto& model)
 {
     auto& rm                              = *model.resourcesManager;
@@ -598,13 +640,15 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
     auto& rm                = *model.resourcesManager;
     auto const& levelBoxing = boxing[level.getLevelNumber()].patches;
 
+    auto& electromagFeltByIons = electromagFeltByIons_(level, model, fromCoarser, newTime);
+
     auto& ions = model.state.ions;
     try
     {
         PHARE_LOG_SCOPE(1, "SolverPPC::moveIons");
         auto dt = newTime - currentTime;
-        for (auto& patch : rm.enumerate(level, ions, electromagAvg_))
-            ionUpdater_.updatePopulations(ions, electromagAvg_,
+        for (auto& patch : rm.enumerate(level, ions, electromagFeltByIons))
+            ionUpdater_.updatePopulations(ions, electromagFeltByIons,
                                           levelBoxing.at(amr::to_string(patch->getGlobalId())), dt,
                                           mode);
     }
@@ -636,7 +680,8 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
     {
         PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::fillIonGhostParticles");
 
-        // the filter below is exact only if the updater kept owned domain particles only
+        // erasing non-owned particles below is exact only if the updater kept owned domain
+        // particles only
         PHARE_DEBUG_DO({
             for (auto& patch : rm.enumerate(level, ions))
             {
@@ -658,8 +703,12 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
     }
 
     for (auto& patch : rm.enumerate(level, ions))
-        ionUpdater_.updateIons(ions);
+        ionUpdater_.updateIons(ions, amr::layoutFromPatch<GridLayout>(*patch));
 
+    {
+        PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::fillIonMomentGhosts");
+        fromCoarser.fillIonMomentGhosts(ions, level, newTime);
+    }
     // no need to update time, since it has been done before
 }
 

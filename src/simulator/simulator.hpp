@@ -636,7 +636,7 @@ double Simulator<opts>::advance()
 template<auto opts>
 void Simulator<opts>::handle_dictionary_exception(core::DictionaryException const& ex)
 {
-    constexpr static std::array dump_exceptions{"Updater::updatePopulations",
+    constexpr static std::array dump_exceptions{"Updater::updatePopulations", "updateElectrons",
                                                 "HybridLevelInitializer::initialize",
                                                 "SolverMHD::advanceLevel"};
     if (this->allowEmergencyDumps)

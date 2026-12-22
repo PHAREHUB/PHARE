@@ -22,28 +22,31 @@ Patch ghosts and level ghosts
 
 .. plot::
    :include-source: false
-   :alt: A level-1 patch, its ghost layer, the part copied from the neighbour patch and the part refined from level 0.
+   :alt: A level-1 patch, its four layers of ghost cells, the part copied from the neighbour patch and the part refined from level 0.
 
    from phare_draw import *
    from matplotlib.patches import Rectangle
 
-   fig, (ax,) = strip(1, ["patch A on level 1, its ghost layer (2 cells)"])
+   fig, (ax,) = strip(1, ["patch A on level 1, its ghost layer (4 cells)"])
    for x in range(0, 33, 2):                       # level 0: cells twice wider
        ax.plot([x, x], [0, 16], color=C["light"], lw=0.8, zorder=0)
    for y in range(0, 17, 2):
        ax.plot([0, 32], [y, y], color=C["light"], lw=0.8, zorder=0)
-   patch(ax, (8, 4, 16, 12), ghosts=2, label="patch A")
-   patch(ax, (16, 4, 24, 12), label="patch B")
-   ax.add_patch(Rectangle((16, 4), 2, 8, fc=C["E"], alpha=0.45, ec="none", zorder=3))
+   patch(ax, (8, 4, 16, 12), ghosts=4, label="patch A")
+   patch(ax, (16, 4, 28, 12), label="patch B")
+   ax.add_patch(Rectangle((16, 4), 4, 8, fc=C["E"], alpha=0.45, ec="none", zorder=3))
    text(ax, 26.5, 14.6, "level 0", color=C["L0"])
-   text(ax, 22, 0.8, "blue: patch ghosts, copied from B", color=C["E"])
-   text(ax, 4.5, 0.8, "orange: level ghosts,\nrefined from level 0", color=C["ghost_edge"])
+   text(ax, 24, -1.5, "blue: patch ghosts, copied from B", color=C["E"])
+   text(ax, 7, -1.8, "orange: level ghosts,\nrefined from level 0", color=C["ghost_edge"])
+   ax.plot([0, 32], [-3, 16], alpha=0)
    finish(fig, [ax])
 
 Look at patch A's ghost layer: blue where patch B is, orange outside level 1.
 
-* **Size:** 2 cells at interpolation order 1, 4 at orders 2 and 3
-  (``field_ghost_width``, :src:`src/core/models/options/hybrid_options.hpp#L24`);
+* **Size:** 4 cells at every interpolation order (``field_ghost_width``,
+  :src:`src/core/utilities/ghost_width_calculator.hpp#L36-L44`). The
+  :ref:`noise filter <dev-noise-filter>` reads 3 nodes beyond the first ghost
+  layer; the width is the same with the filter off;
   fields are allocated on the patch box grown by it
   (:src:`src/amr/data/field/field_data_factory.hpp#L27`).
 * **One fill does both:** a ``GhostField`` :term:`schedule` copies from the
@@ -89,11 +92,11 @@ The fill order: NaN, copy, refine
    text(axs[2], -1.5, 0.55, "refined", color=rf)
    finish(fig, axs)
 
-Look at the right-hand ghost nodes: once copied in step 2, step 3 leaves
+Two of the four ghost nodes are drawn on each side. Look at the right-hand ghost nodes: once copied in step 2, step 3 leaves
 them alone.
 
 * Before each fill, ghost nodes are set to NaN (``setNaNsOnFieldGhosts``,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L990-L1023`;
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1091-L1124`;
   the comment explains the mechanism).
 * ``fineBoundaryRepresentsVariable = false`` makes SAMRAI copy *before*
   refining (:src:`src/amr/data/field/field_variable.hpp#L34-L39`).
@@ -126,15 +129,21 @@ Hybrid level; predictor 1, predictor 2, corrector are the solver stages
    * - J
      - **never filled**: Ampère computes it on the cells plus one ghost layer
      - (none)
-   * - ion moments, per population
+   * - density and flux, per population
      - summed across patch borders, plus level ghost particles
      - after each push (:doc:`/dev/moments`)
-   * - total charge density, flux
-     - computed on every node from the summed population moments; charge density patch
-       ghosts filled again after synchronization (``postSynchronize``)
-     - after each push; after synchronization
+   * - total charge density, E-edge ion current
+     - refined levels: copy + refine, in time (``fillIonMomentGhosts``); root
+       level: patch ghosts copied, with ``noise_filter`` only; after
+       synchronization: patch ghosts copied
+     - after each push, at level creation and regrid; ``postSynchronize``
+   * - filtered E and B (``noise_filter`` only)
+     - patch ghosts copied; level ghosts keep the unfiltered values
+       (:ref:`dev-noise-filter`)
+     - before each push
 
-Functions: :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L367-L469`.
+Functions: :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L413-L526`,
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L713-L725`.
 MHD levels fill their state this way (``fillStateGhosts``,
 :src:`src/amr/messengers/mhd_messenger.hpp#L381-L393`); the MHD E ghosts are
 only set at physical boundaries (``NoOverlapFillPattern``,
@@ -162,7 +171,7 @@ J is computed, not communicated
 
 **Fix.** No refiner for J: each patch runs Ampère on its cells plus one ghost
 layer, from freshly filled B
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L865-L866`). So
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L958-L959`). So
 B ghosts are filled right after each Faraday update.
 
 

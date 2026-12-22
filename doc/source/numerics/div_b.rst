@@ -62,9 +62,9 @@ with E on the cell edges (:src:`src/core/numerics/faraday/faraday.hpp#L44-L57`):
 
 * **Hybrid:** the three Faraday updates of the predictor–predictor–corrector step all
   start from :math:`\mathbf B^n` and subtract a curl
-  (:src:`src/amr/solvers/solver_ppc.hpp#L419-L425`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L458-L463`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L500-L505`).
+  (:src:`src/amr/solvers/solver_ppc.hpp#L427-L433`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L466-L471`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L508-L513`).
 * **MHD:** each Euler stage updates B from the edge field of that stage, and every
   integrator adds the edge fields of its stages with the same weights as the fluxes, so the
   update is the curl of a weighted E (:doc:`mhd_time_integration`;
@@ -199,7 +199,7 @@ Creating the fine level
 A new fine level, or one rebuilt by a regrid, is *not* sampled again from the user
 functions: its B is refined from the coarse level, so each fine cell starts with the
 divergence of its coarse parent (hybrid:
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L787-L806`; MHD:
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L868-L887`; MHD:
 :src:`src/amr/messengers/mhd_messenger.hpp#L503-L524`). Only the second-order operator exists
 (``refinement_order`` must be 2).
 
@@ -294,8 +294,8 @@ A fine level needs B in its level ghost cells during every sub-step. They are fi
 this order: the coarse B is first interpolated in time, between its values at the start
 and at the end of the coarse step, then the result is refined with the two-stage
 operator (SAMRAI does the time interpolation on the coarse data before the refinement:
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L848-L856`,
-:src:`src/amr/messengers/mhd_messenger.hpp#L558-L595`). A time mix of two fields with
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L941-L949`,
+:src:`src/amr/messengers/mhd_messenger.hpp#L559-L595`). A time mix of two fields with
 the same divergence has that divergence, so the refined ghost cells get the divergence of
 their coarse parent, with one exception: the ghost cells that touch the fine interior.
 There, the face on the border itself belongs to the fine level and is advanced, not
@@ -319,8 +319,8 @@ fine level (refluxing, :doc:`/dev/refluxing`):
   of its four sub-steps; the coarse edges get the mean of the two fine edges along them (or
   the value of the fine node on top); the coarse level recomputes
   :math:`\mathbf B=\mathbf B_\text{old}-\Delta t\,\nabla\times\mathbf E`
-  (:src:`src/amr/solvers/solver_ppc.hpp#L277-L288`,
-  :src:`src/amr/solvers/solver_ppc.hpp#L309-L321`,
+  (:src:`src/amr/solvers/solver_ppc.hpp#L285-L296`,
+  :src:`src/amr/solvers/solver_ppc.hpp#L317-L329`,
   :src:`src/amr/data/field/coarsening/electric_field_coarsener.hpp#L45-L145`).
 * **MHD:** the fine level has summed its stage-weighted edge electric field and fluxes; the
   coarse level repeats one Euler update from its saved start state with them, B through
