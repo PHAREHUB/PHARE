@@ -12,7 +12,8 @@ CASE: 1d, 2d_static, 2d_tagged, 3d (hybrid), 2d_mhd (MHD); FORMAT: h5, vtk.
 Output: ``<root>/<case>/<format>`` (single process) and ``<root>_mpi3/2d_tagged/<format>``
 (3 ranks). root: --root, else ``$PHARESEE_SAMPLE_DATA``, else ``<repo>/build/sample_data``
 (see sample_data.py). PHARE's per-rank logs go to ``<case dir>/.log``.
-A run whose stamp ``<case dir>/.<format>.done`` matches this file's content is skipped;
+A run whose stamp ``<case dir>/.<format>.done`` matches this file's content and the number of
+ghost layers is skipped;
 --force reruns it. Needs PYTHONPATH=<build dir>:<repo>/pyphare (as every python test).
 
 The expected values of the tests depend on these simulations: change a parameter and the
@@ -40,8 +41,11 @@ def _default_root():
 
 
 def _fingerprint():
+    """What the sample runs depend on: this file, and the ghost layers written in the h5 files."""
+    from pyphare.core.gridlayout import HYBRID_FIELD_GHOSTS
+
     with open(os.path.abspath(__file__), "rb") as f:
-        return hashlib.sha256(f.read()).hexdigest()
+        return hashlib.sha256(f.read() + repr(HYBRID_FIELD_GHOSTS).encode()).hexdigest()
 
 
 def harris_funcs(L=0.5):
