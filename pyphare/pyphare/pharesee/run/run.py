@@ -16,11 +16,13 @@ from pyphare.pharesee.hierarchy.fromh5 import pop_attribute_from_h5
 from pyphare.pharesee.hierarchy.hierarchy_utils import (
     compute_hier_from,
     flat_finest_field,
+    merge_disjoint_levels,
 )
 
 from .utils import (
     _compute_current,
     _compute_divB,
+    _compute_nodes,
     _compute_pop_pressure,
     _compute_pressure,
     _compute_to_primal,
@@ -263,6 +265,36 @@ class LegacyRun:
 
         h = compute_hier_from(_compute_to_primal, hier, value="mhdEtot")
         return ScalarField.FROM(h)
+
+    # A run with both models writes the MHD quantities on the MHD levels and the ion ones on the
+    # hybrid levels above: the two getters below read one quantity of each and give them as one
+    # hierarchy over every level, on the nodes of the patches, without ghosts. B needs none of
+    # this: the two models write it to the same file (GetB).
+    def GetCoupledDensity(self, time, **kwargs):
+        """Mass density of a run with both models -> ScalarField over every level: the MHD
+        density (mhd_rho) on the MHD levels, the ion mass density (ions_mass_density) on the
+        hybrid levels. Master's hierarchy objects, whichever reader the Run uses."""
+        mhd = self._get_hierarchy(time, "mhd_rho.h5", **kwargs)
+        ions = self._get_hierarchy(time, "ions_mass_density.h5", **kwargs)
+        return ScalarField.FROM(
+            merge_disjoint_levels(
+                compute_hier_from(_compute_nodes, mhd, value="mhdRho"),
+                compute_hier_from(_compute_nodes, ions, value="rho"),
+            )
+        )
+
+    def GetCoupledV(self, time, **kwargs):
+        """Bulk velocity of a run with both models -> VectorField over every level: the MHD
+        velocity (mhd_V) on the MHD levels, the ion bulk velocity (ions_bulkVelocity) on the
+        hybrid levels. Master's hierarchy objects, whichever reader the Run uses."""
+        mhd = self._get_hierarchy(time, "mhd_V.h5", **kwargs)
+        ions = self._get_hierarchy(time, "ions_bulkVelocity.h5", **kwargs)
+        return VectorField.FROM(
+            merge_disjoint_levels(
+                compute_hier_from(_compute_nodes, mhd, x="mhdVx", y="mhdVy", z="mhdVz"),
+                compute_hier_from(_compute_nodes, ions, x="Vx", y="Vy", z="Vz"),
+            )
+        )
 
     def GetMagneticFlux(
         self, time, interp="nearest", xn=None, yn=None, Xn=None, Yn=None
@@ -696,6 +728,7 @@ class Run(LegacyRun):
         # every quantity served by master's code: nothing of the new reader runs
         self._all_legacy = h5_legacy and (self._format == "h5" or not self._has["vtkhdf"])
         self._backends = {}
+        self._above_level0 = {}  # h5 path -> its levels start above level 0
         self._backend_sigs = {}  # path -> (inode, mtime_ns, size) when its backend was opened
         self._sims = {}
         # created when a file is first routed to the new reader: the legacy path never reads
@@ -744,7 +777,20 @@ class Run(LegacyRun):
             fmt_wanted = "h5"
         path = find_quantity_file(self.path, stem, fmt_wanted)
         fmt = "h5" if path.endswith(".h5") else "vtkhdf"
-        return _Route(fmt == "h5" and self._h5_legacy, path, fmt)
+        # the new reader needs level 0: the files of the hybrid levels of a run with both
+        # models, which start above it, go to master's reader
+        legacy = fmt == "h5" and (self._h5_legacy or self._starts_above_level0(path))
+        return _Route(legacy, path, fmt)
+
+    def _starts_above_level0(self, path):
+        """True when the first time of the h5 file ``path`` has levels but not level 0."""
+        if path not in self._above_level0:
+            import h5py
+
+            with h5py.File(path, "r") as f:
+                first = next(iter(f["t"].values()), None) if "t" in f else None
+                self._above_level0[path] = bool(first) and "pl0" not in first
+        return self._above_level0[path]
 
     # master's getters call other getters on ``self`` (GetPressure calls GetFlux,
     # GetN, GetMass; GetPi calls GetMassDensity; GetJ/GetDivB/GetRanks call GetB). Called on

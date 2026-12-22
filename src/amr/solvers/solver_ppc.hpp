@@ -604,9 +604,10 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
         PHARE_LOG_SCOPE(1, "SolverPPC::moveIons");
         auto dt = newTime - currentTime;
         for (auto& patch : rm.enumerate(level, ions, electromagAvg_))
-            ionUpdater_.updatePopulations(ions, electromagAvg_,
-                                          levelBoxing.at(amr::to_string(patch->getGlobalId())), dt,
-                                          mode);
+            ionUpdater_.updatePopulations(
+                ions, electromagAvg_, levelBoxing.at(amr::to_string(patch->getGlobalId())), dt,
+                mode,
+                mode == core::UpdaterMode::all ? fromCoarser.boundaryCrossings(*patch) : nullptr);
     }
     catch (core::DictionaryException const& ex)
     {

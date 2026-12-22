@@ -281,6 +281,9 @@ namespace solver
             return messenger.name();
         }
 
+        //! the messenger between level iLevel and the next coarser level
+        auto& messengerWithCoarser(int const iLevel) { return getMessengerWithCoarser_(iLevel); }
+
 
 
         // -----------------------------------------------------------------------------------------------
@@ -376,10 +379,9 @@ namespace solver
             // likely need to go here somehow https://github.com/PHAREHUB/PHARE/issues/664
             if (!restartInitialized_ and SamraiLifeCycle::getRestartManager()->isFromRestart())
             {
-                auto& messenger = getMessengerWithCoarser_(coarsestLevel);
                 for (auto ilvl = coarsestLevel; ilvl <= finestLevel; ++ilvl)
                 {
-                    messenger.registerLevel(hierarchy, ilvl);
+                    getMessengerWithCoarser_(ilvl).registerLevel(hierarchy, ilvl);
 
                     auto& model = getModel_(ilvl);
                     auto level  = hierarchy->getPatchLevel(ilvl);
@@ -413,6 +415,26 @@ namespace solver
 
             tagFilter_.onHierarchyChanged(*hierarchy);
             core::clean_scratch<double>();
+        }
+
+
+
+        /**
+         * @brief SAMRAI calls this before removing a level that regridding left without patches.
+         *
+         * A finer level of the same model as its coarser level may vanish. The first level of
+         * another model may not: nothing yet hands its content back to the coarser model.
+         */
+        void processLevelBeforeRemoval(
+            std::shared_ptr<SAMRAI::hier::PatchHierarchy> const& /*hierarchy*/,
+            int const levelNumber,
+            std::shared_ptr<SAMRAI::hier::PatchLevel> const& /*oldLevel*/) override
+        {
+            auto const& model = getModel_(levelNumber);
+            if (levelNumber > 0 and model.name() != getModel_(levelNumber - 1).name())
+                throw std::runtime_error("level " + std::to_string(levelNumber) + ", the first "
+                                         + model.name()
+                                         + " level, vanished at regrid: not supported");
         }
 
 
@@ -700,7 +722,6 @@ namespace solver
             {
                 auto& toCoarser = getMessengerWithCoarser_(ilvl);
                 auto& fineLevel = *hierarchy->getPatchLevel(ilvl);
-                toCoarser.synchronize(fineLevel);
 
                 // refluxing
                 auto& fineSolver   = getSolver_(ilvl);
@@ -708,9 +729,19 @@ namespace solver
                 auto& coarseLevel  = *hierarchy->getPatchLevel(iCoarseLevel);
                 auto& coarseSolver = getSolver_(iCoarseLevel);
                 auto& coarseModel  = getModel_(iCoarseLevel);
+                // the coarse level's own messenger fills its ghosts: at a model boundary it is
+                // not the one between the two levels
+                auto& coarseMessenger = getMessengerWithCoarser_(iCoarseLevel);
 
                 toCoarser.reflux(iCoarseLevel, ilvl, syncTime);
-                coarseSolver.reflux(coarseModel, coarseLevel, toCoarser, syncTime);
+                coarseSolver.reflux(coarseModel, coarseLevel, coarseMessenger, syncTime);
+
+                // the state of the finer level onto the coarser cells it covers, once the coarse
+                // step is redone: the redone step recomputes every cell of the coarse level, so
+                // a finer level of another model, whose state does not follow from its fluxes,
+                // would see its synchronized state overwritten. Between two levels of the same
+                // model, synchronize and reflux write different quantities.
+                toCoarser.synchronize(fineLevel);
 
                 // Now the fluxSum includes the contributions of the finer levels thanks to
                 // toCoarser.reflux(). We can now accumulate the fluxSum that will be used for the
@@ -723,7 +754,7 @@ namespace solver
                 }
 
                 // recopy (patch) ghosts
-                toCoarser.postSynchronize(coarseModel, coarseLevel, syncTime);
+                coarseMessenger.postSynchronize(coarseModel, coarseLevel, syncTime);
 
                 // advancing all but the finest includes synchronization of the finer
                 dump_(iCoarseLevel);
@@ -1059,7 +1090,8 @@ namespace solver
             auto& fineModel   = getModel_(fineLevelNumber);
             auto& solver      = getSolver_(iLevel);
 
-            MessengerRegistration::registerQuantities(messenger, coarseModel, fineModel, solver);
+            MessengerRegistration::registerQuantities(messenger, coarseModel, fineModel, solver,
+                                                      &getSolver_(coarseLevelNumber));
         }
 
 
@@ -1096,6 +1128,9 @@ namespace solver
         ISolver<AMR_Types> const& getSolver_(int iLevel) const
         {
             auto& descriptor = levelDescriptors_[iLevel];
+            if (descriptor.solverIndex == LevelDescriptor::NOT_SET)
+                throw std::runtime_error("Error - no solver assigned to level "
+                                         + std::to_string(iLevel));
             return *solvers_[descriptor.solverIndex];
         }
 
@@ -1113,7 +1148,8 @@ namespace solver
         IPhysicalModel<AMR_Types> const& getModel_(int iLevel) const
         {
             auto& descriptor = levelDescriptors_[iLevel];
-            if (models_[descriptor.modelIndex] == nullptr)
+            if (descriptor.modelIndex == LevelDescriptor::NOT_SET
+                or models_[descriptor.modelIndex] == nullptr)
                 throw std::runtime_error("Error - no model assigned to level "
                                          + std::to_string(iLevel));
             return *models_[descriptor.modelIndex];
@@ -1123,7 +1159,8 @@ namespace solver
         amr::Tagger<AMR_Types> const& getTagger(int iLevel) const
         {
             auto& descriptor = levelDescriptors_[iLevel];
-            if (taggers_[descriptor.taggerIndex] == nullptr)
+            if (descriptor.taggerIndex == LevelDescriptor::NOT_SET
+                or taggers_[descriptor.taggerIndex] == nullptr)
             {
                 throw std::runtime_error("Error - no tagger assigned to level "
                                          + std::to_string(iLevel));
@@ -1136,7 +1173,8 @@ namespace solver
         amr::Tagger<AMR_Types>& getTagger_(int iLevel)
         {
             auto& descriptor = levelDescriptors_[iLevel];
-            if (taggers_[descriptor.taggerIndex] == nullptr)
+            if (descriptor.taggerIndex == LevelDescriptor::NOT_SET
+                or taggers_[descriptor.taggerIndex] == nullptr)
             {
                 throw std::runtime_error("Error - no tagger assigned to level "
                                          + std::to_string(iLevel));

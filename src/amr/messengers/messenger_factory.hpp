@@ -52,9 +52,11 @@ public:
 
 
     MessengerFactory(std::vector<MessengerDescriptor> messengerDescriptors,
-                     RefinementConfig const& refinementConfig = {})
+                     RefinementConfig const& refinementConfig = {},
+                     MHDHybridConfig const& mhdHybridConfig   = {})
         : descriptors_{messengerDescriptors}
         , refinementConfig_{refinementConfig}
+        , mhdHybridConfig_{mhdHybridConfig}
     {
     }
 
@@ -111,11 +113,14 @@ private:
 
         if constexpr (std::is_same_v<Strategy, MHDHybridMessengerStrategy<MHDModel, HybridModel>>)
         {
-            // No refinementConfig_ here, unlike the two branches below: MHDHybridMessengerStrategy
-            // is a coupling-only strategy — it builds no refine kernels/operators of its own, so
-            // there is nothing for the order config to reach. Deliberate, not a wiring gap.
-            auto& resourcesManager = dynamic_cast<HybridModel const&>(fineModel).resourcesManager;
-            auto messengerStrategy = std::make_unique<Strategy>(resourcesManager, firstLevel);
+            auto& mhdCoarseModel   = dynamic_cast<MHDModel const&>(coarseModel);
+            auto& hybridFineModel  = dynamic_cast<HybridModel const&>(fineModel);
+            auto messengerStrategy = std::make_unique<Strategy>(
+                mhdCoarseModel, hybridFineModel, firstLevel, refinementConfig_, mhdHybridConfig_);
+            particleSource_ = messengerStrategy->levelGhostParticleSource();
+            if (!mhdMessenger_)
+                throw std::runtime_error("MHD-hybrid messenger made before the MHD one");
+            messengerStrategy->setMHDMessenger(*mhdMessenger_);
             return std::make_unique<HybridMessenger<HybridModel>>(std::move(messengerStrategy));
         }
         else if constexpr (std::is_base_of_v<HybridMessengerStrategy<HybridModel>, Strategy>)
@@ -123,8 +128,11 @@ private:
             auto& hybridCoarseModel = dynamic_cast<HybridModel const&>(coarseModel);
             auto& resourcesManager  = hybridCoarseModel.resourcesManager;
             auto& boundaryManager   = hybridCoarseModel.boundaryManager;
-            auto messengerStrategy  = std::make_unique<Strategy>(resourcesManager, boundaryManager,
-                                                                 firstLevel, refinementConfig_);
+            auto source             = particleSource_;
+            if (source and source->levelNumber() != firstLevel)
+                source = nullptr;
+            auto messengerStrategy = std::make_unique<Strategy>(
+                resourcesManager, boundaryManager, firstLevel, refinementConfig_, source);
             return std::make_unique<HybridMessenger<HybridModel>>(std::move(messengerStrategy));
         }
         else if constexpr (std::is_same_v<Strategy, MHDMessenger<MHDModel>>)
@@ -132,8 +140,10 @@ private:
             auto& mhdCoarseModel      = dynamic_cast<MHDModel const&>(coarseModel);
             auto& mhdResourcesManager = mhdCoarseModel.resourcesManager;
             auto& mhdBoundaryManager  = mhdCoarseModel.boundaryManager;
-            return std::make_unique<Strategy>(mhdResourcesManager, mhdBoundaryManager, firstLevel,
-                                              refinementConfig_);
+            auto messenger = std::make_unique<Strategy>(mhdResourcesManager, mhdBoundaryManager,
+                                                        firstLevel, refinementConfig_);
+            mhdMessenger_  = messenger.get();
+            return messenger;
         }
 
         return {};
@@ -141,6 +151,17 @@ private:
 
     std::vector<MessengerDescriptor> descriptors_;
     RefinementConfig refinementConfig_;
+    MHDHybridConfig mhdHybridConfig_;
+
+    // the level ghost particle source of the MHD-hybrid messenger, given to the hybrid messenger
+    // of the level it serves. Messengers are made level by level from the coarsest, so it is
+    // set before it is read.
+    mutable std::shared_ptr<LevelGhostParticleSource> particleSource_;
+
+    // the messenger of the MHD levels, which fills the ghosts of the last MHD level after the
+    // first hybrid level hands its state back to it, given to the MHD-hybrid messenger. The
+    // integrator owns both.
+    mutable MHDMessenger<MHDModel>* mhdMessenger_ = nullptr;
 };
 
 } // namespace PHARE::amr

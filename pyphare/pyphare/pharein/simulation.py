@@ -624,13 +624,29 @@ def check_max_mhd_level(**kwargs):
     model_options = phare_utilities.listify(kwargs.get("model_options", "HybridModel"))
     default = kwargs["max_nbr_levels"] if model_options == ["MHDModel"] else 0
     max_mhd_level = kwargs.get("max_mhd_level", default)
+    max_nbr_levels = kwargs["max_nbr_levels"]
 
-    if max_mhd_level > kwargs["max_nbr_levels"]:
+    if max_mhd_level > max_nbr_levels:
         raise ValueError(
-            f"Error: max_mhd_level({max_mhd_level}) should be less or equal to max_nbr_levels({kwargs['max_nbr_levels']})"
+            f"Error: max_mhd_level({max_mhd_level}) should be less or equal to max_nbr_levels({max_nbr_levels})"
+        )
+
+    # MHD on levels [0, max_mhd_level), hybrid on the levels above: both need at least one
+    if is_coupled(model_options) and not 0 < max_mhd_level < max_nbr_levels:
+        raise ValueError(
+            f"Error: a run with both models needs 0 < max_mhd_level({max_mhd_level}) "
+            f"< max_nbr_levels({max_nbr_levels})"
         )
 
     return max_mhd_level
+
+
+# MHD on the coarse levels, hybrid on the finer ones: the only order supported
+coupled_model_options = ["MHDModel", "HybridModel"]
+
+
+def is_coupled(model_options):
+    return len(phare_utilities.listify(model_options)) > 1
 
 
 def check_model_options(**kwargs):
@@ -641,6 +657,12 @@ def check_model_options(**kwargs):
     if not set(model_options).issubset(valid_options):
         raise ValueError(
             f"Invalid model options: {model_options}. Allowed values are {valid_options}."
+        )
+
+    if is_coupled(model_options) and model_options != coupled_model_options:
+        raise ValueError(
+            f"Error: model_options {model_options} not supported, a run with both models "
+            f"lists them from the coarsest levels: {coupled_model_options}"
         )
 
     if "HybridModel" in model_options and not hybrid_is_active(kwargs["interp_order"]):
@@ -676,6 +698,87 @@ def check_mhd_parameters(**kwargs):
     mhd_timestepper = kwargs.get("mhd_timestepper", "")
 
     return reconstruction, limiter, riemann, mhd_timestepper
+
+
+def check_coupled_run(**kwargs):
+    """A run with MHD on the coarse levels and hybrid on the finer ones."""
+    from ..core.gridlayout import hybridFieldGhostNbr, mhdGhostNbrFromReconstruction
+    from .maxwellian_fluid_model import PARTICLE_ADIABATIC_INDEX
+
+    # MHD at another gamma is not the fluid limit of the hybrid ions
+    gamma = kwargs["gamma"]
+    if not np.isclose(gamma, PARTICLE_ADIABATIC_INDEX, rtol=1e-12, atol=0):
+        raise ValueError(
+            f"Error: a run with both models needs gamma({gamma}) equal to the adiabatic "
+            f"index of the particles ({PARTICLE_ADIABATIC_INDEX})"
+        )
+
+    # only Hall MHD is supported below a hybrid level
+    if not kwargs["hall"]:
+        raise ValueError(
+            "Error: a run with both models needs the Hall term in MHD (hall=True): "
+            "ideal MHD below a hybrid level is not supported"
+        )
+
+    # the hybrid solver gives no stable time step
+    if kwargs["time_stepper"].mode != "constant":
+        raise ValueError("Error: a run with both models needs a fixed time_step")
+
+    # each model writes its own levels: files of one layout for the whole hierarchy are not
+    # written
+    diag_format = (kwargs.get("diag_options") or {}).get("format", "phareh5")
+    if diag_format != "phareh5":
+        raise ValueError(
+            f"Error: a run with both models writes phareh5 diagnostics only, not {diag_format}"
+        )
+
+    mhd_ghosts = mhdGhostNbrFromReconstruction(kwargs["reconstruction"].lower())
+    if mhd_ghosts is None:
+        raise ValueError(
+            f"Error: invalid MHD reconstruction ({kwargs['reconstruction']!r})"
+        )
+    ghosts = max(hybridFieldGhostNbr(kwargs["interp_order"]), mhd_ghosts)
+    smallest_patch_size = kwargs["smallest_patch_size"]
+    if (smallest_patch_size <= ghosts).any():
+        raise ValueError(
+            f"Error: a run with both models needs smallest_patch_size({smallest_patch_size}) "
+            f"larger than the widest ghost layer of the two models ({ghosts})"
+        )
+
+
+coupled_boundary_fluxes = ["moments", "crossings_mass", "crossings"]
+
+
+def check_coupled_boundary_flux(**kwargs):
+    """What the ion part of the fluxes the first hybrid level hands back to the last MHD level
+    is built from, on the border of the hybrid level: the particles crossing it (for the mass,
+    momentum and energy, the default, or for the mass only), or the deposited moments."""
+    boundary_flux = kwargs.get("coupled_boundary_flux", "crossings")
+    if boundary_flux not in coupled_boundary_fluxes:
+        raise ValueError(
+            f"Error: coupled_boundary_flux({boundary_flux!r}) must be one of "
+            f"{coupled_boundary_fluxes}"
+        )
+    if "coupled_boundary_flux" in kwargs and not is_coupled(kwargs["model_options"]):
+        raise ValueError("Error: coupled_boundary_flux needs a run with both models")
+    return boundary_flux
+
+
+def check_coupled_hall(sim, populations):
+    """A run with both models, whose MHD has the Hall term (check_coupled_run): the ion charge
+    per unit mass, sum_s f_s q_s / sum_s f_s m_s over the populations of number fractions f_s,
+    must be 1."""
+    # The MHD Hall term is J x B / rho (the MHD state is mass-normalised), the hybrid one
+    # J x B / ne: they agree only at one unit of charge per unit mass. To be lifted when the
+    # coarse MHD carries a continuity equation per population.
+    charge = sum(p["fraction"] * p["charge"] for p in populations)
+    mass = sum(p["fraction"] * p["mass"] for p in populations)
+    if not np.isclose(charge / mass, 1.0, rtol=1e-12, atol=0):
+        raise ValueError(
+            f"Error: a run with both models needs the ion charge "
+            f"per unit mass, sum_s f_s q_s / sum_s f_s m_s ({charge / mass}), equal to 1: "
+            f"the MHD Hall term is J x B / rho, the hybrid one J x B / ne"
+        )
 
 
 def check_refinement_operator(**kwargs):
@@ -738,6 +841,7 @@ def checker(func):
             "riemann",
             "mhd_timestepper",
             "refinement_order",
+            "coupled_boundary_flux",
         ]
 
         kwargs = deepcopy(kwargs_in)  # local copy - dictionaries are weird
@@ -841,6 +945,10 @@ def checker(func):
         kwargs["mhd_timestepper"] = mhd_timestepper
 
         kwargs["model_options"] = check_model_options(**kwargs)
+
+        if is_coupled(kwargs["model_options"]):
+            check_coupled_run(**kwargs)
+        kwargs["coupled_boundary_flux"] = check_coupled_boundary_flux(**kwargs)
 
         kwargs["refinement_order"] = check_refinement_operator(**kwargs)
 
@@ -1157,12 +1265,13 @@ class Simulation:
         currently runs either a Hybrid (kinetic ions / fluid electrons) or an MHD
         simulation, never a mix of both in the same hierarchy.
 
-        * **model_options** (``str`` or ``list``), {"HybridModel" (default), "MHDModel"}, which physics this simulation evolves.
-        * **max_mhd_level** (``int``), default=0, number of AMR levels evolved with MHD. Must be <= `max_nbr_levels`; for an MHD simulation it is typically set equal to `max_nbr_levels` (every level is MHD).
+        * **model_options** (``str`` or ``list``), {"HybridModel" (default), "MHDModel"}, which physics this simulation evolves. ``["MHDModel", "HybridModel"]`` runs MHD on the coarse levels and hybrid on the finer ones (in development). Such a run needs the Hall term in MHD (`hall=True`; ideal MHD below a hybrid level is not supported), an ion charge per unit mass of 1 over its populations, `gamma` equal to the adiabatic index of the particles (5/3), a fixed `time_step`, a `smallest_patch_size` larger than the widest ghost layer of the two models, and no restarts; its ion populations are declared in :class:`~pyphare.pharein.MHDModel`. Its diagnostics are written in the "phareh5" format only, each quantity on the levels of its model: :class:`~pyphare.pharein.MHDDiagnostics` on the MHD levels, fluid, particle and E diagnostics on the hybrid levels, B (and tags) on every level of one file. When the regrid removes hybrid cells, they keep the MHD density of the last synchronisation rather than the mass of their particles, so the total mass changes there by a zero-mean amount of the size of the particle noise (cells that become hybrid conserve mass exactly).
+        * **max_mhd_level** (``int``), default=0, number of AMR levels evolved with MHD. Must be <= `max_nbr_levels`; for an MHD simulation it is typically set equal to `max_nbr_levels` (every level is MHD). With both models, levels [0, max_mhd_level) are MHD and the levels above are hybrid, so 0 < max_mhd_level < max_nbr_levels.
         * **gamma** (``float``), default=5/3, adiabatic index (heat capacity ratio) of the MHD fluid.
         * **eta** (``float``), default=0.0, MHD resistivity.
         * **nu** (``float``), default=0.0, MHD hyper-resistivity.
         * **hall** (``bool``), default=False, whether the Hall term is included in the MHD Ohm's law.
+        * **coupled_boundary_flux** (``str``), default="crossings", with both models, what the ion part of the mass, momentum and energy fluxes the first hybrid level hands back to the last MHD level is built from on its border: "crossings" (mass, ion momentum and ion energy carried by the particles crossing the border), "crossings_mass" (the mass flux from the crossing particles, momentum and energy from the moments) or "moments" (the deposited ion moments).
         * **reconstruction** (``str``), spatial reconstruction scheme used by the MHD finite-volume solver (e.g. "WENOZ").
         * **limiter** (``str``), slope limiter used with the reconstruction scheme (e.g. "None").
         * **riemann** (``str``), Riemann solver used at cell interfaces (e.g. "Rusanov").

@@ -6,6 +6,8 @@
 #include "core/utilities/box/box.hpp"
 #include "core/utilities/range/range.hpp"
 #include "core/numerics/pusher/pusher.hpp"
+#include "core/numerics/ion_updater/boundary_crossings.hpp"
+#include "core/numerics/ion_updater/level_ghost_cells.hpp"
 #include "core/numerics/moments/moments.hpp"
 #include "core/numerics/pusher/pusher_factory.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"
@@ -55,9 +57,15 @@ public:
     {
     }
 
+    using Crossings = BoundaryCrossings<dimension>;
+
+    /**
+     * crossings, if given, receives the particles that cross the border of the level in this
+     * push, when mode is UpdaterMode::all (see BoundaryCrossings)
+     */
     template<typename Boxing_t>
     void updatePopulations(Ions& ions, Electromag const& em, Boxing_t const& boxing, double dt,
-                           UpdaterMode = UpdaterMode::all);
+                           UpdaterMode = UpdaterMode::all, Crossings* crossings = nullptr);
 
 
     void updateIons(Ions& ions);
@@ -75,11 +83,18 @@ private:
     void updateAndDepositDomain_(Ions& ions, Electromag const& em, Boxing_t const& boxing);
 
     template<typename Boxing_t>
-    void updateAndDepositAll_(Ions& ions, Electromag const& em, Boxing_t const& boxing);
+    void updateAndDepositAll_(Ions& ions, Electromag const& em, Boxing_t const& boxing,
+                              Crossings* crossings);
+
+    template<typename Boxing_t>
+    void countCrossing_(Crossings& crossings, Particle_t const& particle, double const mass,
+                        double const charge, bool const entering, Electromag const& em,
+                        Boxing_t const& boxing);
 
 
     // dealloced on regridding/load balancing coarsest
     ParticleArray tmp_particles_{Box{}}; //{std::make_unique<ParticleArray>(Box{})};
+    double dt_ = 0;
 };
 
 
@@ -89,12 +104,14 @@ template<typename Ions, typename Electromag, typename GridLayout>
 template<typename Boxing_t>
 void IonUpdater<Ions, Electromag, GridLayout>::updatePopulations(Ions& ions, Electromag const& em,
                                                                  Boxing_t const& boxing, double dt,
-                                                                 UpdaterMode mode)
+                                                                 UpdaterMode mode,
+                                                                 Crossings* crossings)
 {
     PHARE_LOG_SCOPE(3, "IonUpdater::updatePopulations");
 
     resetMoments(ions);
     pusher_->setMeshAndTimeStep(boxing.layout.meshSize(), dt);
+    dt_ = dt;
 
     if (mode == UpdaterMode::domain_only)
     {
@@ -102,7 +119,7 @@ void IonUpdater<Ions, Electromag, GridLayout>::updatePopulations(Ions& ions, Ele
     }
     else
     {
-        updateAndDepositAll_(ions, em, boxing);
+        updateAndDepositAll_(ions, em, boxing, crossings);
     }
 }
 
@@ -131,6 +148,8 @@ struct UpdaterSelectionBoxing
     std::vector<Box_t> const nonOwnedBoxes{};
     Box_t const domainBox = layout.AMRBox();
     Box_t const ghostBox  = grow(domainBox, partGhostWidth);
+    // outside-domain cells included (no domainClip), see LevelGhostCells
+    LevelGhostCells<GridLayout::dimension> const levelGhostCells{ghostBox, nonLevelGhostBox};
 
     static bool isOwned(auto const& cell, Box_t const& domainBox,
                         std::vector<Box_t> const& nonOwnedBoxes)
@@ -166,12 +185,10 @@ struct UpdaterSelectionBoxing
 
     // ghost cells outside the level: cells of a same-level neighbour's domain are excluded, a
     // level ghost particle entering one is that neighbour's (it holds its own copy)
-    Selector_t const inLevelGhostLayer
-        = [ghostBox = ghostBox, nonLevelGhostBox = nonLevelGhostBox](auto& particleRange) {
-              return particleRange.array().partition(particleRange, [&](auto const& cell) {
-                  return isIn(cell, ghostBox) and !isIn(cell, nonLevelGhostBox);
-              });
-          };
+    Selector_t const inLevelGhostLayer = [levelGhostCells = levelGhostCells](auto& particleRange) {
+        return particleRange.array().partition(
+            particleRange, [&](auto const& cell) { return levelGhostCells.contains(cell); });
+    };
 
     Selector_t const outsideGhostBox = [ghostBox = ghostBox](auto& particleRange) {
         return particleRange.array().partition(
@@ -246,7 +263,8 @@ template<typename Ions, typename Electromag, typename GridLayout>
 template<typename Boxing_t>
 void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositAll_(Ions& ions,
                                                                     Electromag const& em,
-                                                                    Boxing_t const& boxing)
+                                                                    Boxing_t const& boxing,
+                                                                    Crossings* crossings)
 {
     PHARE_LOG_SCOPE(3, "IonUpdater::updateAndDepositAll_");
 
@@ -289,6 +307,12 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositAll_(Ions& ions,
                 throw core::DictionaryException{}("ID", "Updater::outsideGhostBox");
         })
 
+        // the domain particles that left the level
+        if (crossings)
+            for (auto i = not_level_ghosts.iend(); i < domainParticles.size(); ++i)
+                countCrossing_(*crossings, domainParticles[i], pop.mass(), pop.charge(),
+                               /*entering=*/false, em, boxing);
+
         domainParticles.erase(now_ghosts); // drop all ghosts
 
         if (pop.levelGhostParticles().size())
@@ -299,6 +323,11 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositAll_(Ions& ions,
                                 interpolator_, layout, boxing.inGhostBox, boxing.inLevelGhostLayer);
 
             auto& particleArray = particleRange.array();
+            if (crossings)
+                for (auto const& particle : particleArray)
+                    if (boxing.isOwned(particle.iCell))
+                        countCrossing_(*crossings, particle, pop.mass(), pop.charge(),
+                                       /*entering=*/true, em, boxing);
             particleArray.export_particles(domainParticles,
                                            [&](auto const& cell) { return boxing.isOwned(cell); });
 
@@ -313,6 +342,61 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositAll_(Ions& ions,
     }
 }
 
+
+
+/**
+ * @brief Adds to `crossings` the particle, now after its push, that entered the domain of the
+ * patch from outside the level or left the level from it. Its position and velocity before the
+ * push are those the Boris push started from: the half step position is x^{n+1} - dt/2 v^{n+1},
+ * v^n follows from v^{n+1} and the fields there (borisVelocityBefore), x^n = x^{n+1/2} - dt/2
+ * v^n, all to round-off.
+ */
+template<typename Ions, typename Electromag, typename GridLayout>
+template<typename Boxing_t>
+void IonUpdater<Ions, Electromag, GridLayout>::countCrossing_(
+    Crossings& crossings, Particle_t const& particle, double const mass, double const charge,
+    bool const entering, Electromag const& em, Boxing_t const& boxing)
+{
+    auto const& layout = boxing.layout;
+    auto const dl      = layout.meshSize();
+
+    std::array<double, dimension> after, half, before;
+    auto halfStep = particle;
+    for (std::size_t d = 0; d < dimension; ++d)
+    {
+        after[d]          = particle.iCell[d] + particle.delta[d];
+        half[d]           = after[d] - 0.5 * dt_ * particle.v[d] / dl[d];
+        auto cell         = std::floor(half[d]);
+        halfStep.iCell[d] = static_cast<int>(cell);
+        halfStep.delta[d] = half[d] - cell;
+    }
+    auto const [E, B]  = interpolator_(halfStep, em, layout);
+    auto const vBefore = borisVelocityBefore(particle.v, E, B, 0.5 * dt_ * charge / mass);
+    for (std::size_t d = 0; d < dimension; ++d)
+        before[d] = half[d] - 0.5 * dt_ * vBefore[d] / dl[d];
+
+    auto const& inside  = entering ? after : before;
+    auto const& outside = entering ? before : after;
+    auto const choice   = BorderFaceChooser<dimension>{dl}(
+        inside, outside, [&](auto const& cell) { return boxing.isOwned(cell); },
+        [&](auto const& cell) { return isIn(cell, boxing.nonLevelGhostBox); });
+
+    double const mw = mass * particle.weight;
+    if (!choice.found)
+    {
+        crossings.unattributed += mw;
+        return;
+    }
+
+    std::array<double, 3> v;
+    for (std::size_t c = 0; c < 3; ++c)
+        v[c] = crossings.velocity == CrossingVelocity::centred
+                   ? 0.5 * (vBefore[c] + particle.v[c])
+                   : (entering ? particle.v[c] : vBefore[c]);
+
+    double const sign = entering ? choice.inward : -choice.inward;
+    crossings.crossings.push_back({choice.direction, choice.face, sign * mw, v});
+}
 
 
 } // namespace PHARE::core

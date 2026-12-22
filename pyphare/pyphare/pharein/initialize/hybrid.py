@@ -1,3 +1,4 @@
+from ..simulation import is_coupled
 from .dict_populator import DictPopulator
 
 
@@ -32,6 +33,10 @@ def _populate_populations(dp, sim):
         raise RuntimeError("Number of populations cannot be negative")
     dp.add_size_t("simulation/ions/nbrPopulations", init_model.nbr_populations())
 
+    if is_coupled(sim.model_options):
+        _populate_populations_from_mhd(dp, sim)
+        return
+
     partinit = "particle_initializer"
     for pop_index, pop in enumerate(init_model.populations):
         pop_path = "simulation/ions/pop"
@@ -56,6 +61,24 @@ def _populate_populations(dp, sim):
 
         dp.add_int(partinit_path + "nbr_part_per_cell", d["nbrParticlesPerCell"])
         dp.add_double(partinit_path + "density_cut_off", d["density_cut_off"])
+
+
+def _populate_populations_from_mhd(dp, sim):
+    """Populations of a run with both models: their particles are made from the MHD state, so
+    they carry no profile, only what the particles need besides it."""
+    modelDict = sim.model.model_dict
+
+    for pop_index, pop in enumerate(sim.model.populations):
+        pop_path = f"simulation/ions/pop{pop_index:d}/"
+        partinit_path = pop_path + "particle_initializer/"
+        d = modelDict[pop]
+        dp.add_string(pop_path + "name", pop)
+        dp.add_double(pop_path + "mass", d["mass"])
+        dp.add_double(partinit_path + "charge", d["charge"])
+        dp.add_int(partinit_path + "nbr_part_per_cell", d["nbrParticlesPerCell"])
+        dp.add_double(partinit_path + "fraction", d["fraction"])
+        if d["init"]["seed"] is not None:
+            dp.add_optional_size_t(partinit_path + "init/seed", d["init"]["seed"])
 
 
 def _populate_electromagnetic(dp, sim):
