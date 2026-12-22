@@ -5,6 +5,8 @@
 #include "core/data/field/field_traits.hpp"
 #include "core/data/vecfield/vecfield.hpp"
 #include "core/numerics/boundary_condition/field_boundary_condition_resolver.hpp"
+#include "core/numerics/boundary_condition/line_tied_electric_field.hpp"
+#include "core/numerics/boundary_condition/primitive_boundary_condition.hpp"
 
 #include <concepts>
 #include <memory>
@@ -45,6 +47,35 @@ public:
 
     inline BoundaryType getType() const { return type_; };
     inline BoundaryLocation getLocation() const { return location_; };
+
+    using primitive_condition_type
+        = PrimitiveBoundaryCondition<field_type, vector_field_type, GridLayoutT>;
+    using line_tied_electric_field_type = LineTiedElectricField<vector_field_type, GridLayoutT>;
+
+    /**
+     * @brief Condition on the velocity and the pressure in the ghost cells, applied once the
+     * primitive variables are computed. Null if the boundary type has none.
+     */
+    primitive_condition_type const* getPrimitiveCondition() const
+    {
+        return primitive_condition_.get();
+    }
+    void setPrimitiveCondition(std::shared_ptr<primitive_condition_type> condition)
+    {
+        primitive_condition_ = std::move(condition);
+    }
+
+    /**
+     * @brief Electric field imposed on a moving line-tied wall. Null if the boundary is not one.
+     */
+    line_tied_electric_field_type const* getLineTiedElectricField() const
+    {
+        return line_tied_electric_field_.get();
+    }
+    void setLineTiedElectricField(std::shared_ptr<line_tied_electric_field_type> field)
+    {
+        line_tied_electric_field_ = std::move(field);
+    }
 
     /**
      * @brief Retrieve the registered field boundary condition corresponding to a scalar quantity.
@@ -104,6 +135,8 @@ private:
     BoundaryType type_;
     /** The location of the boundary (XLower, XUpper, ...) */
     BoundaryLocation location_;
+    std::shared_ptr<primitive_condition_type> primitive_condition_;
+    std::shared_ptr<line_tied_electric_field_type> line_tied_electric_field_;
     /** The list of registered scalar field boundary conditions on the boundary */
     std::unordered_map<scalar_quantity_type, std::shared_ptr<scalar_field_condition_type>>
         scalar_field_conditions_;

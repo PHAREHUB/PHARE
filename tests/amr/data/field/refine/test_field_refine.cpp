@@ -344,6 +344,21 @@ TEST(coarseCellRoundOut, wholeCoarseCellsMeansLowerEvenAndUpperOdd)
     EXPECT_TRUE(isWholeCoarseCells<2>(roundCellBoxOutToCoarseCells<2>(boxOf<2>({-3, -1}, {4, 6}))));
 }
 
+TEST(coarseCellRoundOut, magneticComponentsCopyWholeCoarseCells)
+{
+    for (auto const qty :
+         {HybridQuantity::Scalar::Bx, HybridQuantity::Scalar::By, HybridQuantity::Scalar::Bz})
+        EXPECT_TRUE(copiesWholeCoarseCells(qty));
+    EXPECT_FALSE(copiesWholeCoarseCells(HybridQuantity::Scalar::Ex));
+
+    for (auto const qty :
+         {MHDQuantity::Scalar::Bx, MHDQuantity::Scalar::By, MHDQuantity::Scalar::Bz,
+          MHDQuantity::Scalar::B1x, MHDQuantity::Scalar::B1y, MHDQuantity::Scalar::B1z})
+        EXPECT_TRUE(copiesWholeCoarseCells(qty));
+    EXPECT_FALSE(copiesWholeCoarseCells(MHDQuantity::Scalar::rho));
+    EXPECT_FALSE(copiesWholeCoarseCells(MHDQuantity::Scalar::Ex));
+}
+
 
 // ----- magnetic prolongation over a misaligned fill box ------------------------------------------
 //

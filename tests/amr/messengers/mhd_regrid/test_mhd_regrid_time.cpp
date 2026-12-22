@@ -40,8 +40,8 @@ LevelValues regridLevel2(MHDSimulator& sim, double const regridTime, bool const 
     LevelValues values;
     for (auto& patch : *hierarchy.getPatchLevel(2))
     {
-        auto onPatch = model.resourcesManager->setOnPatch(*patch, state.B, state.rho, state.rhoV,
-                                                          state.Etot);
+        auto onPatch = model.resourcesManager->setOnPatch(*patch, state.B1, state.rho, state.rhoV,
+                                                          state.Etot1);
         std::ostringstream box;
         box << patch->getBox();
         auto& patchValues = values[box.str()];
@@ -49,12 +49,12 @@ LevelValues regridLevel2(MHDSimulator& sim, double const regridTime, bool const 
         auto const append = [&](auto const& field) {
             patchValues.insert(patchValues.end(), field.data(), field.data() + field.size());
         };
-        for (auto const& component : state.B)
+        for (auto const& component : state.B1)
             append(component);
         append(state.rho);
         for (auto const& component : state.rhoV)
             append(component);
-        append(state.Etot);
+        append(state.Etot1);
     }
     return values;
 }

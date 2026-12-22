@@ -37,7 +37,8 @@ public:
         for (auto& patch : rm.enumerate(level, state))
         {
             auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
-            core_type{layout, gamma}(state.rho, state.V, state.B, state.P, state.rhoV, state.Etot);
+            core_type{layout, gamma}(state.rho, state.V, state.B1, state.P, state.rhoV,
+                                     state.Etot1);
         }
     }
 
@@ -70,7 +71,8 @@ public:
         for (auto& patch : rm.enumerate(level, state))
         {
             auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
-            core_type{layout}(gamma, state.rho, state.rhoV, state.B, state.Etot, state.V, state.P);
+            core_type{layout}(gamma, state.rho, state.rhoV, state.B1, state.Etot1, state.V,
+                              state.P);
         }
     }
 
@@ -109,11 +111,14 @@ public:
     void operator()(auto& ct_state, auto& non_ideal_electric_state, auto& state, auto& fluxes)
     {
         auto& rm = *model.resourcesManager;
-        for (auto& patch : rm.enumerate(level, ct_state, non_ideal_electric_state, state, fluxes))
+        for (auto& patch : rm.enumerate(level, ct_state, non_ideal_electric_state, state, fluxes,
+                                        model.externalFieldManager.state()))
         {
             auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
             core_type finite_volume_method{info, layout};
-            finite_volume_method(ct_state, non_ideal_electric_state, state, fluxes);
+            model.externalFieldManager.state().visitB0([&](auto const& B0) {
+                finite_volume_method(ct_state, non_ideal_electric_state, state, B0, fluxes);
+            });
         }
     }
 
@@ -180,10 +185,13 @@ public:
     void operator()(auto& non_ideal_electric_state, auto& mhd_state)
     {
         auto& rm = *model.resourcesManager;
-        for (auto& patch : rm.enumerate(level, non_ideal_electric_state, mhd_state))
+        for (auto& patch : rm.enumerate(level, non_ideal_electric_state, mhd_state,
+                                        model.externalFieldManager.state()))
         {
             auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
-            core_type{info, layout}(non_ideal_electric_state, mhd_state);
+            model.externalFieldManager.state().visitB0([&](auto const& B0) {
+                core_type{info, layout}(non_ideal_electric_state, mhd_state, B0);
+            });
         }
     }
 
@@ -214,11 +222,14 @@ public:
     void operator()(auto& ct_state, auto& non_ideal_electric_state, auto& mhd_state)
     {
         auto& rm = *model.resourcesManager;
-        for (auto& patch : rm.enumerate(level, ct_state, non_ideal_electric_state, mhd_state))
+        for (auto& patch : rm.enumerate(level, ct_state, non_ideal_electric_state, mhd_state,
+                                        model.externalFieldManager.state()))
         {
             auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
             core_type constrained_transport_{info, layout};
-            constrained_transport_(ct_state, non_ideal_electric_state, mhd_state);
+            model.externalFieldManager.state().visitB0([&](auto const& B0) {
+                constrained_transport_(ct_state, non_ideal_electric_state, mhd_state, B0);
+            });
         }
     }
 
@@ -226,6 +237,71 @@ public:
     level_t& level;
     Model& model;
     info_type const info;
+};
+
+
+
+
+template<typename Model>
+class ExternalFieldSourceTransformer
+{
+    using GridLayout = Model::gridlayout_type;
+    using level_t    = Model::amr_types::level_t;
+
+public:
+    explicit ExternalFieldSourceTransformer(level_t& level, Model& model)
+        : level{level}
+        , model{model}
+    {
+    }
+
+    void operator()(Model::state_type& state, auto& sources)
+    {
+        auto& rm       = *model.resourcesManager;
+        auto& external = model.externalFieldManager.state();
+
+        for (auto& patch : rm.enumerate(level, state, sources, external))
+        {
+            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+            external.visitDB0dt([&](auto const& dB0dt) {
+                for (auto const c : {core::Component::X, core::Component::Y, core::Component::Z})
+                {
+                    auto& s        = sources.B1_source(c);
+                    auto const& dc = dB0dt(c);
+                    layout.evalOnBox(s, [&](auto&... args) { s(args...) = -dc(args...); });
+                }
+
+                layout.evalOnBox(sources.Etot_source, [&](auto&... args) {
+                    sources.Etot_source(args...) = -dotOnCellCenter_(dB0dt, state.B1, {args...});
+                });
+            });
+        }
+    }
+
+private:
+    static auto dotOnCellCenter_(auto const& A, auto const& B,
+                                 core::MeshIndex<GridLayout::dimension> index)
+    {
+        using Scalar = core::MHDQuantity::Scalar;
+
+        auto const ax
+            = GridLayout::template project<Scalar::Bx, Scalar::rho>(A(core::Component::X), index);
+        auto const ay
+            = GridLayout::template project<Scalar::By, Scalar::rho>(A(core::Component::Y), index);
+        auto const az
+            = GridLayout::template project<Scalar::Bz, Scalar::rho>(A(core::Component::Z), index);
+        auto const bx
+            = GridLayout::template project<Scalar::Bx, Scalar::rho>(B(core::Component::X), index);
+        auto const by
+            = GridLayout::template project<Scalar::By, Scalar::rho>(B(core::Component::Y), index);
+        auto const bz
+            = GridLayout::template project<Scalar::Bz, Scalar::rho>(B(core::Component::Z), index);
+
+        return ax * bx + ay * by + az * bz;
+    }
+
+    level_t& level;
+    Model& model;
 };
 
 
@@ -255,6 +331,149 @@ public:
 };
 
 
+/**
+ * @brief Calls fn(location, boundary) for each domain boundary the patch touches, lower
+ * directions first.
+ *
+ * A ghost cell beyond several boundaries (an edge or a corner of the domain) belongs to the
+ * highest direction: conditions applied in this order on the whole ghost slab of each boundary
+ * leave it with the value of that direction, whose mirror cell was set by the lower ones.
+ */
+template<typename BoundaryManager>
+void forEachTouchedBoundary(SAMRAI::hier::Patch const& patch, BoundaryManager const& boundaries,
+                            std::size_t const dimension, auto&& fn)
+{
+    auto const geometry = patch.getPatchGeometry();
+    for (std::size_t d = 0; d < dimension; ++d)
+        for (int side = 0; side < 2; ++side)
+        {
+            if (!geometry->getTouchesRegularBoundary(static_cast<int>(d), side))
+                continue;
+            auto const location = static_cast<core::BoundaryLocation>(2 * d + side);
+            if (auto const* boundary = boundaries.getBoundary(location))
+                fn(location, *boundary);
+        }
+}
+
+
+/**
+ * @brief Applies the boundary conditions on the primitive variables (velocity and pressure) in
+ * the ghost cells beyond the domain boundaries, once those variables are computed.
+ */
+template<typename Model>
+class PrimitiveBoundaryTransformer
+{
+    using GridLayout = Model::gridlayout_type;
+    using level_t    = Model::amr_types::level_t;
+
+    constexpr static auto dimension = GridLayout::dimension;
+
+public:
+    explicit PrimitiveBoundaryTransformer(level_t& level, Model& model)
+        : level{level}
+        , model{model}
+    {
+    }
+
+    void operator()(auto& state, double const time)
+    {
+        if (!model.boundaryManager)
+            return;
+
+        auto& rm = *model.resourcesManager;
+        for (auto& patch : rm.enumerate(level, state))
+        {
+            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+            forEachTouchedBoundary(*patch, *model.boundaryManager, dimension,
+                                   [&](auto const location, auto const& boundary) {
+                                       if (auto const* condition = boundary.getPrimitiveCondition())
+                                           condition->apply(state.V, state.P, location,
+                                                            ghostSlab_(layout, location), layout,
+                                                            time);
+                                   });
+        }
+    }
+
+private:
+    // the cell-centered ghost cells of the patch lying beyond a boundary, local indexes
+    static auto ghostSlab_(GridLayout const& layout, core::BoundaryLocation const location)
+    {
+        constexpr auto dual = core::QtyCentering::dual;
+
+        core::Box<std::uint32_t, dimension> slab;
+        for (std::size_t d = 0; d < dimension; ++d)
+        {
+            auto const direction = static_cast<core::Direction>(d);
+            slab.lower[d]        = layout.ghostStartIndex(dual, direction);
+            slab.upper[d]        = layout.ghostEndIndex(dual, direction);
+        }
+
+        auto const normal = core::getDirection(location);
+        auto const n      = static_cast<std::size_t>(normal);
+        if (core::getSide(location) == core::Side::Lower)
+            slab.upper[n] = layout.physicalStartIndex(dual, normal) - 1;
+        else
+            slab.lower[n] = layout.physicalEndIndex(dual, normal) + 1;
+        return slab;
+    }
+
+    level_t& level;
+    Model& model;
+};
+template<typename Model>
+PrimitiveBoundaryTransformer(typename Model::amr_types::level_t&, Model&)
+    -> PrimitiveBoundaryTransformer<Model>;
+
+
+/**
+ * @brief Imposes the electric field of the moving line-tied walls on the edges lying on them,
+ * once the electric field of the scheme is computed.
+ */
+template<typename Model>
+class LineTiedElectricFieldTransformer
+{
+    using GridLayout = Model::gridlayout_type;
+    using level_t    = Model::amr_types::level_t;
+
+    constexpr static auto dimension = GridLayout::dimension;
+
+public:
+    explicit LineTiedElectricFieldTransformer(level_t& level, Model& model)
+        : level{level}
+        , model{model}
+    {
+    }
+
+    void operator()(auto& state, double const time)
+    {
+        if (!model.boundaryManager)
+            return;
+
+        auto& rm       = *model.resourcesManager;
+        auto& external = model.externalFieldManager.state();
+        for (auto& patch : rm.enumerate(level, state, external))
+        {
+            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+            forEachTouchedBoundary(
+                *patch, *model.boundaryManager, dimension,
+                [&](auto const location, auto const& boundary) {
+                    if (auto const* wallField = boundary.getLineTiedElectricField())
+                        external.visitB0([&](auto const& B0) {
+                            wallField->apply(state.E, state.B1, B0, location, layout, time);
+                        });
+                });
+        }
+    }
+
+private:
+    level_t& level;
+    Model& model;
+};
+template<typename Model>
+LineTiedElectricFieldTransformer(typename Model::amr_types::level_t&, Model&)
+    -> LineTiedElectricFieldTransformer<Model>;
+
+
 template<typename Model>
 struct Dispatchers : FieldEvolverDispatchers<Model>
 {
@@ -271,6 +490,11 @@ struct Dispatchers : FieldEvolverDispatchers<Model>
     using FiniteVolumeEuler_t = FiniteVolumeEulerTransformer<Model>;
 
     using NonIdealElectricField_t = NonIdealElectricFieldTransformer<Model>;
+
+    using ExternalFieldSource_t = ExternalFieldSourceTransformer<Model>;
+
+    using PrimitiveBoundary_t     = PrimitiveBoundaryTransformer<Model>;
+    using LineTiedElectricField_t = LineTiedElectricFieldTransformer<Model>;
 
     template<template<typename> typename Reconstruction>
     using ConstrainedTransport_t

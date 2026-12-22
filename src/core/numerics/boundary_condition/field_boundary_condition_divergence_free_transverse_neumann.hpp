@@ -8,6 +8,7 @@
 #include "core/numerics/boundary_condition/field_boundary_condition.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 
 namespace PHARE::core
@@ -18,7 +19,8 @@ namespace PHARE::core
  * zero.
  *
  * On the transverse components the ghost value mirrors the first interior value (zero normal
- * gradient): B(index) = B(mirror). The normal component is then set so that div B = 0.
+ * gradient): B(index) = B(mirror), or, on request, is the odd reflection about the extrapolated
+ * wall value (see the constructor). The normal component is then set so that div B = 0.
  *
  * @warning Only valid for vector fields with the same centering as the magnetic field.
  *
@@ -42,6 +44,19 @@ public:
         "Divergence-free transverse Neumann boundary condition only applies to vector fields.");
 
     FieldBoundaryConditionDivergenceFreeTransverseNeumann() = default;
+
+    /**
+     * @param oddAboutWallValue the transverse ghosts are the odd reflection of the interior about
+     * the wall value extrapolated from the first two interior cells, B_wall = (3 B_0 - B_1) / 2:
+     * B(ghost) = 2 B_wall - B(mirror), instead of the mirror value. The reconstructed transverse
+     * field is then continuous across the wall and equals B_wall there, as the velocity ghost
+     * 2u - v of a no-slip wall reconstructs to u. Used by line-tied walls, where the copied
+     * ghost would hide the tension built between the wall and the first cell centre.
+     */
+    explicit FieldBoundaryConditionDivergenceFreeTransverseNeumann(bool const oddAboutWallValue)
+        : oddAboutWallValue_{oddAboutWallValue}
+    {
+    }
 
     FieldBoundaryConditionDivergenceFreeTransverseNeumann(
         FieldBoundaryConditionDivergenceFreeTransverseNeumann const&)
@@ -90,6 +105,18 @@ public:
                     auto const mirrorIndex
                         = gridLayout.boundaryMirrored(direction, side, centering, index);
                     Bc(index) = Bc(mirrorIndex);
+                    if (!oddAboutWallValue_)
+                        return;
+                    // odd reflection about the wall value extrapolated from the first two
+                    // interior cells: B_wall = (3 B_0 - B_1) / 2, B(ghost) = 2 B_wall - B(mirror)
+                    auto const first = gridLayout.boundaryMirrored(
+                        direction, side, centering,
+                        closestGhost_(index, iNormal, side, gridLayout, centering));
+                    auto second = first;
+                    second[iNormal]
+                        = side == Side::Lower ? second[iNormal] + 1 : second[iNormal] - 1;
+                    double const wall = 1.5 * Bc(first) - 0.5 * Bc(second);
+                    Bc(index)         = 2. * wall - Bc(mirrorIndex);
                 });
             }
         });
@@ -100,6 +127,18 @@ public:
                                                       localGhostBox);
     }
 
+private:
+    // the ghost point next to the wall on the line of `index` along the normal
+    static auto closestGhost_(auto index, std::size_t const iNormal, Side const side,
+                              GridLayoutT const& gridLayout, QtyCentering const centering)
+    {
+        auto const d   = static_cast<Direction>(iNormal);
+        index[iNormal] = side == Side::Lower ? gridLayout.physicalStartIndex(centering, d) - 1
+                                             : gridLayout.physicalEndIndex(centering, d) + 1;
+        return index;
+    }
+
+    bool oddAboutWallValue_ = false;
 }; // class FieldBoundaryConditionDivergenceFreeTransverseNeumann
 
 } // namespace PHARE::core

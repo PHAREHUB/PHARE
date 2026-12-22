@@ -1,5 +1,5 @@
-#ifndef PHARE_CORE_NUMERICS_TIME_INTEGRATOR_COMPUTE_FLUXES_HPP
-#define PHARE_CORE_NUMERICS_TIME_INTEGRATOR_COMPUTE_FLUXES_HPP
+#ifndef PHARE_CORE_NUMERICS_TIME_INTEGRATOR_COMPUTE_FLUXES_AND_SOURCES_HPP
+#define PHARE_CORE_NUMERICS_TIME_INTEGRATOR_COMPUTE_FLUXES_AND_SOURCES_HPP
 
 #include "amr/solvers/solver_mhd_field_evolvers.hpp"
 
@@ -13,7 +13,7 @@
 namespace PHARE::solver
 {
 template<typename FVMethodStrategy, typename MHDModel>
-class ComputeFluxes
+class ComputeFluxesAndSources
 {
     using level_t = MHDModel::level_t;
     // using Layout        = MHDModel::gridlayout_type;
@@ -35,13 +35,16 @@ class ComputeFluxes
 
     using ToPrimitiveConverter_t    = Dispatchers_t::ToPrimitiveConverter_t;
     using ToConservativeConverter_t = Dispatchers_t::ToConservativeConverter_t;
+    using ExternalFieldSource_t     = Dispatchers_t::ExternalFieldSource_t;
+    using PrimitiveBoundary_t       = Dispatchers_t::PrimitiveBoundary_t;
+    using LineTiedElectricField_t   = Dispatchers_t::LineTiedElectricField_t;
 
     using VecField    = MHDModel::vecfield_type;
     using Equations_t = FVMethod_t::Equations_t;
 
 
 public:
-    ComputeFluxes(PHARE::initializer::PHAREDict const& dict)
+    ComputeFluxesAndSources(PHARE::initializer::PHAREDict const& dict)
         : fVMethodInfo_{FVMethodInfo_t::FROM(dict["fv_method"])}
         , nonIdealInfo_{NonIdealInfo_t::FROM(dict["fv_method"])}
         , constrainedTransportInfo_{ConstrainedTransportInfo_t::FROM(dict["constrained_transport"])}
@@ -53,16 +56,22 @@ public:
                && nonIdealInfo_.nu == constrainedTransportInfo_.nu);
     }
 
-    void operator()(MHDModel& model, auto& state, auto& fluxes, auto& bc, level_t& level,
-                    double const newTime)
+    /**
+     * @param stateTime the time of @p state, at which time-dependent boundary conditions (a moving
+     * wall) are taken. It differs from @p newTime, the time stamped on the data, at every
+     * Runge-Kutta stage but the one starting from the end-of-step state.
+     */
+    void operator()(MHDModel& model, auto& state, auto& fluxes, auto& sources, auto& bc,
+                    level_t& level, double const newTime, double const stateTime)
     {
         ToPrimitiveConverter_t{level, model}(state, to_primitive_gamma_);
-        TimeSetter{level, model, newTime}(state.rho, state.rhoV, state.Etot, state.V, state.P);
+        PrimitiveBoundary_t{level, model}(state, stateTime);
+        TimeSetter{level, model, newTime}(state.rho, state.rhoV, state.Etot1, state.V, state.P);
 
         if (nonIdealInfo_.isNonIdeal)
         {
-            Ampere_t{level, model}(state.B, state.J);
-            TimeSetter{level, model, newTime}(state.B, state.J);
+            Ampere_t{level, model}(state.B1, state.J);
+            TimeSetter{level, model, newTime}(state.B1, state.J);
             NonIdealElectricField_t{level, model, nonIdealInfo_}(non_ideal_electric_state_, state);
         }
 
@@ -71,12 +80,14 @@ public:
 
         // unecessary if we decide to store both primitive and conservative variables
         ToConservativeConverter_t{level, model}(state, to_conservative_gamma_);
-        TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.rhoV, state.Etot);
+        TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.rhoV, state.Etot1);
 
         ConstrainedTransport_t{level, model,
                                constrainedTransportInfo_}(ct_, non_ideal_electric_state_, state);
 
         bc.fillElectricGhosts(state.E, level, newTime);
+        LineTiedElectricField_t{level, model}(state, stateTime);
+        ExternalFieldSource_t{level, model}(state, sources);
     }
 
     void registerResources(MHDModel& model)

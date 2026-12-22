@@ -1,5 +1,7 @@
 #include "gtest/gtest.h"
 
+#include <array>
+
 #include "core/boundary/boundary_defs.hpp"
 #include "core/numerics/boundary_condition/field_boundary_condition_divergence_free_transverse_neumann.hpp"
 #include "tests/core/numerics/boundary_condition/mhd_bc_test_fixtures.hpp"
@@ -155,7 +157,9 @@ struct DivFreeTransverseNeumannBC3D : testing::Test
     UsableVecFieldMHD<3> Bvec{"bc_test_B", layout, MHDQuantity::Vector::B};
 
 
-    DivFreeTransverseNeumannBC3D()
+    DivFreeTransverseNeumannBC3D() { fillLinear(); }
+
+    void fillLinear()
     {
         auto fill = [&](auto& f, double a, double b, double c, double d) {
             auto const shape = f.shape();
@@ -170,14 +174,22 @@ struct DivFreeTransverseNeumannBC3D : testing::Test
         fill(Bvec[2], 0.5, -0.6, 0.3, 3.0);
     }
 
-    void applyAndCheck(BoundaryLocation loc, Box<std::uint32_t, 3> const& ghostBox)
+    // the linear profiles filled above, per component: a i + b j + c k + d
+    static constexpr std::array<std::array<double, 4>, 3> linear{
+        {{0.3, 0.7, -0.2, 1.0}, {-0.2, 0.4, 0.5, 2.0}, {0.5, -0.6, 0.3, 3.0}}};
+
+    void applyAndCheck(BoundaryLocation loc, Box<std::uint32_t, 3> const& ghostBox,
+                       bool const oddAboutWallValue = false)
     {
         Direction const direction = getDirection(loc);
         Side const side           = getSide(loc);
         std::size_t const iNormal = static_cast<std::size_t>(direction);
 
+        if (oddAboutWallValue)
+            fillLinear(); // a previous wall changed the ghosts this one reads in the corners
         auto B = Bvec.super();
-        FieldBoundaryConditionDivergenceFreeTransverseNeumann<VecFieldMHD<3>, GridLayoutMHD3D> bc;
+        FieldBoundaryConditionDivergenceFreeTransverseNeumann<VecFieldMHD<3>, GridLayoutMHD3D> bc{
+            oddAboutWallValue};
         bc.apply(B, loc, ghostBox, layout, 0.0);
 
         for (std::size_t comp = 0; comp < 3; ++comp)
@@ -188,6 +200,16 @@ struct DivFreeTransverseNeumannBC3D : testing::Test
             auto const qty       = MHDQuantity::componentsQuantities(MHDQuantity::Vector::B)[comp];
             auto const centering = layout.centering(qty)[iNormal];
             for_each_point(layout.toFieldBox(ghostBox, qty), [&](auto const& index) {
+                if (oddAboutWallValue)
+                {
+                    // the odd reflection about the extrapolated wall value continues a linear
+                    // profile exactly
+                    auto const& [a, b, c, d] = linear[comp];
+                    EXPECT_NEAR(bField(index), a * index[0] + b * index[1] + c * index[2] + d,
+                                1e-12)
+                        << "comp=" << comp;
+                    return;
+                }
                 auto const mirror = layout.boundaryMirrored(direction, side, centering, index);
                 EXPECT_DOUBLE_EQ(bField(index), bField(mirror)) << "comp=" << comp;
             });
@@ -224,6 +246,17 @@ TEST_F(DivFreeTransverseNeumannBC3D, ZBoundariesKillDivergence)
 {
     applyAndCheck(BoundaryLocation::ZLower, mhd3DZLowerGhostBox());
     applyAndCheck(BoundaryLocation::ZUpper, mhd3DZUpperGhostBox());
+}
+
+TEST_F(DivFreeTransverseNeumannBC3D, OddReflectionAboutTheWallValueContinuesALinearField)
+{
+    for (auto const& [loc, box] : {std::pair{BoundaryLocation::XLower, mhd3DXLowerGhostBox()},
+                                   std::pair{BoundaryLocation::XUpper, mhd3DXUpperGhostBox()},
+                                   std::pair{BoundaryLocation::YLower, mhd3DYLowerGhostBox()},
+                                   std::pair{BoundaryLocation::YUpper, mhd3DYUpperGhostBox()},
+                                   std::pair{BoundaryLocation::ZLower, mhd3DZLowerGhostBox()},
+                                   std::pair{BoundaryLocation::ZUpper, mhd3DZUpperGhostBox()}})
+        applyAndCheck(loc, box, /*oddAboutWallValue=*/true);
 }
 
 

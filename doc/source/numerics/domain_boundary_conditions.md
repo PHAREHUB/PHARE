@@ -207,3 +207,82 @@ transverse Neumann condition. The normal component is then obtained by discretiz
 Eq. {eq}`eq:numerics_bc_divergence_free_normal_b` cell by cell from the boundary outwards: each
 ghost value of $B_n$ is computed from the one just set closer to the domain, so that the discrete
 divergence of $\vb{B}$ vanishes in every ghost cell. The value of $B_n$ on $\Gamma$ is left unchanged.
+
+On a line-tied wall the tangential ghosts are not copied but reflected oddly about the wall value
+extrapolated from the first two interior cells, $\vb{B}_{t,\Gamma} = (3 \vb{B}_{t,0} - \vb{B}_{t,1}) / 2$:
+
+$$
+\vb{B}_t(\vb{x}_G) = 2 \vb{B}_{t,\Gamma} - \vb{B}_t(\vb{x}_G^*)
+$$
+
+The reconstructed tangential field is then continuous across the wall and equal to
+$\vb{B}_{t,\Gamma}$ there, as the no-slip velocity ghost reconstructs to the wall velocity. A copied
+ghost would put the tangential field of the first cell centre on the wall and hide the magnetic
+tension built between the wall and that centre, which is what holds the twisted field lines.
+
+#### With an external field
+
+In MHD the magnetic field is split into an external field $\vb{B}_\text{ext}$ and the evolved
+perturbation $\vb{B}_1 = \vb{B} - \vb{B}_\text{ext}$, and the boundary conditions apply to
+$\vb{B}_1$ and to the reduced energy. $\vb{B}_\text{ext}$ is known everywhere, ghost cells
+included, and is divergence free. When the prescribed tangential field $\vb{B}_{0,t}$ is a total
+field, as for a super-magnetofast inflow, the constant Dirichlet discretization puts
+$\vb{B}_{0,t} - \vb{B}_{\text{ext},t}$ in the ghost cells of $\vb{B}_1$, with $\vb{B}_\text{ext}$
+recomputed on the patch at the time of the fill, and the normal component makes the discrete
+divergence of $\vb{B}_1$ vanish.
+
+(numerics-primitive-boundary-conditions)=
+## Conditions on the velocity and the pressure
+
+The conditions above each fill one conserved quantity from its own values. The MHD fluxes however
+are computed from the primitive variables, and the pressure deduced from the conserved ones in a
+ghost cell is
+
+$$
+P(\vb{x}_G) = (\gamma - 1) \left( E_\text{tot}(\vb{x}_G) - \frac{\rho v^2}{2}(\vb{x}_G) - \frac{B^2}{2}(\vb{x}_G) \right)
+$$
+
+where each term comes from a different condition. With a zero-gradient energy and a magnetic field
+extrapolated by the divergence-free transverse Neumann condition, whose normal component is not a
+copy of its mirror value, this is the pressure of the mirror cell plus
+$(\gamma - 1) \left( B^2(\vb{x}_G^*) - B^2(\vb{x}_G) \right) / 2$. Where the magnetic field varies
+along the normal and dominates the pressure, that difference exceeds the pressure and the ghost
+pressure is negative.
+
+Open, reflective and line-tied boundaries therefore also carry a condition on the primitive
+variables, applied in the ghost cells right after the conversion from the conserved variables, at
+every evaluation of the fluxes. The pressure is that of the mirror cell,
+$P(\vb{x}_G) = P(\vb{x}_G^*)$, and the velocity is
+
+| Boundary   | normal velocity          | tangential velocity                      |
+| ---------- | ------------------------ | ---------------------------------------- |
+| open       | $v_n(\vb{x}_G^*)$        | $\vb{v}_t(\vb{x}_G^*)$                   |
+| reflective | $- v_n(\vb{x}_G^*)$      | $\vb{v}_t(\vb{x}_G^*)$                   |
+| line-tied  | $- v_n(\vb{x}_G^*)$      | $2 \vb{u} - \vb{v}_t(\vb{x}_G^*)$        |
+
+with $\vb{u}$ the velocity of the wall at the foot of the ghost cell on $\Gamma$, zero for a wall
+at rest. A ghost cell beyond two or three boundaries, on an edge or a corner of the domain, takes
+the condition of the highest direction, as for the fields.
+
+The conserved momentum and energy keep their own conditions: those are what a refined level sees of
+the boundary when its ghost cells are interpolated from the next coarser level.
+
+### Time of a moving wall
+
+A Runge-Kutta step evaluates the fluxes of several states. The velocity of a moving wall, and the
+electric field it imposes, are taken at the time of the state the fluxes are computed from: $t^n$
+for the first stage, and for the next ones the time the intermediate state stands for
+($t^n + \Delta t$ then $t^n + \Delta t / 2$ for the third-order scheme).
+
+### Electric field on a moving line-tied wall
+
+The edges on which the tangential electric field is defined lie on $\Gamma$, and Faraday's law
+reads them to advance $B_n$ on $\Gamma$ and the tangential field of the first cell. On a moving
+line-tied wall the electric field computed by the scheme on these edges is replaced by
+
+$$
+E_{t_1} = - u_{t_2} \langle B_n \rangle_{t_2}, \qquad E_{t_2} = u_{t_1} \langle B_n \rangle_{t_1}
+$$
+
+where $\langle B_n \rangle_{t}$ is the average of the two faces of $\Gamma$ sharing the edge, taken
+across it, and $B_n$ includes the external field.

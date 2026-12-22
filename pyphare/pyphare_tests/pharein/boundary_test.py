@@ -210,6 +210,109 @@ class TestInflowOutflowData(unittest.TestCase):
             )
 
 
+class TestLineTiedWall(unittest.TestCase):
+    def _resolve(self, ndim=3, **zlower):
+        walls = {"zlower": {"type": "line-tied", **zlower}, "zupper": {"type": "line-tied"}}
+        if ndim == 1:
+            walls = {k.replace("z", "x"): v for k, v in walls.items()}
+        _, resolved = boundary.resolve_boundaries(
+            ndim, domain_boundaries=walls, model_options=["MHDModel"]
+        )
+        return resolved["xlower" if ndim == 1 else "zlower"]
+
+    def test_wall_at_rest_needs_no_parameter(self):
+        wall = self._resolve()
+        self.assertIsInstance(wall, boundary.LineTiedBoundary)
+        self.assertIsNone(wall.velocity)
+
+    def test_numbers_and_functions_become_functions_of_space_and_time(self):
+        wall = self._resolve(velocity=(0.5, lambda x, y, z, t: x * t, None))
+        ux, uy, uz = wall.velocity
+        self.assertEqual(0.5, ux(2.0, 0.0, 0.0, 3.0))
+        self.assertEqual(6.0, uy(2.0, 0.0, 0.0, 3.0))
+        self.assertEqual(0.0, uz(2.0, 0.0, 0.0, 3.0))
+
+    def test_velocity_normal_to_the_wall_rejected(self):
+        with self.assertRaises(ValueError):
+            self._resolve(velocity=(0.0, 0.0, 0.1))
+        with self.assertRaises(ValueError):
+            self._resolve(velocity=(0.0, 0.0, lambda x, y, z, t: x))
+
+    def test_velocity_needs_three_components(self):
+        with self.assertRaises(ValueError):
+            self._resolve(velocity=(0.1, 0.0))
+        with self.assertRaises(TypeError):
+            self._resolve(velocity=0.1)
+
+    def test_function_must_take_the_coordinates_and_the_time(self):
+        with self.assertRaises(ValueError):
+            self._resolve(velocity=(lambda x, y, z: x, 0.0, 0.0))
+        with self.assertRaises(TypeError):
+            self._resolve(velocity=("fast", 0.0, 0.0))
+
+    def test_1d_wall_moves_along_y_and_z(self):
+        wall = self._resolve(ndim=1, velocity=(0.0, lambda x, t: t, 0.0))
+        self.assertEqual(2.0, wall.velocity[1](0.0, 2.0))
+
+    def test_unknown_parameter_rejected(self):
+        with self.assertRaises(ValueError):
+            self._resolve(speed=1.0)
+
+    def test_potential_comes_with_a_velocity(self):
+        def phi(x, y, z, t):
+            return x * y * t
+
+        wall = self._resolve(velocity=(0.1, 0.0, 0.0), potential=phi)
+        self.assertIs(phi, wall.potential)
+        with self.assertRaises(ValueError):
+            self._resolve(potential=phi)
+
+    def test_potential_only_in_3d(self):
+        with self.assertRaises(ValueError):
+            self._resolve(ndim=1, velocity=(0.0, 0.1, 0.0), potential=lambda x, t: x)
+
+    def test_functions_with_defaults_or_varargs_are_accepted(self):
+        self._resolve(velocity=(lambda *args: args[0], lambda x, y, z, t, k=2.0: x, 0.0))
+
+    def _check_2d(self, uy, periodic_y=False):
+        import numpy as np
+
+        walls = {
+            "xlower": {"type": "line-tied", "velocity": (0.0, uy, 0.0)},
+            "xupper": {"type": "line-tied"},
+        }
+        if not periodic_y:
+            walls.update({"ylower": {"type": "line-tied"}, "yupper": {"type": "line-tied"}})
+        periodicities, resolved = boundary.resolve_boundaries(
+            2, domain_boundaries=walls, model_options=["MHDModel"]
+        )
+        boundary.check_line_tied_walls(
+            resolved, periodicities, np.array([1.0, 1.0]), [0.01, 0.01], final_time=2.0
+        )
+
+    def test_wall_moving_where_it_meets_another_wall_rejected(self):
+        with self.assertRaises(ValueError) as error:
+            self._check_2d(lambda x, y, t: 0.1 + 0 * y)
+        self.assertIn("ylower", str(error.exception))
+
+    def test_wall_at_rest_near_the_other_walls_accepted(self):
+        import numpy as np
+
+        def bump(x, y, t):
+            return np.where(np.abs(y - 0.5) < 0.25, np.cos(2 * np.pi * (y - 0.5)) ** 2, 0.0) * t
+
+        self._check_2d(bump)
+
+    def test_wall_may_move_along_a_periodic_direction(self):
+        self._check_2d(lambda x, y, t: 0.1 + 0 * y, periodic_y=True)
+
+    def test_potential_must_be_a_function_of_space_and_time(self):
+        with self.assertRaises(ValueError):
+            self._resolve(velocity=(0.1, 0.0, 0.0), potential=1.0)
+        with self.assertRaises(ValueError):
+            self._resolve(velocity=(0.1, 0.0, 0.0), potential=lambda x, y, z: x)
+
+
 class TestBoundaryTypeEnum(unittest.TestCase):
     def test_every_type_maps_to_a_cpp_enum_member(self):
         from pyphare.cpp import cpp_etc_lib
