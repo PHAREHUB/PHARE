@@ -199,7 +199,7 @@ Creating the fine level
 A new fine level, or one rebuilt by a regrid, is *not* sampled again from the user
 functions: its B is refined from the coarse level, so each fine cell starts with the
 divergence of its coarse parent (hybrid:
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L787-L806`; MHD:
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L833-L852`; MHD:
 :src:`src/amr/messengers/mhd_messenger.hpp#L503-L524`). Only the second-order operator exists
 (``refinement_order`` must be 2).
 
@@ -294,8 +294,8 @@ A fine level needs B in its level ghost cells during every sub-step. They are fi
 this order: the coarse B is first interpolated in time, between its values at the start
 and at the end of the coarse step, then the result is refined with the two-stage
 operator (SAMRAI does the time interpolation on the coarse data before the refinement:
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L848-L856`,
-:src:`src/amr/messengers/mhd_messenger.hpp#L558-L595`). A time mix of two fields with
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L906-L914`,
+:src:`src/amr/messengers/mhd_messenger.hpp#L559-L595`). A time mix of two fields with
 the same divergence has that divergence, so the refined ghost cells get the divergence of
 their coarse parent, with one exception: the ghost cells that touch the fine interior.
 There, the face on the border itself belongs to the fine level and is advanced, not
