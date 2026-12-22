@@ -877,49 +877,60 @@ TYPED_TEST(IonUpdaterTest, momentsAreChangedInMomentsOnlyMode)
 
 
 
-// updatePopulations with a function giving the fields of each population (ion friction): the
-// function is called once per population, and only the population given other fields is pushed
-// differently
-TYPED_TEST(IonUpdaterTest, eachPopulationIsPushedWithItsOwnFields)
+// updatePopulations with a part of E on the moment nodes for each population (ion friction): a
+// uniform one pushes as the same shift of the Yee E, and only the population it is given to
+TYPED_TEST(IonUpdaterTest, eachPopulationIsPushedWithItsOwnNodalField)
 {
     using Electromag = TestFixture::Electromag;
     typename TestFixture::IonUpdater_t ionUpdater{init_dict["simulation"]["algo"]["ion_updater"]};
+    auto constexpr shift = 0.5;
 
-    // the same fields, E_x shifted for the second population
     ElectromagBuffers<TestFixture::dim, TestFixture::interp_order> shiftedBuffers{this->emBuffers,
                                                                                   this->layout};
     Electromag shifted{init_dict["electromag"]};
     shiftedBuffers.setBuffers(shifted);
     for (auto& e : shiftedBuffers.E[0])
-        e += 0.5;
+        e += shift;
 
-    auto const moments = [&]() {
+    using VecField = TestFixture::IonUpdater_t::VecField;
+    UsableVecField<TestFixture::dim> zero{"zero", this->layout, HybridQuantity::Vector::V};
+    UsableVecField<TestFixture::dim> along_x{"along_x", this->layout, HybridQuantity::Vector::V};
+    for (std::uint8_t c = 0; c < 3; ++c)
+    {
+        zero[c].zero();
+        along_x[c].zero();
+    }
+    for (auto& k : along_x[0])
+        k = shift;
+    std::vector<VecField> const nodalE{zero, along_x};
+
+    auto const fluxX = [&]() {
         std::vector<std::vector<double>> all;
         for (auto const& pop : this->ions)
         {
-            auto const& n = pop.particleDensity();
-            all.emplace_back(n.data(), n.data() + n.size());
-            for (auto const& f : pop.flux())
-                all.emplace_back(f.data(), f.data() + f.size());
+            auto const& f = pop.flux()(Component::X);
+            all.emplace_back(f.data(), f.data() + f.size());
         }
         return all;
     };
+    auto const maxDiff = [](auto const& a, auto const& b) {
+        auto max = 0.;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            max = std::max(max, std::abs(a[i] - b[i]));
+        return max;
+    };
 
-    ionUpdater.updatePopulations(this->ions, this->EM, this->boxing, this->dt,
-                                 UpdaterMode::domain_only);
-    auto const shared = moments();
+    auto const mode = UpdaterMode::domain_only; // the particles stay at time n
+    ionUpdater.updatePopulations(this->ions, this->EM, this->boxing, this->dt, mode);
+    auto const without = fluxX();
+    ionUpdater.updatePopulations(this->ions, shifted, this->boxing, this->dt, mode);
+    auto const withShiftedE = fluxX();
+    ionUpdater.updatePopulations(this->ions, this->EM, this->boxing, this->dt, mode, nodalE);
+    auto const withNodalE = fluxX();
 
-    auto calls = 0u;
-    ionUpdater.updatePopulations(
-        this->ions,
-        [&](auto const&) -> Electromag const& { return ++calls == 1 ? this->EM : shifted; },
-        this->boxing, this->dt, UpdaterMode::domain_only);
-    auto const perPopulation = moments();
-
-    ASSERT_EQ(calls, 2u);
-    for (std::size_t i = 0; i < 4; ++i) // first population: same fields, same bits
-        EXPECT_EQ(perPopulation[i], shared[i]);
-    EXPECT_NE(perPopulation[5], shared[5]); // second population, flux x: pushed by shifted E_x
+    EXPECT_EQ(withNodalE[0], without[0]);
+    EXPECT_GT(maxDiff(withNodalE[1], without[1]), 1e-6);
+    EXPECT_LT(maxDiff(withNodalE[1], withShiftedE[1]), 1e-12);
 }
 
 

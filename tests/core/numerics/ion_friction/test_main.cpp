@@ -1,6 +1,7 @@
 #include "phare_core.hpp"
 #include "simulator/simulator_def.hpp"
 
+#include "core/numerics/interpolator/interpolator.hpp"
 #include "core/numerics/ion_friction/ion_friction.hpp"
 #include "core/numerics/ohm/ohm.hpp"
 
@@ -12,26 +13,35 @@
 #include <limits>
 #include <deque>
 #include <memory>
+#include <random>
 #include <vector>
 
 using namespace PHARE::core;
 
 
-// the electric field seen by the ions of each population (IonFriction), against the friction
-// force of ion_friction.hpp: F_s = eta q_s^2 n_e^2 / S (Ve - V_s), S = sum_k q_k^2 n_k,
-// Ve = (sum_k q_k F_k - J) / n_e, n_e = sum_k q_k n_k
+// the electric field seen by the ions of each population (IonFriction: yeeField on the E points +
+// populationField K on the moment nodes), against the friction force of ion_friction.hpp:
+// F_s = eta q_s^2 n_e^2 / S (Ve - V_s), S = sum_k q_k^2 n_k, Ve = (sum_k q_k F_k - J) / n_e,
+// n_e = sum_k q_k n_k
 template<typename TypeInfo>
 struct IonFrictionTest : public ::testing::Test
 {
     static constexpr auto dim    = typename TypeInfo::first_type{}();
     static constexpr auto interp = typename TypeInfo::second_type{}();
 
-    using GridLayout_t
-        = PHARE::core::PHARE_Types<PHARE::SimOpts{dim, interp}>::Hybrid::GridLayout_t;
-    using Grid_t     = Grid<NdArrayVector<dim>, HybridQuantity::Scalar>;
-    using VecField_t = UsableVecField<dim>;
+    using Hybrid_t        = PHARE::core::PHARE_Types<PHARE::SimOpts{dim, interp}>::Hybrid;
+    using GridLayout_t    = Hybrid_t::GridLayout_t;
+    using ParticleArray_t = Hybrid_t::ParticleArray_t;
+    using Grid_t          = Grid<NdArrayVector<dim>, HybridQuantity::Scalar>;
+    using VecField_t      = UsableVecField<dim>;
 
     static constexpr double eta = 0.7;
+
+    struct YeeFields // what the Interpolator reads of an Electromag
+    {
+        using vecfield_type = VecField_t;
+        VecField_t E, B;
+    };
 
     // the test vector fields point to their own grids: built in place, never moved
     struct Pop
@@ -134,23 +144,21 @@ struct IonFrictionTest : public ::testing::Test
         return ions;
     }
 
-    // E and J noisy everywhere (only the shrunk ghost box of J is read)
+    // E and J noisy everywhere
     VecField_t E  = vector("E", HybridQuantity::Vector::E);
     VecField_t J  = vector("J", HybridQuantity::Vector::J);
     VecField_t Es = vector("Es", HybridQuantity::Vector::E);
-    Grid_t W      = scalar("W");
-    VecField_t P  = vector("P", HybridQuantity::Vector::V);
+    VecField_t G  = vector("G", HybridQuantity::Vector::V);
+    VecField_t K  = vector("K", HybridQuantity::Vector::V);
 
     IonFriction<GridLayout_t> const friction{layout, eta};
 
-    // Es of pop from the current moments, as the solver's trial push
-    void field(Pop const& pop, Ions const& ions)
+    // Es and K of pop from the current moments, as the solver
+    void fields(Pop const& pop, Ions const& ions, FrictionPush const push = FrictionPush::trial)
     {
-        if (ions.size() == 1)
-            return friction.minusEtaJ(J, E, Es);
-        friction.weight(ions, W, FrictionPush::trial);
-        friction.populationTerm(pop, ions, P, FrictionPush::trial);
-        friction.field(pop.charge(), W, P, J, E, Es);
+        IonDrift::drift(ions, G, push);
+        friction.populationField(pop, ions, J, K, push);
+        friction.yeeField(J, G, E, Es);
     }
 
     IonFrictionTest()
@@ -191,20 +199,11 @@ TYPED_TEST_SUITE(IonFrictionTest, TypeInfos);
 
 
 
-// one population, through the general path (W, P): the ions feel E - eta J, whatever their charge
-// and moments
+// one population: the ions feel E - eta J, whatever their charge and moments, by the short path
+// (no moment) as by the general one, where K = 0
 TYPED_TEST(IonFrictionTest, OnePopulationFeelsEMinusEtaJ)
 {
-    for (auto const q : {1., 2.})
-    {
-        auto const ionsPtr = this->ions({q});
-        auto const& ions   = *ionsPtr;
-        IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout,
-                                                                       TestFixture::eta};
-        friction.weight(ions, this->W, FrictionPush::trial);
-        friction.populationTerm(ions.pops[0], ions, this->P, FrictionPush::trial);
-        friction.field((ions.pops[0]).charge(), this->W, this->P, this->J, this->E, this->Es);
-
+    auto const expectEMinusEtaJ = [&]() {
         for (auto const c : {Component::X, Component::Y, Component::Z})
             EXPECT_LT(this->maxAbsInner(this->Es(c),
                                         [&](auto... ijk) {
@@ -213,33 +212,40 @@ TYPED_TEST(IonFrictionTest, OnePopulationFeelsEMinusEtaJ)
                                                       - TestFixture::eta * this->J(c)(ijk...));
                                         }),
                       1e-13);
+    };
+
+    this->friction.yeeField(this->J, this->E, this->Es);
+    expectEMinusEtaJ();
+
+    for (auto const q : {1., 2.})
+    {
+        auto const ions = this->ions({q});
+        this->fields(ions->pops[0], *ions);
+        expectEMinusEtaJ();
+        for (auto const c : {Component::X, Component::Y, Component::Z})
+            EXPECT_LT(
+                this->maxAbsInner(this->K(c), [&](auto... ijk) { return this->K(c)(ijk...); }),
+                1e-13);
     }
 }
 
 
 
-// a single population takes the short path (minusEtaJ): the friction terms and the moments are
-// never read
-TYPED_TEST(IonFrictionTest, OnePopulationDoesNotReadWeightNorMoments)
+// curl B is not known on the outermost ghost layer of J: the next layer inward is copied there
+TYPED_TEST(IonFrictionTest, OuterGhostsOfJTakeTheNextLayer)
 {
-    auto const ionsPtr = this->ions({1.});
-    auto& ions         = *ionsPtr;
-    auto const nan     = std::numeric_limits<double>::quiet_NaN();
-    this->fill(this->W, nan);
-    this->fill(ions.pops[0].n, nan);
+    auto const nan = std::numeric_limits<double>::quiet_NaN();
     for (auto const c : {Component::X, Component::Y, Component::Z})
-        this->fill(this->P(c), nan);
-
-    this->field(ions.pops[0], ions); // one population: minusEtaJ
-
+    {
+        this->fill(this->J(c), nan);
+        this->layout.evalOnShrinkedGhostBox(this->J(c),
+                                            ConstArray<std::uint32_t, TestFixture::dim>(1),
+                                            [&](auto const&... ijk) { this->J(c)(ijk...) = 0.3; });
+    }
+    this->friction.fillOuterGhosts(this->J);
     for (auto const c : {Component::X, Component::Y, Component::Z})
-        EXPECT_LT(this->maxAbsInner(this->Es(c),
-                                    [&](auto... ijk) {
-                                        return this->Es(c)(ijk...)
-                                               - (this->E(c)(ijk...)
-                                                  - TestFixture::eta * this->J(c)(ijk...));
-                                    }),
-                  1e-14);
+        this->layout.evalOnGhostBox(
+            this->J(c), [&](auto const&... ijk) { EXPECT_EQ(this->J(c)(ijk...), 0.3); });
 }
 
 
@@ -247,14 +253,12 @@ TYPED_TEST(IonFrictionTest, OnePopulationDoesNotReadWeightNorMoments)
 // eta varying in space (damping layer): one population feels E - eta(x) J at each E point
 TYPED_TEST(IonFrictionTest, OnePopulationFeelsLocalEta)
 {
-    auto const ionsPtr = this->ions({1.});
-    auto const& ions   = *ionsPtr;
-    auto const etaAt   = [](auto const& /*Ec*/, auto const& i, auto const&... /*jk*/) {
+    auto const etaAt = [](auto const& /*Ec*/, auto const& i, auto const&... /*jk*/) {
         return 0.1 + 0.05 * static_cast<double>(i);
     };
     IonFriction<typename TestFixture::GridLayout_t, decltype(etaAt)> const friction{this->layout,
                                                                                     etaAt};
-    friction.minusEtaJ(this->J, this->E, this->Es);
+    friction.yeeField(this->J, this->E, this->Es);
 
     for (auto const c : {Component::X, Component::Y, Component::Z})
         EXPECT_LT(this->maxAbsInner(this->Es(c),
@@ -320,26 +324,25 @@ TYPED_TEST(IonFrictionTest, UniformPopulationsFeelTheirOwnDrag)
                 Fq[c] += cs.q[s] * cs.n[s] * cs.V[s][c];
         }
 
-        IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout,
-                                                                       TestFixture::eta};
-        friction.weight(ions, this->W, FrictionPush::trial);
-
         auto total = std::array{0., 0., 0.};
         for (std::size_t s = 0; s < cs.q.size(); ++s)
         {
-            friction.populationTerm(ions.pops[s], ions, this->P, FrictionPush::trial);
-            friction.field((ions.pops[s]).charge(), this->W, this->P, this->J, this->E, this->Es);
+            this->fields(ions.pops[s], ions);
             for (std::size_t c = 0; c < 3; ++c)
             {
                 auto const comp     = static_cast<Component>(c);
                 auto const Ve       = (Fq[c] - Jv[c]) / ne;
                 auto const expected = TestFixture::eta * cs.q[s] * cs.q[s] * ne * ne / S
                                       * (Ve - cs.V[s][c]); // force on one ion
-                // E = 0 here: the force on one ion is q_s Es, on the whole ghost box
+                // E = 0 here: the force on one ion is q_s (Es + K), both uniform
+                auto const K  = this->K(comp).data()[0];
                 auto maxError = 0.;
                 this->layout.evalOnGhostBox(this->Es(comp), [&](auto const&... ijk) {
                     maxError = TestFixture::maxOrNaN(
-                        maxError, std::abs(cs.q[s] * this->Es(comp)(ijk...) - expected));
+                        maxError, std::abs(cs.q[s] * (this->Es(comp)(ijk...) + K) - expected));
+                });
+                this->layout.evalOnGhostBox(this->K(comp), [&](auto const&... ijk) {
+                    maxError = TestFixture::maxOrNaN(maxError, std::abs(this->K(comp)(ijk...) - K));
                 });
                 EXPECT_LT(maxError, 1e-13);
                 total[c] += cs.n[s] * expected;
@@ -400,19 +403,21 @@ TYPED_TEST(IonFrictionTest, EmptyNodesGiveFiniteFields)
         this->fill(pop1.F(c), 0.);
     this->sumMoments(ions);
 
-    IonFriction<typename TestFixture::GridLayout_t> const friction{this->layout, TestFixture::eta};
-    friction.weight(ions, this->W, FrictionPush::trial);
     for (auto const& pop : ions.pops)
     {
-        friction.populationTerm(pop, ions, this->P, FrictionPush::trial);
-        friction.field((pop).charge(), this->W, this->P, this->J, this->E, this->Es);
+        this->fields(pop, ions);
         for (auto const c : {Component::X, Component::Y, Component::Z})
+        {
             this->layout.evalOnGhostBox(this->Es(c), [&](auto const&... ijk) {
                 EXPECT_TRUE(std::isfinite(this->Es(c)(ijk...)));
             });
+            this->layout.evalOnGhostBox(this->K(c), [&](auto const&... ijk) {
+                EXPECT_TRUE(std::isfinite(this->K(c)(ijk...)));
+            });
+        }
     }
 
-    // all populations empty: E is left as it is
+    // all populations empty: nothing to exchange
     auto const vacuumPtr = this->ions({1., 2.});
     auto& vacuum         = *vacuumPtr;
     for (auto& pop : vacuum.pops)
@@ -422,13 +427,10 @@ TYPED_TEST(IonFrictionTest, EmptyNodesGiveFiniteFields)
             this->fill(pop.F(c), 0.);
     }
     this->sumMoments(vacuum);
-    friction.weight(vacuum, this->W, FrictionPush::trial);
-    friction.populationTerm(vacuum.pops[0], vacuum, this->P, FrictionPush::trial);
-    friction.field((vacuum.pops[0]).charge(), this->W, this->P, this->J, this->E, this->Es);
+    this->fields(vacuum.pops[0], vacuum);
     for (auto const c : {Component::X, Component::Y, Component::Z})
-        this->layout.evalOnGhostBox(this->Es(c), [&](auto const&... ijk) {
-            EXPECT_EQ(this->Es(c)(ijk...), this->E(c)(ijk...));
-        });
+        this->layout.evalOnGhostBox(this->K(c),
+                                    [&](auto const&... ijk) { EXPECT_EQ(this->K(c)(ijk...), 0.); });
 }
 
 
@@ -475,28 +477,104 @@ TYPED_TEST(IonFrictionTest, IonDriftIsZeroInVacuum)
 }
 
 
-// noisy moments, mixed charges: the real push with unchanged moments gives the trial field
-// again (average of two equal terms)
-TYPED_TEST(IonFrictionTest, RealPushWithUnchangedMomentsGivesTheTrialField)
+// noisy moments, mixed charges: the real push with unchanged moments gives the trial terms again
+// (average of two equal terms)
+TYPED_TEST(IonFrictionTest, RealPushWithUnchangedMomentsKeepsTheTrialTerms)
 {
-    auto const ionsPtr = this->ions({1., 2., 1.});
-    auto const& ions   = *ionsPtr;
-    auto Es            = this->vector("EsReal", HybridQuantity::Vector::E);
-
-    for (auto const& pop : ions.pops)
+    auto const ions = this->ions({1., 2., 1.});
+    for (auto const& pop : ions->pops)
     {
-        this->field(pop, ions); // trial terms in W and P
-        this->friction.weight(ions, this->W, FrictionPush::real);
-        this->friction.populationTerm(pop, ions, this->P, FrictionPush::real);
-        this->friction.field(pop.charge(), this->W, this->P, this->J, this->E, Es);
+        this->fields(pop, *ions);
+        auto trialG = this->vector("trialG", HybridQuantity::Vector::V);
+        auto trialK = this->vector("trialK", HybridQuantity::Vector::V);
         for (auto const c : {Component::X, Component::Y, Component::Z})
-        {
-            auto maxError = 0.;
-            this->layout.evalOnGhostBox(Es(c), [&](auto const&... ijk) {
-                maxError = TestFixture::maxOrNaN(maxError,
-                                                 std::abs(Es(c)(ijk...) - this->Es(c)(ijk...)));
+            this->layout.evalOnGhostBox(trialK(c), [&](auto const&... ijk) {
+                trialG(c)(ijk...) = this->G(c)(ijk...);
+                trialK(c)(ijk...) = this->K(c)(ijk...);
             });
-            EXPECT_LT(maxError, 1e-14);
+
+        this->fields(pop, *ions, FrictionPush::real);
+        for (auto const c : {Component::X, Component::Y, Component::Z})
+            this->layout.evalOnGhostBox(trialK(c), [&](auto const&... ijk) {
+                EXPECT_NEAR(this->G(c)(ijk...), trialG(c)(ijk...), 1e-14);
+                EXPECT_NEAR(this->K(c)(ijk...), trialK(c)(ijk...), 1e-14);
+            });
+    }
+}
+
+
+
+/* The momentum exchanged between the populations cancels on the particles, not only on the nodes:
+ * with K gathered where the moments were deposited, sum_p q w K(x_p) = 0 to rounding, whatever the
+ * density (here random cells, a single population in half of the box) and J.
+ */
+TYPED_TEST(IonFrictionTest, PopulationKicksCancelOnTheParticles)
+{
+    using ParticleArray_t     = TestFixture::ParticleArray_t;
+    static constexpr auto dim = TestFixture::dim;
+
+    typename TestFixture::YeeFields yee{this->vector("E0", HybridQuantity::Vector::E),
+                                        this->vector("B0", HybridQuantity::Vector::B)};
+    for (auto const c : {Component::X, Component::Y, Component::Z})
+    {
+        this->fill(yee.E(c), 0.);
+        this->fill(yee.B(c), 0.);
+    }
+
+    Interpolator<dim, TestFixture::interp> interpolator;
+    std::mt19937_64 rng{1337};
+    std::uniform_real_distribution<double> unit{0., 1.};
+    std::uniform_int_distribution<int> cell{0, 11}; // the layout has 12 cells per direction
+    auto const box = this->layout.AMRBox();
+
+    for (auto const& charges : {std::vector{1., 1.}, std::vector{1., 2., 1.}})
+    {
+        auto const ions = this->ions(charges);
+        std::vector<ParticleArray_t> particles;
+        for (std::size_t s = 0; s < charges.size(); ++s)
+        {
+            auto& pop   = ions->pops[s];
+            auto& array = particles.emplace_back(grow(box, 1));
+            for (int i = 0; i < 1000; ++i)
+            {
+                auto& particle = array.emplace_back();
+                for (std::size_t d = 0; d < dim; ++d)
+                {
+                    particle.iCell[d] = box.lower[d] + cell(rng);
+                    particle.delta[d] = unit(rng);
+                }
+                if (s > 0) // only the first population in the lower half
+                    particle.iCell[0] = std::max(particle.iCell[0], box.upper[0] / 2);
+                particle.weight = unit(rng);
+                particle.v      = {unit(rng) + s, unit(rng) - s, unit(rng)};
+            }
+            this->fill(pop.n, 0.);
+            for (auto const c : {Component::X, Component::Y, Component::Z})
+                this->fill(pop.F(c), 0.);
+            interpolator(makeIndexRange(array), pop.n, pop.F, this->layout);
+        }
+        this->sumMoments(*ions);
+
+        auto sum = std::array{0., 0., 0.}, sumAbs = std::array{0., 0., 0.};
+        for (std::size_t s = 0; s < charges.size(); ++s)
+        {
+            this->fields(ions->pops[s], *ions);
+            PushFields<typename TestFixture::YeeFields> const fields{yee, &this->K};
+            for (auto const& particle : particles[s])
+            {
+                auto const [pE, pB] = interpolator(particle, fields, this->layout);
+                for (std::size_t c = 0; c < 3; ++c)
+                {
+                    auto const kick = charges[s] * particle.weight * pE[c];
+                    sum[c] += kick;
+                    sumAbs[c] += std::abs(kick);
+                }
+            }
+        }
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            EXPECT_GT(sumAbs[c], 0.1);
+            EXPECT_LT(std::abs(sum[c]), 1e-13 * sumAbs[c]);
         }
     }
 }
@@ -505,7 +583,7 @@ TYPED_TEST(IonFrictionTest, RealPushWithUnchangedMomentsGivesTheTrialField)
 
 /* Two uniform counterstreams, q = m = 1, n = 1/2 each, V = +v and -v: the ion flux is zero and
  * each population feels -eta V_s, so v(t) = v0 exp(-eta t). E holds eta J (Ohm's law, no other
- * term here), which the ions must not feel: Es = -eta V_s whatever J.
+ * term here), which the ions must not feel: Es + K = -eta V_s whatever J.
  * One step, as the solver does it: a trial push from the time-n moments (its terms are kept),
  * then the real push from the time-n velocity with the average of the kept terms and of those of
  * the predicted moments. With x = eta dt: trial v (1 - x), real v (1 - x + x^2 / 2) (midpoint).
@@ -527,10 +605,8 @@ TYPED_TEST(IonFrictionTest, CounterstreamsDecayAtSecondOrderInTime)
         this->fill(this->E(static_cast<Component>(c)), eta * Jv[c]);
     }
 
-    auto const& friction = this->friction;
-    auto& W              = this->W;
-    auto P               = std::array{this->vector("P0", HybridQuantity::Vector::V),
-                        this->vector("P1", HybridQuantity::Vector::V)};
+    auto K = std::array{this->vector("K0", HybridQuantity::Vector::V),
+                        this->vector("K1", HybridQuantity::Vector::V)};
 
     // the moments of velocities v (+v, -v along every axis)
     auto const setMoments = [&](std::array<double, 2> const& v) {
@@ -540,31 +616,31 @@ TYPED_TEST(IonFrictionTest, CounterstreamsDecayAtSecondOrderInTime)
         this->sumMoments(ions);
     };
 
-    // dv_s/dt = Es (q = m = 1, no B), the same along every axis and on every node
+    // dv_s/dt = Es + K (q = m = 1, no B), the same along every axis and on every node; G = 0
     auto const kick = [&](std::size_t const s, FrictionPush const push) {
-        friction.populationTerm(ions.pops[s], ions, P[s], push);
-        friction.field(1., W, P[s], this->J, this->E, this->Es);
-        auto value = std::numeric_limits<double>::quiet_NaN(); // on the first node
+        this->friction.populationField(ions.pops[s], ions, this->J, K[s], push);
+        this->friction.yeeField(this->J, this->E, this->Es);
+        auto const value = this->Es(Component::X).data()[0] + K[s](Component::X).data()[0];
         for (auto const c : {Component::X, Component::Y, Component::Z})
+        {
             this->layout.evalOnGhostBox(this->Es(c), [&](auto const&... ijk) {
-                if (std::isnan(value))
-                    value = this->Es(c)(ijk...);
-                EXPECT_NEAR(this->Es(c)(ijk...), value, 1e-14);
+                EXPECT_NEAR(this->Es(c)(ijk...), 0., 1e-14);
             });
+            this->layout.evalOnGhostBox(
+                K[s](c), [&](auto const&... ijk) { EXPECT_NEAR(K[s](c)(ijk...), value, 1e-14); });
+        }
         return value;
     };
 
     // one step from v; centered = false: the real push with the predicted terms alone
     auto const step = [&](std::array<double, 2> const& v, double const dt, bool const centered) {
         setMoments(v);
-        friction.weight(ions, W, FrictionPush::trial);
         std::array<double, 2> predicted;
         for (std::size_t s = 0; s < 2; ++s)
             predicted[s] = v[s] + dt * kick(s, FrictionPush::trial);
 
         setMoments(predicted);
         auto const real = centered ? FrictionPush::real : FrictionPush::trial;
-        friction.weight(ions, W, real);
         std::array<double, 2> next;
         for (std::size_t s = 0; s < 2; ++s)
             next[s] = v[s] + dt * kick(s, real);

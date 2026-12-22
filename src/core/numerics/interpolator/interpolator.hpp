@@ -533,6 +533,19 @@ namespace detail
 
 
 
+/* The fields pushing the particles of one population: E and B on the Yee mesh and, if any, a part
+ * of E known on the moment nodes. Particles gather that part with the weights they deposit their
+ * moments with: the force on them is then exactly q n nodalE, summed over the moment nodes.
+ */
+template<typename Electromag>
+struct PushFields
+{
+    Electromag const& yee;
+    Electromag::vecfield_type const* nodalE = nullptr;
+};
+
+
+
 /** \brief Interpolator is used to perform particle-mesh interpolations using
  * 1st, 2nd or 3rd order interpolation in 1D, 2D or 3D, on a given layout.
  */
@@ -613,6 +626,27 @@ public:
         pBy = meshToParticle<Scalar::By>(By, layout, indexWeights);
         pBz = meshToParticle<Scalar::Bz>(Bz, layout, indexWeights);
 
+        return particle_EB;
+    }
+
+
+    template<typename Particle_t, typename Electromag, typename GridLayout>
+    PHARE_ALWAYS_INLINE auto operator()(Particle_t& currPart, PushFields<Electromag> const& fields,
+                                        GridLayout const& layout)
+    {
+        using Scalar = HybridQuantity::Scalar;
+
+        auto particle_EB = (*this)(currPart, fields.yee, layout); // sets the weights used below
+        if (fields.nodalE)
+        {
+            auto const indexWeights  = std::forward_as_tuple(dual_startIndex_, dual_weights_,
+                                                             primal_startIndex_, primal_weights_);
+            auto& pE                 = std::get<0>(particle_EB);
+            auto const& [Kx, Ky, Kz] = (*fields.nodalE)();
+            pE[0] += meshToParticle<Scalar::Vx>(Kx, layout, indexWeights);
+            pE[1] += meshToParticle<Scalar::Vy>(Ky, layout, indexWeights);
+            pE[2] += meshToParticle<Scalar::Vz>(Kz, layout, indexWeights);
+        }
         return particle_EB;
     }
 

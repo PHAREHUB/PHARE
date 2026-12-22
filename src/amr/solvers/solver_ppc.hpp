@@ -71,29 +71,29 @@ private:
     Electromag electromagIons_{"EMIons"};
     VecFieldT Javg_{this->name() + "_Javg", core::HybridQuantity::Vector::J};
 
-    // the friction terms W and P of each population on the moment nodes (keepsFrictionTerms_),
+    // the friction terms G and K of each population on the moment nodes (keepsFrictionTerms_),
     // kept from the trial push and averaged with the predicted ones for the real push
     // (core::FrictionPush)
     struct FrictionTerms
     {
-        FieldT W;
-        std::vector<VecFieldT> P; // one per population, never resized once registered
+        VecFieldT G;
+        std::vector<VecFieldT> K; // one per population, never resized once registered
 
         NO_DISCARD bool isUsable() const
         {
-            return W.isUsable() and core::all(P, [](auto const& p) { return p.isUsable(); });
+            return G.isUsable() and core::all(K, [](auto const& k) { return k.isUsable(); });
         }
         NO_DISCARD bool isSettable() const
         {
-            return W.isSettable() and core::all(P, [](auto const& p) { return p.isSettable(); });
+            return G.isSettable() and core::all(K, [](auto const& k) { return k.isSettable(); });
         }
         // const too: allocate() is const (as Electromag)
-        NO_DISCARD auto getCompileTimeResourcesViewList() { return std::forward_as_tuple(W); }
-        NO_DISCARD auto getCompileTimeResourcesViewList() const { return std::forward_as_tuple(W); }
-        NO_DISCARD auto& getRunTimeResourcesViewList() { return P; }
-        NO_DISCARD auto const& getRunTimeResourcesViewList() const { return P; }
+        NO_DISCARD auto getCompileTimeResourcesViewList() { return std::forward_as_tuple(G); }
+        NO_DISCARD auto getCompileTimeResourcesViewList() const { return std::forward_as_tuple(G); }
+        NO_DISCARD auto& getRunTimeResourcesViewList() { return K; }
+        NO_DISCARD auto const& getRunTimeResourcesViewList() const { return K; }
     };
-    FrictionTerms frictionTerms_{{this->name() + "_frictionW", core::HybridQuantity::Scalar::rho},
+    FrictionTerms frictionTerms_{{this->name() + "_frictionG", core::HybridQuantity::Vector::V},
                                  {}};
     std::unordered_map<std::size_t, double> oldTime_;
 
@@ -271,11 +271,11 @@ void SolverPPC<HybridModel, AMR_Types>::registerResources(IPhysicalModel_t& mode
         hmodel.resourcesManager->registerResources(electromagIons_);
         hmodel.resourcesManager->registerResources(Javg_);
     }
-    if (keepsFrictionTerms_(hmodel) and frictionTerms_.P.empty())
+    if (keepsFrictionTerms_(hmodel) and frictionTerms_.K.empty())
     {
-        frictionTerms_.P.reserve(hmodel.state.ions.size());
+        frictionTerms_.K.reserve(hmodel.state.ions.size());
         for (auto const& pop : hmodel.state.ions)
-            frictionTerms_.P.emplace_back(this->name() + "_frictionP_" + pop.name(),
+            frictionTerms_.K.emplace_back(this->name() + "_frictionK_" + pop.name(),
                                           core::HybridQuantity::Vector::V);
         hmodel.resourcesManager->registerResources(frictionTerms_);
     }
@@ -744,13 +744,13 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
 
 
 
-/* With a resistive Ohm's law, E holds eta J, the friction of the ions on the electrons. Each
- * population is pushed with E plus the reaction of that friction on it (IonFriction): E - eta J
- * for a single population. J is curl of B average, as the eta J held by E average.
- * With two populations or more the correction also depends on the moments. The trial push
- * (domain_only) reads the time-n moments and keeps its terms; the real push restarts from the
- * time-n particles, so it uses the average of these and of the terms of the predicted moments,
- * centered as E average is (core::FrictionPush).
+/* With a resistive Ohm's law, E holds eta J, the friction of the ions on the electrons. The ions
+ * are pushed with E plus the reaction of that friction on them (IonFriction): E - eta J for a
+ * single population. J is curl of B average, as the eta J held by E average.
+ * With two populations or more the correction also depends on the moments, and has a part on the
+ * moment nodes for each population. The trial push (domain_only) reads the time-n moments and
+ * keeps its terms; the real push restarts from the time-n particles, so it uses the average of
+ * these and of the terms of the predicted moments, centered as E average is (core::FrictionPush).
  */
 template<typename HybridModel, typename AMR_Types>
 void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, HybridModel& model,
@@ -769,7 +769,9 @@ void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, Hy
         core::Ampere<GridLayout, core::AmpereBox{core::AmpereMode::ShrinkedGhost, 1}>{layout}(
             electromagAvg_.B, Javg_);
         electromagIons_.B.copyData(electromagAvg_.B);
-        return core::IonFriction<GridLayout>{layout, ohm_info.eta};
+        core::IonFriction<GridLayout> const friction{layout, ohm_info.eta};
+        friction.fillOuterGhosts(Javg_);
+        return friction;
     };
 
     if (ions.size() == 1) // E - eta J: no moment read, the kept terms are not allocated
@@ -777,7 +779,7 @@ void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, Hy
         for (auto& patch : rm.enumerate(level, ions, electromagAvg_, electromagIons_, Javg_))
         {
             auto const& boxing = levelBoxing.at(amr::to_string(patch->getGlobalId()));
-            prepare(boxing.layout).minusEtaJ(Javg_, electromagAvg_.E, electromagIons_.E);
+            prepare(boxing.layout).yeeField(Javg_, electromagAvg_.E, electromagIons_.E);
             ionUpdater_.updatePopulations(ions, electromagIons_, boxing, dt, mode);
         }
         return;
@@ -790,24 +792,16 @@ void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, Hy
     {
         auto const& boxing  = levelBoxing.at(amr::to_string(patch->getGlobalId()));
         auto const friction = prepare(boxing.layout);
-        auto& W             = frictionTerms_.W;
-        auto& P             = frictionTerms_.P;
+        auto& G             = frictionTerms_.G;
+        auto& K             = frictionTerms_.K;
 
         // the terms read the moments: all are set before the updater resets them
-        friction.weight(ions, W, push);
-        auto Ps = std::begin(P);
-        for (auto const& pop : ions)
-            friction.populationTerm(pop, ions, *Ps++, push);
+        core::IonDrift::drift(ions, G, push);
+        for (std::size_t iPop = 0; auto const& pop : ions)
+            friction.populationField(pop, ions, Javg_, K[iPop++], push);
 
-        ionUpdater_.updatePopulations(
-            ions,
-            [&](auto const& pop) -> Electromag const& {
-                // P is ordered as the populations, held in a vector
-                auto const& Pk = P[static_cast<std::size_t>(&pop - &*std::begin(ions))];
-                friction.field(pop.charge(), W, Pk, Javg_, electromagAvg_.E, electromagIons_.E);
-                return electromagIons_;
-            },
-            boxing, dt, mode);
+        friction.yeeField(Javg_, G, electromagAvg_.E, electromagIons_.E);
+        ionUpdater_.updatePopulations(ions, electromagIons_, boxing, dt, mode, K);
     }
 }
 
