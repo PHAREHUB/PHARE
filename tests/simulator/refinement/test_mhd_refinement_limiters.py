@@ -5,7 +5,7 @@ import unittest
 
 import h5py
 import numpy as np
-from ddt import data, ddt
+from ddt import data, ddt, unpack
 
 import pyphare.pharein as ph
 from pyphare import cpp
@@ -16,7 +16,8 @@ from tests.simulator import SimulatorTest
 
 ph.NO_GUI()
 
-# 3-level tagged 2D MHD rotor with the slope-limited refinement ("mc_gate").
+# 3-level tagged 2D MHD rotor with the slope-limited refinement, "mc_gate" at second order and
+# "weno_ao" at fourth order.
 #
 # The unlimited refinement takes the rotor's refined levels to negative pressure within a few
 # steps; with the slope rule and the total-energy operator the run must complete. It checks
@@ -30,15 +31,21 @@ ph.NO_GUI()
 
 cells = (64, 64)
 dl = (1.0 / cells[0], 1.0 / cells[1])
-final_time = 0.03
-timestamps = np.linspace(0, final_time, 4)
+# the fourth-order steps are much slower: long enough for three levels and several regrids
+final_time = {2: 0.03, 4: 0.01}
 
 
-def simulation_kwargs(diag_dir, **kwargs):
+scheme = {
+    2: dict(reconstruction="Linear", limiter="VanLeer", mhd_timestepper="TVDRK2"),
+    4: dict(reconstruction="WENOZ", limiter="None", mhd_timestepper="SSPRK4_5"),
+}
+
+
+def simulation_kwargs(diag_dir, mhd_order=2, **kwargs):
     return dict(
         smallest_patch_size=8,
         time_step={"mode": "adaptive", "cfl_wave": 0.8},
-        final_time=final_time,
+        final_time=final_time[mhd_order],
         cells=cells,
         dl=dl,
         refinement="tagging",
@@ -57,18 +64,18 @@ def simulation_kwargs(diag_dir, **kwargs):
         eta=0.0,
         nu=0.0,
         gamma=5.0 / 3.0,
-        reconstruction="Linear",
-        limiter="VanLeer",
         riemann="Rusanov",
-        mhd_timestepper="TVDRK2",
+        mhd_order=mhd_order,
         hall=False,
         model_options=["MHDModel"],
+        **scheme[mhd_order],
         **kwargs,
     )
 
 
-def config(diag_dir, **limiter_kwargs):
-    sim = ph.Simulation(**simulation_kwargs(diag_dir, **limiter_kwargs))
+def config(diag_dir, mhd_order, **limiter_kwargs):
+    sim = ph.Simulation(**simulation_kwargs(diag_dir, mhd_order, **limiter_kwargs))
+    timestamps = np.linspace(0, final_time[mhd_order], 4)
 
     B0 = 5 / (np.sqrt(4 * np.pi))
     v0, r0, r1 = 2, 0.1, 0.115
@@ -172,19 +179,20 @@ def stored_simulation(diag_dir):
 
 @ddt
 class MHDRefinementLimitersTest(SimulatorTest):
-    """3-level tagged rotor with the refinement limiter. Needs an MHD build of dimension 2 with
-    Linear reconstruction, the VanLeer limiter, the Rusanov solver and no Hall term."""
+    """3-level tagged rotor with the refinement limiter. Needs the MHD builds of dimension 2 with
+    the Rusanov solver, second order Linear with the VanLeer limiter and fourth order WENOZ."""
 
     def tearDown(self):
         super().tearDown()
         # a run that raised leaves its simulation registered: the next case would fail on it
         ph.global_vars.sim = None
 
-    def test_rotor_three_levels(self):
-        limiter = "mc_gate"
+    @data((2, "mc_gate"), (4, "weno_ao"))
+    @unpack
+    def test_rotor_three_levels(self, mhd_order, limiter):
         diag_dir = f"rotor_limiters_{limiter}"
         self.register_diag_dir_for_cleanup(diag_dir)
-        sim = config(diag_dir, refinement_limiter=limiter)
+        sim = config(diag_dir, mhd_order=mhd_order, refinement_limiter=limiter)
         Simulator(sim).run().reset()
         dry_run = sim.dry_run
         ph.global_vars.sim = None
@@ -225,10 +233,16 @@ class MHDRefinementLimitersTest(SimulatorTest):
         {"refinement_limiter": "none", "refinement_limiter_param": 0.05},
         {"refinement_limiter": "mc_gate", "refinement_limiter_param": -0.05},
         {"refinement_limiter": "mc_gate", "refinement_limiter_param": "0.05"},
+        {"refinement_limiter": "weno_ao"},
+        {"mhd_order": 4, "refinement_limiter": "mc_gate"},
+        {
+            "mhd_order": 4,
+            "refinement_limiter": "weno_ao",
+            "refinement_limiter_param": 0.05,
+        },
     )
     def test_invalid_limiter_settings_are_rejected(self, limiter_kwargs):
-        kwargs = simulation_kwargs("rotor_limiters_invalid")
-        kwargs.update(limiter_kwargs)
+        kwargs = simulation_kwargs("rotor_limiters_invalid", **limiter_kwargs)
         with self.assertRaises(ValueError):
             ph.Simulation(**kwargs)
         ph.global_vars.sim = None

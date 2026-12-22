@@ -149,12 +149,19 @@ unlimited slope :math:`(c_{I+1}-c_{I-1})/2` as long as :math:`|s|/4 \le d\,|c_I|
 (``refinement_limiter_param``, :math:`d = 0.06` by default), the
 monotonized-central slope otherwise.
 
+Fourth-order MHD (``mhd_order = 4``) refines at fourth order, and its limiter is
+``refinement_limiter = "weno_ao"``: the slope is then the WENO-AO(5,3) blend of the
+unlimited slope of the 5-cell stencil with those of its three 3-cell stencils (Balsara, Garain
+and Shu, J. Comput. Phys. 326, 2016). It takes no parameter.
+
 With a limiter, the directions are refined one after the other and the result
 is averaged over the possible orders of the directions. In MHD the total energy
 is then refined through :math:`q = E - |\rho v|^2/(2\rho)` (internal plus magnetic
 energy), to which the kinetic energy of the refined density and momentum is
 added: the non-kinetic energy of the fine cells follows a limited profile
-instead of being a difference of independently refined quantities. In hybrid runs the limiter applies
+instead of being a difference of independently refined quantities. At fourth order the
+operator also accounts for the kinetic energy of the velocity variations inside a coarse
+cell. In hybrid runs the limiter applies
 to the magnetic field only. Fine values still average to the coarse one, and
 the magnetic field stays divergence-free.
 

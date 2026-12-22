@@ -292,8 +292,8 @@ read from ``pyphare/pharein/simulation.py``.
      - Order of the operator that fills the fine fields from the coarse ones.
      - 2, the only value allowed.
    * - ``refinement_limiter``
-     - Slope limiter of that operator: ``"none"`` or ``"mc_gate"`` (see
-       :doc:`/numerics/amr`). MHD: density, momentum, total energy and
+     - Slope limiter of that operator: ``"none"``, ``"mc_gate"``, or ``"weno_ao"`` with
+       ``mhd_order = 4`` (see :doc:`/numerics/amr`). MHD: density, momentum, total energy and
        magnetic field. Hybrid: magnetic field only.
      - ``"none"``
    * - ``refinement_limiter_param``

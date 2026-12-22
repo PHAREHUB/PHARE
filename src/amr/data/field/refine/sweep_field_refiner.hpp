@@ -129,9 +129,10 @@ namespace detail
      * half-refined block, one per fine index of d1, then along d3. Slopes of later sweeps are
      * taken from already refined values. Along a direction:
      *   - dual: at the coarse anchor I the rule reads the line u(I + k), k = -width..width, and
-     *     returns a slope s from it and the unlimited slope c = (u(I + 1) - u(I - 1)) / 2; the
+     *     returns a slope s from it and the unlimited slope of the order (unlimitedSlope); the
      *     children are u(I) -+ s / 4;
-     *   - primal: copy of node I, midpoint of the nodes I and I+1.
+     *   - primal: copy of node I, or value halfway between the nodes I and I+1, their mean at
+     *     order 2, the cubic through the nodes I-1 .. I+2 at order 4.
      *
      * The result is the mean over all direction orders, so that no direction is favoured. Every
      * sweep conserves the coarse value (the two children of a dual row average to it), hence so
@@ -141,12 +142,16 @@ namespace detail
     template<std::size_t dim, std::size_t order, core::refinement::SlopeRule Rule>
     struct SweepFill
     {
-        static_assert(order == 2, "slope-limited refinement is order 2 (Linear)");
+        static_assert(order == 2 || order == 4,
+                      "slope-limited refinement is order 2 (Linear) or 4 (Cubic)");
         static_assert(order == Rule::order, "the rule limits another refinement order");
 
         static constexpr int width = Rule::width;
 
-        static constexpr int coarseStencilWidth() { return Rule::width; }
+        // coarse nodes read on each side of a fine node halfway between two of them
+        static constexpr int halfPointReach = order / 2;
+
+        static constexpr int coarseStencilWidth() { return std::max(width, halfPointReach); }
 
         /**
          * @brief Children on `fineRegion` (AMR fine indices of the quantity's centering) from
@@ -254,7 +259,7 @@ namespace detail
         }
 
         //! every coarse value a sweep reads, whatever the order: per direction, the anchors grown
-        //! by the rule's width (dual) or the nodes I .. I+1 of the anchors (primal)
+        //! by the rule's width (dual) or the nodes the copies and half points use (primal)
         static core::Box<int, dim> coarseReach(core::Box<int, dim> const& fineRegion,
                                                std::array<core::QtyCentering, dim> const& centering)
         {
@@ -272,9 +277,8 @@ namespace detail
         using Point_t = core::Point<int, dim>;
 
         /**
-         * @brief The anchors whose lines a region reads: the anchors of the region, and
-         * in a primal direction also node I+1 of the last anchor when the region ends
-         * between nodes.
+         * @brief The anchors whose lines a region reads: the anchors of the region, and in a
+         * primal direction also the nodes around its first and last half points, if it has any.
          */
         static core::Box<int, dim>
         lineAnchors_(core::Box<int, dim> const& fineRegion,
@@ -282,8 +286,17 @@ namespace detail
         {
             auto box = coarsen(fineRegion);
             for (std::size_t d = 0; d < dim; ++d)
-                if (centering[d] == core::QtyCentering::primal and isOddIndex(fineRegion.upper[d]))
-                    box.upper[d] += 1;
+                if (centering[d] == core::QtyCentering::primal)
+                {
+                    int const first
+                        = fineRegion.lower[d] + (isOddIndex(fineRegion.lower[d]) ? 0 : 1);
+                    int const last
+                        = fineRegion.upper[d] - (isOddIndex(fineRegion.upper[d]) ? 0 : 1);
+                    if (first > last)
+                        continue;
+                    box.lower[d] = std::min(box.lower[d], coarseIndex_(first) + 1 - halfPointReach);
+                    box.upper[d] = std::max(box.upper[d], coarseIndex_(last) + halfPointReach);
+                }
             return box;
         }
 
@@ -338,21 +351,29 @@ namespace detail
             }
         }
 
-        //! node I copied to fine node 2I, the midpoint of nodes I and I+1 to 2I+1
+        //! node I copied to fine node 2I, the value halfway between nodes I and I+1 to 2I+1
         static void sweepPrimal_(double const* const in, int const inLower, double* const out,
                                  int const fineLower, int const fineUpper, std::size_t const inner)
         {
             for (int f = fineLower; f <= fineUpper; ++f)
             {
-                auto const node     = static_cast<std::size_t>(coarseIndex_(f) - inLower);
-                double const* here  = in + node * inner;
-                double* const child = out + static_cast<std::size_t>(f - fineLower) * inner;
+                auto const node          = static_cast<std::size_t>(coarseIndex_(f) - inLower);
+                double const* const here = in + node * inner;
+                double* const child      = out + static_cast<std::size_t>(f - fineLower) * inner;
                 if (!isOddIndex(f))
                     for (std::size_t j = 0; j < inner; ++j)
                         child[j] = here[j];
-                else
+                else if constexpr (order == 2)
                     for (std::size_t j = 0; j < inner; ++j)
                         child[j] = 0.5 * (here[j] + here[j + inner]);
+                else
+                {
+                    double const* const before = here - inner;
+                    for (std::size_t j = 0; j < inner; ++j)
+                        child[j] = (9. * (here[j] + here[j + inner])
+                                    - (before[j] + before[j + 3 * inner]))
+                                   / 16.;
+                }
             }
         }
 
@@ -391,13 +412,14 @@ namespace detail
         //! the coarse index of fine index f, floor(f / 2) as toCoarseIndex
         static int coarseIndex_(int const f) { return f >= 0 ? f / 2 : f / 2 + f % 2; }
 
-        //! the rule's slope of `line`; NaN when a neighbour is not finite, so that it propagates
-        //! into the children as in the unlimited refinement, whatever slope the rule would return
+        //! the rule's slope of `line`; NaN when a value the unlimited refinement reads is not
+        //! finite, so that it propagates into the children as there, whatever slope the rule
+        //! returns
         static double slope_(std::array<double, 2 * width + 1> const& line, double const param)
         {
-            if (!std::isfinite(line[width - 1]) or !std::isfinite(line[width + 1]))
+            double const unlimited = core::refinement::unlimitedSlope<order>(line);
+            if (!std::isfinite(unlimited))
                 return std::numeric_limits<double>::quiet_NaN();
-            double const unlimited = (line[width + 1] - line[width - 1]) / 2.;
             return Rule::slope(line, unlimited, param);
         }
     };

@@ -71,6 +71,12 @@ struct ITotalEnergyRefineKernel
  * the siblings being the 2^dim children of I. The children mean back to E_I since the fill
  * conserves q, and the internal energy of each child follows q's profile.
  *
+ * At order 4 the kinetic energy of the cell averages differs from the average kinetic energy by
+ *   T = rho / 24 sum_d |(v(I+1) - v(I-1)) / 2|^2 + O(dx^4),
+ * d the directions, v = rhoV / rho. T is four times smaller on the children, so E_k also gets
+ *   -(3/16) sum_d sigma_d sT_d,
+ * sigma_d = -1 or +1 the side of the child along d and sT_d the monotonized central slope of T.
+ *
  * rho and rhoV are recomputed here from coarse data, the same way their own operators compute
  * them, so a child set is always complete and self-consistent: the region is rounded out to whole
  * coarse cells before refining, and only the fine cells of the overlap still unset are written.
@@ -163,8 +169,20 @@ public:
             if (!anyOf_(children, isUnset))
                 return;
 
-            auto const energies = childEnergies_(I, children, refined, Etot(I), q(I));
-            std::size_t k       = 0;
+            auto energies = childEnergies_(I, children, refined, Etot(I), q(I));
+            if constexpr (order == 4)
+            {
+                auto const slopes = subCellKineticSlopes_(I, rho, mx, my, mz);
+                std::size_t c     = 0;
+                core::for_each_point(children, [&](auto const& child) {
+                    double variation = 0.;
+                    for (std::size_t d = 0; d < dimension; ++d)
+                        variation += child[d] == children.upper[d] ? slopes[d] : -slopes[d];
+                    energies[c++] -= 3. / 16. * variation;
+                });
+            }
+
+            std::size_t k = 0;
             core::for_each_point(children, [&](auto const& child) {
                 Point_t const f{child};
                 if (core::isIn(f, overlap))
@@ -222,6 +240,43 @@ private:
             ++k;
         });
         return energies;
+    }
+
+    /**
+     * @brief The monotonized central slopes at coarse cell I, one per direction, of the part T of
+     * the average kinetic energy that the averages of rho and rhoV do not hold (see the class).
+     */
+    static std::array<double, dimension> subCellKineticSlopes_(Point_t const& I, Block const& rho,
+                                                               Block const& mx, Block const& my,
+                                                               Block const& mz)
+    {
+        auto const shifted = [](Point_t p, std::size_t const d, int const by) {
+            p[d] += by;
+            return p;
+        };
+        auto const T = [&](Point_t const& J) {
+            double sum = 0.;
+            for (std::size_t d = 0; d < dimension; ++d)
+            {
+                auto const up = shifted(J, d, 1), down = shifted(J, d, -1);
+                for (auto const* const m : {&mx, &my, &mz})
+                {
+                    double const dv = ((*m)(up) / rho(up) - (*m)(down) / rho(down)) / 2.;
+                    sum += dv * dv;
+                }
+            }
+            return rho(J) * sum / 24.;
+        };
+
+        double const here = T(I);
+        std::array<double, dimension> slopes{};
+        for (std::size_t d = 0; d < dimension; ++d)
+        {
+            double const down = T(shifted(I, d, -1)), up = T(shifted(I, d, 1));
+            slopes[d]
+                = core::refinement::monotonizedCentral(here - down, (up - down) / 2., up - here);
+        }
+        return slopes;
     }
 
     //! whether `predicate` holds at some point of `box`

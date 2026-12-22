@@ -370,8 +370,8 @@ AMR is explained on :doc:`/user_guide/amr`. Here are only the options.
        level. Only 2 (linear) exists.
      - 2
    * - ``refinement_limiter``
-     - Slope limiter of that operator: ``"none"`` or ``"mc_gate"`` (see
-       :doc:`amr`).
+     - Slope limiter of that operator: ``"none"``, ``"mc_gate"``, or
+       ``"weno_ao"`` with ``mhd_order = 4`` (see :doc:`amr`).
      - ``"none"``
    * - ``refinement_limiter_param``
      - Parameter of the limiter (``"mc_gate"`` only).

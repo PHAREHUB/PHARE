@@ -127,7 +127,9 @@ TEST(aRefinementConfig, hasNoLimiterWhenTheDictSaysNothing)
 TEST(aRefinementConfig, parsesEveryLimiterName)
 {
     for (auto const& [name, rule] : std::vector<std::pair<std::string, FieldRefinementLimiter>>{
-             {"none", FieldRefinementLimiter::None}, {"mc_gate", FieldRefinementLimiter::MCGate}})
+             {"none", FieldRefinementLimiter::None},
+             {"mc_gate", FieldRefinementLimiter::MCGate},
+             {"weno_ao", FieldRefinementLimiter::WENOAO}})
     {
         EXPECT_EQ(limiterFromName(name), rule);
         EXPECT_EQ(limiterName(rule), name);
@@ -152,7 +154,7 @@ TEST(aRefinementConfig, rejectsAnUnknownLimiterNameAndListsTheKnownOnes)
 
     auto const what = rejectionOf("minmod");
     EXPECT_NE(what.find("unknown refinement limiter"), std::string::npos) << what;
-    for (auto const name : {"none", "mc_gate"})
+    for (auto const name : {"none", "mc_gate", "weno_ao"})
     {
         EXPECT_NE(what.find(name), std::string::npos) << what;
     }

@@ -769,7 +769,7 @@ def check_refinement_operator(**kwargs):
 
 # early check of the names the C++ side accepts (FieldRefinementLimiter), each with the refinement
 # order it limits
-refinement_limiter_orders = {"mc_gate": 2}
+refinement_limiter_orders = {"mc_gate": 2, "weno_ao": 4}
 refinement_limiters = ("none", *refinement_limiter_orders)
 
 
@@ -778,7 +778,8 @@ def check_refinement_limiter(**kwargs):
 
     "none" (default) is the unlimited refinement. "mc_gate", at order 2, keeps the unlimited
     slope while the refined values stay within a fraction (refinement_limiter_param) of
-    the coarse value, and takes the monotonized-central slope otherwise.
+    the coarse value, and takes the monotonized-central slope otherwise. "weno_ao", at order 4,
+    is the WENO-AO(5,3) blend of the unlimited slope with those of three 3-cell quadratics.
     """
     limiter = kwargs.get("refinement_limiter", "none")
     if not isinstance(limiter, str) or limiter not in refinement_limiters:
@@ -797,7 +798,7 @@ def check_refinement_limiter(**kwargs):
 
 def check_refinement_limiter_param(**kwargs):
     """Parameter of the refinement limiter: None (default) means the limiter's own
-    default. Every limiter but "none" takes one, a non-negative number."""
+    default. Only "mc_gate" takes one, a non-negative number."""
     limiter = kwargs["refinement_limiter"]
     param = kwargs.get("refinement_limiter_param", None)
     if param is None:
@@ -810,7 +811,7 @@ def check_refinement_limiter_param(**kwargs):
             f"Error: refinement_limiter_param must be a number, got {param!r}"
         )
 
-    if limiter == "none":
+    if limiter != "mc_gate":
         raise ValueError(
             f"Error: refinement limiter '{limiter}' takes no parameter "
             f"(refinement_limiter_param given: {param:g})"
@@ -1249,9 +1250,9 @@ class Simulation:
         * **smallest_patch_size** (``int`` or ``tuple``), minimum number of cells in a patch in each direction
           This parameter cannot be smaller than the number of field ghost nodes
         * **largest_patch_size** (``int`` or ``tuple``), maximum size of a patch in each direction
-        * **refinement_limiter** (``str``), {"none" (default), "mc_gate"}, slope limiter of the field
-          refinement (prolongation) onto new, regridded and ghost fine cells. "none" is the unlimited linear
-          refinement. In an MHD run it applies to the density, momentum, total energy and magnetic field; in a
+        * **refinement_limiter** (``str``), {"none" (default), "mc_gate", "weno_ao"}, slope limiter of the field
+          refinement (prolongation) onto new, regridded and ghost fine cells. "none" is the unlimited
+          refinement, "mc_gate" limits the refinement of order 2, "weno_ao" that of order 4 (``mhd_order=4``). In an MHD run it applies to the density, momentum, total energy and magnetic field; in a
           hybrid run to the magnetic field only.
         * **refinement_limiter_param** (``float``), default=None, parameter of `refinement_limiter`, accepted by
           "mc_gate" only: the relative variation (default 0.06) below which the slope is left unlimited.

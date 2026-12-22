@@ -49,6 +49,7 @@ CASES = [
     {"mhd_order": 2, "refinement_limiter": "mc_gate"},
     {"mhd_order": 4},
     {"mhd_order": 4, "domain_boundaries": y_walls},
+    {"mhd_order": 4, "refinement_limiter": "weno_ao"},
 ]
 
 

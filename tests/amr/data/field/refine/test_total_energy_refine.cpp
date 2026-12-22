@@ -57,6 +57,13 @@ using IBox = PHARE::core::Box<int, dim>;
 using Rule = refinement::MCGateRule;
 
 RefinementLimiter const mcGate{FieldRefinementLimiter::MCGate};
+RefinementLimiter const wenoAO{FieldRefinementLimiter::WENOAO};
+
+FieldRefinementOrder orderOf(RefinementLimiter const& limiter)
+{
+    return limiter.rule() == FieldRefinementLimiter::WENOAO ? FieldRefinementOrder::Cubic
+                                                            : FieldRefinementOrder::Linear;
+}
 
 template<std::size_t dim>
 SAMRAI::hier::Box samraiBox(IBox<dim> const& box)
@@ -150,7 +157,7 @@ struct CoarseState
                      int origin = 0) const
     {
         auto const kernel = makeTotalEnergyRefineKernel<GridLayout_t<dim>, Grid_t<dim>>(
-            FieldRefinementOrder::Linear, limiter);
+            orderOf(limiter), limiter);
         kernel->refineBox(rho,
                           std::array<Grid_t<dim> const*, 3>{std::addressof(mx), std::addressof(my),
                                                             std::addressof(mz)},
@@ -190,10 +197,10 @@ double minKeepingNaN(double const best, double const value)
 }
 
 // the per-variable sweep fill of the rule
-template<std::size_t dim, typename CoarseFn>
-auto sweepRefine(CoarseFn const& coarse, IBox<dim> const& region, double param = Rule::defaultParam)
+template<std::size_t dim, typename R = Rule, typename CoarseFn>
+auto sweepRefine(CoarseFn const& coarse, IBox<dim> const& region, double param = R::defaultParam)
 {
-    using Fill = PHARE::amr::detail::SweepFill<dim, 2, Rule>;
+    using Fill = PHARE::amr::detail::SweepFill<dim, R::order, R>;
     return Fill::refineRegion(coarse, region, allDual<dim>(), param);
 }
 
@@ -237,20 +244,23 @@ TYPED_TEST(TotalEnergyRefinerDim, childrenConserveEtot)
         scale = std::max(scale, std::abs(v));
 
     auto const region = interiorFineRegion<dim>();
-    auto fine         = fineGrid<dim>();
-    s.totalEnergy(region, fine);
+    for (auto const& limiter : {mcGate, wenoAO})
+    {
+        auto fine = fineGrid<dim>();
+        s.totalEnergy(limiter, region, fine);
 
-    double worst = 0.;
-    for_each_point(coarsen(region), [&](auto const& anchor) {
-        Point_t<dim> const I{anchor};
-        double sum = 0.;
-        for_each_point(childrenOf<dim>(I), [&](auto const& f) {
-            ASSERT_FALSE(std::isnan(fine(f)));
-            sum += fine(f);
+        double worst = 0.;
+        for_each_point(coarsen(region), [&](auto const& anchor) {
+            Point_t<dim> const I{anchor};
+            double sum = 0.;
+            for_each_point(childrenOf<dim>(I), [&](auto const& f) {
+                ASSERT_FALSE(std::isnan(fine(f)));
+                sum += fine(f);
+            });
+            worst = maxKeepingNaN(worst, std::abs(sum / (1 << dim) - s.E(I)));
         });
-        worst = maxKeepingNaN(worst, std::abs(sum / (1 << dim) - s.E(I)));
-    });
-    EXPECT_LE(worst, 1e-13 * scale) << "dim " << dim;
+        EXPECT_LE(worst, 1e-13 * scale) << "dim " << dim << " " << limiterName(limiter.rule());
+    }
 }
 
 
@@ -558,6 +568,67 @@ TYPED_TEST(TotalEnergyRefinerMultiDim, negativeAMRIndicesSameChildren)
         }
     });
     EXPECT_EQ(nSet, region.size());
+}
+
+
+
+// averages of a smooth flow: the error of the children of Etot keeps the order of the limited
+// refinement of the other fields, which the kinetic energy of the averages alone would lower to 3
+TEST(totalEnergyRefiner, wenoAOIsFourthOrderOnASmoothFlow2D)
+{
+    constexpr std::size_t dim = 2;
+    constexpr int n           = nCoarse<dim>;
+
+    // average over [x, x+h] x [y, y+h], 4-point Gauss rule per direction
+    auto const average = [](auto const& f, double const x, double const y, double const h) {
+        constexpr std::array<double, 4> nodes{-0.8611363115940526, -0.3399810435848563,
+                                              0.3399810435848563, 0.8611363115940526};
+        constexpr std::array<double, 4> weights{0.3478548451374538, 0.6521451548625461,
+                                                0.6521451548625461, 0.3478548451374538};
+        double sum = 0.;
+        for (std::size_t i = 0; i < 4; ++i)
+            for (std::size_t j = 0; j < 4; ++j)
+                sum += weights[i] * weights[j] / 4.
+                       * f(x + (nodes[i] + 1.) / 2. * h, y + (nodes[j] + 1.) / 2. * h);
+        return sum;
+    };
+    auto const rho  = [](double x, double y) { return 2. + 0.3 * std::sin(x + 0.5 * y); };
+    auto const mx   = [&](double x, double y) { return rho(x, y) * std::sin(y + 0.3 * x); };
+    auto const my   = [&](double x, double y) { return rho(x, y) * std::cos(0.8 * x + 0.2); };
+    auto const mz   = [&](double x, double y) { return rho(x, y) * 0.5 * std::sin(x - y); };
+    auto const Etot = [&](double x, double y) {
+        return 1.5 + 0.2 * std::cos(x - 0.4 * y) + kinetic(rho(x, y), mx(x, y), my(x, y), mz(x, y));
+    };
+
+    // mean error over the unit square, tiled by the interior of the coarse grid
+    auto const region      = interiorFineRegion<dim>();
+    constexpr int interior = n - 4;
+    auto const error       = [&](int const tiles) {
+        double const dx = 1. / (tiles * interior);
+        double sum      = 0.;
+        for_each_point(cube<dim>(0, tiles - 1), [&](auto const& tile) {
+            double const x0 = (tile[0] * interior - 2) * dx, y0 = (tile[1] * interior - 2) * dx;
+            CoarseState<dim> s;
+            for_each_point(cube<dim>(0, n - 1), [&](auto const& p) {
+                double const x = x0 + p[0] * dx, y = y0 + p[1] * dx;
+                s.rho(p) = average(rho, x, y, dx);
+                s.mx(p)  = average(mx, x, y, dx);
+                s.my(p)  = average(my, x, y, dx);
+                s.mz(p)  = average(mz, x, y, dx);
+                s.E(p)   = average(Etot, x, y, dx);
+            });
+            auto fine = fineGrid<dim>();
+            s.totalEnergy(wenoAO, region, fine);
+            for_each_point(region, [&](auto const& f) {
+                double const h = dx / 2.;
+                sum += std::abs(fine(f) - average(Etot, x0 + f[0] * h, y0 + f[1] * h, h));
+            });
+        });
+        return sum / (tiles * tiles * region.size());
+    };
+    double const order = std::log2(error(4) / error(8));
+    std::cout << "smooth flow, weno_ao, order of the Etot children: " << order << "\n";
+    EXPECT_GT(order, 3.8);
 }
 
 

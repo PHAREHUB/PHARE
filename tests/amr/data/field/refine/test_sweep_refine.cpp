@@ -51,19 +51,22 @@ using Point_t = Point<int, dim>;
 template<std::size_t dim>
 using IBox = PHARE::core::Box<int, dim>;
 
-using Rule = refinement::MCGateRule;
+using Rule   = refinement::MCGateRule;
+using WENOAO = refinement::WENOAORule;
 
 template<std::size_t dim, typename R = Rule>
-using Fill_t = PHARE::amr::detail::SweepFill<dim, 2, R>;
+using Fill_t = PHARE::amr::detail::SweepFill<dim, R::order, R>;
 
 // the identity on the unlimited slope: the sweeps then reproduce the unlimited compile-time table
+template<std::size_t order_>
 struct CentralRule
 {
-    static constexpr std::size_t order   = 2;
-    static constexpr int width           = 1;
+    static constexpr std::size_t order   = order_;
+    static constexpr int width           = order / 2;
+    static constexpr bool hasParameter   = false;
     static constexpr double defaultParam = 0.;
 
-    static double slope(std::array<double, 3> const&, double unlimited, double) noexcept
+    static double slope(std::array<double, order + 1> const&, double unlimited, double) noexcept
     {
         return unlimited;
     }
@@ -175,22 +178,35 @@ bool isA(auto const& kernel)
     return dynamic_cast<Kernel const*>(kernel.get()) != nullptr;
 }
 
-template<typename Dim>
+template<std::size_t dim, typename R>
+struct Case
+{
+    static constexpr std::size_t value = dim;
+    using Rule                         = R;
+};
+
+template<typename Case_t>
 struct SweepFillDim : public ::testing::Test
 {
 };
-using Dimensions = ::testing::Types<std::integral_constant<std::size_t, 1>,
-                                    std::integral_constant<std::size_t, 2>,
-                                    std::integral_constant<std::size_t, 3>>;
+using Dimensions = ::testing::Types<Case<1, Rule>, Case<2, Rule>, Case<3, Rule>, Case<1, WENOAO>,
+                                    Case<2, WENOAO>, Case<3, WENOAO>>;
 TYPED_TEST_SUITE(SweepFillDim, Dimensions);
 
-template<typename Dim>
+template<typename Case_t>
 struct SweepFillMultiDim : public ::testing::Test
 {
 };
-using MultiDimensions = ::testing::Types<std::integral_constant<std::size_t, 2>,
-                                         std::integral_constant<std::size_t, 3>>;
+using MultiDimensions
+    = ::testing::Types<Case<2, Rule>, Case<3, Rule>, Case<2, WENOAO>, Case<3, WENOAO>>;
 TYPED_TEST_SUITE(SweepFillMultiDim, MultiDimensions);
+
+template<typename Case_t>
+struct SweepFillGate : public ::testing::Test
+{
+};
+using GateDimensions = ::testing::Types<Case<1, Rule>, Case<2, Rule>, Case<3, Rule>>;
+TYPED_TEST_SUITE(SweepFillGate, GateDimensions);
 
 } // namespace
 
@@ -200,14 +216,15 @@ TYPED_TEST_SUITE(SweepFillMultiDim, MultiDimensions);
 // with the identity rule the sweeps reproduce the unlimited compile-time table, every centering
 TYPED_TEST(SweepFillDim, unlimitedSlopeEqualsTheCompileTimeTable)
 {
-    constexpr std::size_t dim = TypeParam::value;
-    auto const coarse         = coarseData<dim>(11 + dim);
-    auto const scale          = maxAbs(coarse);
-    auto const region         = interiorFineRegion<dim>();
-    constexpr int nf          = 2 * nCoarse<dim>;
+    constexpr std::size_t dim   = TypeParam::value;
+    constexpr std::size_t order = TypeParam::Rule::order;
+    auto const coarse           = coarseData<dim>(11 + dim);
+    auto const scale            = maxAbs(coarse);
+    auto const region           = interiorFineRegion<dim>();
+    constexpr int nf            = 2 * nCoarse<dim>;
 
-    using Composite = PHARE::amr::detail::CompositeFill<GridLayout_t<dim>, Grid_t<dim>, 2>;
-    using Sweep     = Fill_t<dim, CentralRule>;
+    using Composite = PHARE::amr::detail::CompositeFill<GridLayout_t<dim>, Grid_t<dim>, order>;
+    using Sweep     = Fill_t<dim, CentralRule<order>>;
 
     for (unsigned mask = 0; mask < (1u << dim); ++mask)
     {
@@ -218,8 +235,8 @@ TYPED_TEST(SweepFillDim, unlimitedSlopeEqualsTheCompileTimeTable)
                         samraiBox(cube<dim>(0, nf - 1)), samraiBox(cube<dim>(0, nCoarse<dim> - 1)),
                         ratio2(dim));
 
-        auto const sweeps
-            = Sweep::refineRegion(reader(coarse), region, centering, CentralRule::defaultParam);
+        auto const sweeps = Sweep::refineRegion(reader(coarse), region, centering,
+                                                CentralRule<order>::defaultParam);
 
         std::size_t compared = 0;
         for_each_point(region, [&](auto const& f) {
@@ -238,12 +255,13 @@ TYPED_TEST(SweepFillDim, unlimitedSlopeEqualsTheCompileTimeTable)
 TYPED_TEST(SweepFillDim, childrenConserveTheCoarseCell)
 {
     constexpr std::size_t dim = TypeParam::value;
+    using Rule                = typename TypeParam::Rule;
     auto const coarse         = coarseData<dim>(23 + dim);
     auto const scale          = maxAbs(coarse);
     auto const region         = interiorFineRegion<dim>();
 
-    auto const block
-        = Fill_t<dim>::refineRegion(reader(coarse), region, allDual<dim>(), Rule::defaultParam);
+    auto const block = Fill_t<dim, Rule>::refineRegion(reader(coarse), region, allDual<dim>(),
+                                                       Rule::defaultParam);
 
     double worst = 0.;
     for_each_point(coarsen(region), [&](auto const& I) {
@@ -299,6 +317,25 @@ TEST(SweepFill, nonFiniteNeighbourPropagatesIntoTheChildren)
 
         auto const block
             = Fill_t<1>::refineRegion(reader(coarse), fr, allDual<1>(), Rule::defaultParam);
+        EXPECT_TRUE(std::isnan(block(block.box.lower)));
+        EXPECT_TRUE(std::isnan(block(block.box.upper)));
+    }
+}
+
+
+
+// at order 4 the unlimited refinement also reads offsets +-2
+TEST(SweepFill, nonFiniteSecondNeighbourPropagatesAtOrder4)
+{
+    for (int const offset : {-2, -1, 1, 2})
+    {
+        auto coarse      = coarseData<1>(7);
+        constexpr int J  = 12;
+        coarse(J)        = NaN;
+        int const anchor = J - offset;
+        IBox<1> const fr = {Point_t<1>{2 * anchor}, Point_t<1>{2 * anchor + 1}};
+
+        auto const block = Fill_t<1, WENOAO>::refineRegion(reader(coarse), fr, allDual<1>(), 0.);
         EXPECT_TRUE(std::isnan(block(block.box.lower)));
         EXPECT_TRUE(std::isnan(block(block.box.upper)));
     }
@@ -377,7 +414,7 @@ TEST(SweepFieldRefiner2D, writesUnsetChildrenOnlyAndConserves)
 // Through the kernels of the factory, for every centering, with field boxes that start at
 // negative AMR indices: a gate that never closes keeps the unlimited slope on any data, so the
 // limited kernel writes the values of the unlimited kernel, at the same indices and nowhere else.
-TYPED_TEST(SweepFillDim, openGateEqualsTheUnlimitedKernelForEveryCentering)
+TYPED_TEST(SweepFillGate, openGateEqualsTheUnlimitedKernelForEveryCentering)
 {
     constexpr std::size_t dim = TypeParam::value;
     constexpr int n           = nCoarse<dim>;
@@ -436,6 +473,7 @@ TYPED_TEST(SweepFillDim, openGateEqualsTheUnlimitedKernelForEveryCentering)
 TYPED_TEST(SweepFillMultiDim, sweepsCommuteWithAxisPermutations)
 {
     constexpr std::size_t dim = TypeParam::value;
+    using Rule                = typename TypeParam::Rule;
     auto const coarse         = coarseData<dim>(53 + dim);
     auto const scale          = maxAbs(coarse);
     auto const region         = interiorFineRegion<dim>();
@@ -449,7 +487,7 @@ TYPED_TEST(SweepFillMultiDim, sweepsCommuteWithAxisPermutations)
         return p;
     };
 
-    using Fill     = Fill_t<dim>;
+    using Fill     = Fill_t<dim, Rule>;
     auto const ref = Fill::refineRegion(reader(coarse), region, allDual<dim>(), Rule::defaultParam);
 
     while (std::next_permutation(perm.begin(), perm.end()))
@@ -505,13 +543,14 @@ TEST(SweepFill, childrenStayBoundedAtAStepCorner)
 TYPED_TEST(SweepFillMultiDim, sweepsAreShiftInvariantAtNegativeIndices)
 {
     constexpr std::size_t dim = TypeParam::value;
+    using Rule                = typename TypeParam::Rule;
     constexpr int shift       = 6; // coarse cells; fine region -8 .. -1 <-> 4 .. 11
     auto const coarse         = coarseData<dim>(83 + dim);
     auto const shifted        = [&](Point_t<dim> const& I) { return coarse(I + shift); };
     auto const negative       = cube<dim>(-8, -1);
     auto const positive       = cube<dim>(-8 + 2 * shift, -1 + 2 * shift);
 
-    using Fill = Fill_t<dim>;
+    using Fill = Fill_t<dim, Rule>;
     for (unsigned mask = 0; mask < (1u << dim); ++mask)
     {
         auto const centering = centeringOf<dim>(mask);
@@ -549,7 +588,15 @@ TEST(SweepFieldRefiner, factoryMapsEverySettingToItsKernel)
 
     EXPECT_TRUE((isA<CompositeFieldRefiner<Layout, G, 4>>(
         makeRefineKernel<Layout, G>(FieldRefinementOrder::Cubic))));
-    // mc_gate limits the refinement of order 2 only
+    auto const ao = makeRefineKernel<Layout, G>(FieldRefinementOrder::Cubic,
+                                                RefinementLimiter{FieldRefinementLimiter::WENOAO});
+    EXPECT_TRUE((isA<SweepFieldRefiner<Layout, G, 4, WENOAO>>(ao)));
+    EXPECT_EQ(ao->coarseStencilWidth(), 2);
+
+    // each rule limits the refinement of one order only
+    EXPECT_THROW((makeRefineKernel<Layout, G>(FieldRefinementOrder::Linear,
+                                              RefinementLimiter{FieldRefinementLimiter::WENOAO})),
+                 std::runtime_error);
     EXPECT_THROW((makeRefineKernel<Layout, G>(FieldRefinementOrder::Cubic,
                                               RefinementLimiter{FieldRefinementLimiter::MCGate})),
                  std::runtime_error);
@@ -561,8 +608,11 @@ TEST(RefinementLimiter, defaultsTheParameterAndRejectsInvalidOnes)
     EXPECT_EQ(RefinementLimiter{FieldRefinementLimiter::MCGate}.param(), Rule::defaultParam);
     EXPECT_EQ((RefinementLimiter{FieldRefinementLimiter::MCGate, 0.05}.param()), 0.05);
 
-    // "none" takes no parameter, a negative or non-finite one is rejected
+    EXPECT_EQ(RefinementLimiter{FieldRefinementLimiter::WENOAO}.param(), 0.);
+
+    // "none" and "weno_ao" take no parameter, a negative or non-finite one is rejected
     EXPECT_THROW((RefinementLimiter{FieldRefinementLimiter::None, 0.1}), std::runtime_error);
+    EXPECT_THROW((RefinementLimiter{FieldRefinementLimiter::WENOAO, 0.1}), std::runtime_error);
     EXPECT_THROW((RefinementLimiter{FieldRefinementLimiter::MCGate, -0.1}), std::runtime_error);
     EXPECT_THROW((RefinementLimiter{FieldRefinementLimiter::MCGate, NaN}), std::runtime_error);
 }
