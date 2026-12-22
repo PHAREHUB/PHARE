@@ -15,13 +15,13 @@ objects: its domain particles and four kinds of ghost particles.
 
 * ``Ions`` → vector of ``IonPopulation`` + total moments (charge and mass
   density, bulk velocity, charge flux, momentum tensor)
-  (:src:`src/core/data/ions/ions.hpp#L295-L300`).
+  (:src:`src/core/data/ions/ions.hpp#L296-L301`).
 * ``IonPopulation`` → name, mass, charge, density, flux, momentum tensor, and a
   ``ParticlesPack`` of 5 *pointers*
   (:src:`src/core/data/ions/ion_population/ion_population.hpp#L137-L144`).
 * ``ParticlesData`` (SAMRAI patch data, one per patch) owns the 5 arrays; the
   resources manager points the pack at them on each patch
-  (:src:`src/amr/data/particles/particles_data.hpp#L460-L466`,
+  (:src:`src/amr/data/particles/particles_data.hpp#L461-L467`,
   :doc:`/dev/resources_manager`).
 
 The five arrays of a patch
@@ -95,7 +95,7 @@ ParticleArray: a vector and a cell map
 
 * ``nbr_particles_in(box)``, ``export_particles(box, dest)`` only visit the
   cells of the box (:src:`src/core/data/particles/particle_array.hpp#L149-L179`).
-* ``partition`` (:src:`src/core/utilities/cellmap.hpp#L400-L445`) is what the
+* ``partition`` (:src:`src/core/utilities/cellmap.hpp#L390-L435`) is what the
   pusher's *selectors* use ("still in my domain?", "in the ghost layer?").
 * ``push_back``, ``change_icell`` and ``erase`` on an index range keep the map
   up to date (:src:`src/core/data/particles/particle_array.hpp#L99-L190`); the
@@ -112,8 +112,8 @@ selector would keep it by mistake. A half push can change a particle's cell by
 up to 2.
 **Fix.** Every array maps the ghost box grown by
 ``particleMapMargin`` = max(2, 4 − particle ghost width)
-(:src:`src/amr/data/particles/particles_data.hpp#L68-L87`,
-:src:`src/core/data/grid/gridlayout.hpp#L59-L68`). :pr:`1592`.
+(:src:`src/amr/data/particles/particles_data.hpp#L69-L88`,
+:src:`src/core/data/grid/gridlayout.hpp#L48-L57`). :pr:`1592`.
 
 One SAMRAI variable for five arrays
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -122,7 +122,7 @@ One SAMRAI variable for five arrays
 **Fix.** One ``ParticlesData`` holds all five; the overlap type says what to
 copy: ``ParticlesDomainOverlap`` = grab patch ghosts into my domain, cell
 overlap = copy domain particles
-(:src:`src/amr/data/particles/particles_data.hpp#L245-L270`); refinement goes
+(:src:`src/amr/data/particles/particles_data.hpp#L246-L271`); refinement goes
 through the split operators (:doc:`/dev/particle_splitting`).
 
 Restarts store four arrays out of five
@@ -130,7 +130,7 @@ Restarts store four arrays out of five
 
 Domain + the three level ghost arrays are written; patch ghosts are empty
 between steps (``putToRestart``,
-:src:`src/amr/data/particles/particles_data.hpp#L114-L141`).
+:src:`src/amr/data/particles/particles_data.hpp#L115-L142`).
 
 Go deeper
 ---------
