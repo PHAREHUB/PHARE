@@ -24,12 +24,21 @@ using ParticleArrayT = PHARE::core::ParticleArray<1>;
 
 
 
-TEST(APythonDataProvider, isADataProvider)
+// A PythonDataProvider owns the embedded interpreter. Python does not support starting a second one
+// in the same process once extension modules are loaded, so the tests share one provider.
+class APythonDataProvider : public ::testing::Test
 {
-    PHAREDictHandler::INSTANCE().init();
-    char const* argv                   = "job";
-    std::unique_ptr<DataProvider> pydp = std::make_unique<PythonDataProvider>(argv);
-    PHAREDictHandler::INSTANCE().stop();
+protected:
+    static void SetUpTestSuite() { pydp = std::make_unique<PythonDataProvider>("job"); }
+    static void TearDownTestSuite() { pydp.reset(); }
+
+    static inline std::unique_ptr<DataProvider> pydp;
+};
+
+
+TEST_F(APythonDataProvider, isADataProvider)
+{
+    EXPECT_NE(pydp, nullptr);
 }
 
 
@@ -40,13 +49,11 @@ TEST(ARestartTimeDataProvider, isADataProvider)
 
 
 
-TEST(APythonDataProvider, providesAValidTree)
+TEST_F(APythonDataProvider, providesAValidTree)
 {
     PHAREDictHandler::INSTANCE().init();
 
-    char const* name = "job";
-    PythonDataProvider pydp{name};
-    pydp.read();
+    pydp->read();
     auto& input = PHAREDictHandler::INSTANCE().dict();
 
     auto simulationName = input["simulation"]["name"].to<std::string>();
