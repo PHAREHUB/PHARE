@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
 Ion-ion collisions in a full hybrid run: a uniform plasma along B with a temperature
-anisotropy below the firehose and mirror thresholds relaxes at the NRL rate, populations of
-one species collide as one, and a restarted run gives the same particles, bit for bit, as
-the run that did not stop.
+anisotropy below the firehose and mirror thresholds relaxes at the NRL rate, also when
+colliding every other step, populations of one species collide as one, and a restarted run
+gives the same particles, bit for bit, as the run that did not stop.
 """
 
 import shutil
@@ -36,7 +36,12 @@ def out_dir(name):
 
 
 def config(
-    diag_dir, collisions=True, populations=1, restart_options=None, refined=False
+    diag_dir,
+    collisions=True,
+    populations=1,
+    restart_options=None,
+    refined=False,
+    every=1,
 ):
     # the refined level is made of split particles; the 3-children split gives a centre child of
     # the parent's weight and two of half that, so weights are unequal within a fine cell
@@ -51,7 +56,7 @@ def config(
         largest_patch_size=6,
         smallest_patch_size=6,
         hyper_resistivity=0.001,
-        collisions={"nu0": nu0, "seed": 1} if collisions else None,
+        collisions={"nu0": nu0, "seed": 1, "every": every} if collisions else None,
         diag_options={
             "format": "phareh5",
             "options": {"dir": diag_dir, "mode": "overwrite"},
@@ -160,6 +165,14 @@ class CollisionsTest(SimulatorTest):
             print(f"{populations} population(s): anisotropy decay over NRL {ratio:.3f}")
             self.assertAlmostEqual(ratio, 1.0, delta=0.15)
 
+    def test_colliding_every_other_step_relaxes_at_the_nrl_rate(self):
+        # one collision of twice the time step every other step: s doubles, ~0.03
+        run = self.run_sim(out_dir("every_2"), every=2)
+        if cpp.mpi_rank() == 0:
+            ratio = self.decay_ratio(run, 1)
+            print(f"every other step: anisotropy decay over NRL {ratio:.3f}")
+            self.assertAlmostEqual(ratio, 1.0, delta=0.15)
+
     def test_refined_level_relaxes_at_the_nrl_rate(self):
         run = self.run_sim(out_dir("refined"), refined=True)
         if cpp.mpi_rank() == 0:
@@ -191,9 +204,11 @@ class CollisionsTest(SimulatorTest):
     @staticmethod
     def restart_pair():
         """the run, and the same run restarted half way, computed once for both tests and removed
-        with the class"""
+        with the class. With a refined level of split particles, and collisions every other step
+        restarting at an odd step, so that the restarted run must find the schedule again."""
         if not hasattr(CollisionsTest, "_restart_pair"):
             restart_time = time_step * (time_step_nbr // 2)
+            assert (time_step_nbr // 2) % 2 == 1
             dirs = out_dir("restart_full"), out_dir("restart_restarted")
             restarts = {
                 "dir": dirs[0],
@@ -207,7 +222,8 @@ class CollisionsTest(SimulatorTest):
             }
             runs = []
             for diag_dir, options in zip(dirs, (restarts, restarted)):
-                Simulator(config(diag_dir, restart_options=options)).run().reset()
+                sim = config(diag_dir, restart_options=options, refined=True, every=2)
+                Simulator(sim).run().reset()
                 ph.global_vars.sim = None
                 runs.append(Run(diag_dir))
             CollisionsTest._restart_pair, CollisionsTest._restart_dirs = (
@@ -227,7 +243,10 @@ class CollisionsTest(SimulatorTest):
 
     def test_restart_resumes_the_collisions(self):
         # the second half relaxes as in the run that did not stop: collisions active again, and
-        # their step count taken from the restarted time
+        # their step count taken from the restarted time. Up to 2 ranks both runs are bitwise
+        # equal; from 3 on (#1526) their second halves are independent draws, whose ratios differ
+        # by 0.03 rms (0D model of this set-up), hence 4 sigma. Without collisions after the
+        # restart the ratio would drop by about half.
         full, restarted = self.restart_pair()
         if cpp.mpi_rank() == 0:
             T_par0, T_perp0, density = temperatures(full, 0.0, 1)
@@ -236,7 +255,7 @@ class CollisionsTest(SimulatorTest):
             for run in (full, restarted):
                 T_par, T_perp, _ = temperatures(run, final_time, 1)
                 ratios.append(np.log((T_perp - T_par) / (T_perp0 - T_par0)) / reference)
-            self.assertAlmostEqual(ratios[1], ratios[0], delta=0.05)
+            self.assertAlmostEqual(ratios[1], ratios[0], delta=0.13)
 
     def test_restart_gives_the_same_particles(self):
         if cpp.mpi_size() > 2:
@@ -247,21 +266,24 @@ class CollisionsTest(SimulatorTest):
 
         # every rank compares, so that none passes unexpectedly
         def ordered(d):
-            order = np.lexsort((d.deltas[:, 0], d.iCells[:, 0]))
-            return d.v[order], d.weights[order]
+            keys = (d.weights.reshape(-1), *d.v.T, d.deltas[:, 0], d.iCells[:, 0])
+            order = np.lexsort(keys)  # ties are identical particles
+            return d.iCells[order], d.deltas[order], d.v[order], d.weights[order]
 
-        patches0, patches1 = (
-            run.GetParticles(final_time, "protons0").level(0, final_time).patches
+        levels0, levels1 = (
+            run.GetParticles(final_time, "protons0").levels(final_time)
             for run in (full, restarted)
         )
-        self.assertEqual(len(patches0), len(patches1))
-        for p0, p1 in zip(patches0, patches1):
-            self.assertEqual(p0.box, p1.box)
-            d0, d1 = (p.patch_datas["protons0_domain"].dataset for p in (p0, p1))
-            v0, w0 = ordered(d0)
-            v1, w1 = ordered(d1)
-            np.testing.assert_array_equal(v0, v1)
-            np.testing.assert_array_equal(w0, w1)
+        self.assertEqual(sorted(levels0), [0, 1])
+        self.assertEqual(sorted(levels0), sorted(levels1))
+        for ilvl in levels0:
+            patches0, patches1 = levels0[ilvl].patches, levels1[ilvl].patches
+            self.assertEqual(len(patches0), len(patches1))
+            for p0, p1 in zip(patches0, patches1):
+                self.assertEqual(p0.box, p1.box)
+                d0, d1 = (p.patch_datas["protons0_domain"].dataset for p in (p0, p1))
+                for a0, a1 in zip(ordered(d0), ordered(d1)):
+                    np.testing.assert_array_equal(a0, a1)
 
 
 if __name__ == "__main__":

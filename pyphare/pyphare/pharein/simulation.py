@@ -1,3 +1,5 @@
+import math
+import numbers
 import os
 from copy import deepcopy
 
@@ -602,15 +604,22 @@ def check_collisions(**kwargs):
             f"Error: unknown collisions keys {sorted(unknown)}, known {sorted(known)}"
         )
 
+    def whole_number(key, default):
+        value = collisions.get(key, default)
+        is_number = isinstance(value, numbers.Real) and not isinstance(value, bool)
+        if not (is_number and math.isfinite(value) and int(value) == value):
+            raise ValueError(f"Error: collisions '{key}' should be a whole number")
+        return int(value)
+
     checked = {
         "nu0": float(collisions["nu0"]),
-        "every": int(collisions.get("every", 1)),
+        "every": whole_number("every", 1),
         "scheme": collisions.get("scheme", "nanbu"),
         "exact_conservation": bool(collisions.get("exact_conservation", True)),
-        "seed": int(collisions.get("seed", 0)),
+        "seed": whole_number("seed", 0),
     }
-    if checked["nu0"] < 0.0:
-        raise ValueError("Error: collisions 'nu0' should not be negative")
+    if not math.isfinite(checked["nu0"]) or checked["nu0"] < 0.0:
+        raise ValueError("Error: collisions 'nu0' should be finite and not negative")
     if checked["every"] < 1:
         raise ValueError("Error: collisions 'every' should be at least 1")
     if checked["scheme"] not in ("nanbu", "takizuka_abe"):
@@ -619,7 +628,12 @@ def check_collisions(**kwargs):
         )
     if checked["seed"] < 0:
         raise ValueError("Error: collisions 'seed' should not be negative")
-    if kwargs["time_stepper"].mode != "constant":
+    model_options = phare_utilities.listify(kwargs.get("model_options", "HybridModel"))
+    if "HybridModel" not in model_options:
+        raise ValueError(
+            "Error: collisions act on hybrid ions, there is no HybridModel"
+        )
+    if checked["nu0"] > 0.0 and kwargs["time_stepper"].mode != "constant":
         raise ValueError("Error: collisions need a constant time step")
     return checked
 

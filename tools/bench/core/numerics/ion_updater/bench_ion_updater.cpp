@@ -58,6 +58,7 @@ void updater_routine(benchmark::State& state)
         pack.setBuffer(&patch_particles.pack());
 
         ionUpdater_.updatePopulations(ions, em, boxing, dt, core::UpdaterMode::all);
+        ionUpdater_.depositDomain(ions, layout); // the solver deposits after the exchange
         ionUpdater_.updateIons(ions, layout);
     }
 }

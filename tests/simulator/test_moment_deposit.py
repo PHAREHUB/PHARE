@@ -5,6 +5,8 @@ the domain particles of all patches of the level, whatever the order in which th
 deposits, exchanges and sums them. The deposit is recomputed here with B-splines and compared
 on every patch, on the nodes that level-ghost particles do not reach. Diagnostics are stored
 in single precision, hence the tolerance; a missing or double-counted particle is ~1e-2.
+With collisions, the moments must be those of the collided particles: depositing before
+colliding changes each node's flux by ~1e-2.
 """
 
 import itertools
@@ -81,7 +83,7 @@ def deposit(particles, lower, shape, interp, periodic):
     return density, flux
 
 
-def config(ndim, interp, diag_dir):
+def config(ndim, interp, diag_dir, collisions=None):
     boxes = {
         1: {"L0": {"B0": [(20,), (40,)]}},
         2: {"L0": {"B0": [(8, 8), (21, 21)]}},
@@ -98,6 +100,7 @@ def config(ndim, interp, diag_dir):
         smallest_patch_size=6,
         hyper_resistivity=0.002,
         strict=True,
+        collisions=collisions,
         diag_options={
             "format": "phareh5",
             "options": {"dir": diag_dir, "mode": "overwrite"},
@@ -161,10 +164,17 @@ class MomentDepositTest(SimulatorTest):
     @data(*itertools.product([1, 2, 3], [1, 2, 3]))
     @unpack
     def test_moments_are_the_deposit_of_owned_particles(self, ndim, interp):
+        self.check_moments(ndim, interp, f"{ndim}d_{interp}")
+
+    def test_moments_are_those_of_the_collided_particles(self):
+        # protons and beam are one species: they collide as one group (s_th 0.05 per step)
+        self.check_moments(1, 1, "collided", collisions={"nu0": 0.1, "seed": 3})
+
+    def check_moments(self, ndim, interp, name, collisions=None):
         # the serial and MPI variants of this test run in the same build directory
-        diag_dir = f"phare_outputs/moment_deposit/{ndim}d_{interp}/{cpp.mpi_size()}"
+        diag_dir = f"phare_outputs/moment_deposit/{name}/{cpp.mpi_size()}"
         self.register_diag_dir_for_cleanup(diag_dir)
-        Simulator(config(ndim, interp, diag_dir)).run().reset()
+        Simulator(config(ndim, interp, diag_dir, collisions)).run().reset()
         ph.global_vars.sim = None
 
         run = Run(diag_dir)

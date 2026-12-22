@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <numbers>
 #include <numeric>
 #include <stdexcept>
@@ -278,7 +279,7 @@ namespace collisions
 
 
 template<typename Ions>
-class Collisions : public CollisionInfo
+class Collisions : CollisionInfo // private: the solver reads only the schedule below
 {
     using ParticleArray_t           = Ions::particle_array_type;
     static constexpr auto dimension = ParticleArray_t::dimension;
@@ -303,6 +304,8 @@ class Collisions : public CollisionInfo
     };
 
 public:
+    using CollisionInfo::collidesAt, CollisionInfo::every, CollisionInfo::seed;
+
     explicit Collisions(CollisionInfo const& info)
         : CollisionInfo{info}
     {
@@ -332,11 +335,13 @@ private:
         {
             auto const mass   = pop.mass();
             auto const charge = pop.charge();
-            auto const same   = std::find_if(groups_.begin(), groups_.end(), [&](auto const& g) {
-                return g.mass == mass and g.charge == charge;
-            });
-            groupOf_.push_back(static_cast<std::size_t>(same - groups_.begin()));
-            if (same == groups_.end())
+            auto const sameSpecies
+                = std::find_if(groups_.begin(), groups_.end(), [&](auto const& group) {
+                      return group.mass == mass and group.charge == charge;
+                  });
+            groupOf_.push_back(
+                static_cast<std::size_t>(std::distance(groups_.begin(), sameSpecies)));
+            if (sameSpecies == groups_.end())
                 groups_.push_back({mass, charge, {}});
         }
     }
@@ -503,7 +508,8 @@ private:
         auto const uSq     = squared(std::array{a.v[0] - b.v[0], a.v[1] - b.v[1], a.v[2] - b.v[2]});
 
         ++counters_.pairs;
-        if (uSq <= 1e-28 * (squared(a.v) + squared(b.v))) // split siblings
+        auto const noRelativeVelocity = uSq <= 1e-28 * (squared(a.v) + squared(b.v));
+        if (noRelativeVelocity) // e.g. split siblings
         {
             ++counters_.skipped;
             return;
@@ -520,89 +526,118 @@ private:
         auto const cosChi   = collisions::cosChi<law>(s, draw);
         auto const phi      = 2. * std::numbers::pi * draw();
         auto const [pA, pB] = collisions::acceptance(a.weight, b.weight);
-        auto const updateA  = pA >= 1. or draw() < pA;
-        auto const updateB  = pB >= 1. or draw() < pB;
+        auto const accepted = [&](double const p) { return p >= 1. or draw() < p; };
+        auto const updateA  = accepted(pA);
+        auto const updateB  = accepted(pB);
         collisions::scatter(a.v, b.v, ga.mass, gb.mass, cosChi, phi, updateA, updateB);
     }
 
     template<ScatteringLaw law, bool exact>
-    void collideCell_(Ions& ions, auto const& cell, std::uint64_t const key, double const dt)
+    void collideCell_(Ions& ions, auto const& cell, std::uint64_t const cellKey, double const dt)
+    {
+        gatherCell_(ions, cell);
+
+        // the block numbering orders the random draws: it advances for skipped blocks too
+        std::uint64_t block = 0;
+        for (auto& group : groups_)
+            collideWithin_<law, exact>(group, collisions::combine(cellKey, ++block), dt);
+        for (std::size_t a = 0; a < groups_.size(); ++a)
+            for (std::size_t b = a + 1; b < groups_.size(); ++b)
+                collideBetween_<law, exact>(groups_[a], groups_[b],
+                                            collisions::combine(cellKey, ++block), dt);
+
+        writeBackVelocities_();
+    }
+
+    // copies each population's particles of the cell into its species group; the population
+    // index feeds the sort hash
+    void gatherCell_(Ions& ions, auto const& cell)
     {
         for (auto& group : groups_)
             group.slots.clear();
 
-        std::uint64_t ipop = 0;
+        std::uint64_t populationIndex = 0;
         for (auto& pop : ions)
         {
             auto& particles = pop.domainParticles();
-            auto& slots     = groups_[groupOf_[ipop]].slots;
+            auto& slots     = groups_[groupOf_[populationIndex]].slots;
             for (auto const index : particles.cellIndexes(cell))
             {
                 auto const& particle = particles[index];
-                slots.push_back(
-                    {particle.v, particle.delta, particle.weight, 0, &particles, index, ipop});
+                slots.push_back({particle.v, particle.delta, particle.weight, 0, &particles, index,
+                                 populationIndex});
             }
-            ++ipop;
+            ++populationIndex;
         }
+    }
 
-        // one sort per group, then each block between groups shuffles that order further
-        std::uint64_t block = 0;
-        for (auto& g : groups_)
-        {
-            auto& slots = g.slots;
-            ++block;
-            if (slots.size() < 2)
-                continue;
+    // pairs within one species, in a random order, the strength scaled by
+    // movingParticlesFactor; this order is the one the blocks between species shuffle further
+    template<ScatteringLaw law, bool exact>
+    void collideWithin_(Group& group, std::uint64_t const blockKey, double const dt)
+    {
+        auto& slots = group.slots;
+        if (slots.size() < 2)
+            return;
 
-            auto const blockKey = collisions::combine(key, block);
-            auto draw           = collisions::Stream{blockKey};
-            auto const n        = slots.size();
-            double sumW = 0, sumW2 = 0;
-            for (auto const& slot : slots)
-                sumW += slot.weight, sumW2 += slot.weight * slot.weight;
-            auto const moving = collisions::movingParticlesFactor(sumW, sumW2);
-            auto const vth    = thermalSpeed_(slots);
-            auto const before = exact ? sums_(g) : Sums{};
-            sortRandomly_(slots, blockKey);
-            collisions::forEachIntraPair(n, [&](auto const i, auto const j, double const factor) {
-                collidePair_<law>(slots[i], slots[j], g, g,
-                                  collisions::intraStrength(n, factor) * moving * dt, vth, draw);
+        auto draw               = collisions::Stream{blockKey};
+        auto const groupSize    = slots.size();
+        auto const movingFactor = collisions::movingParticlesFactor(
+            sumOf_(slots, [](auto const& slot) { return slot.weight; }),
+            sumOf_(slots, [](auto const& slot) { return slot.weight * slot.weight; }));
+        auto const vth    = thermalSpeed_(slots);
+        auto const before = exact ? sums_(group) : Sums{};
+        sortRandomly_(slots, blockKey);
+        collisions::forEachIntraPair(
+            groupSize, [&](auto const i, auto const j, double const pairShare) {
+                auto const strength
+                    = collisions::intraStrength(groupSize, pairShare) * movingFactor * dt;
+                collidePair_<law>(slots[i], slots[j], group, group, strength, vth, draw);
             });
-            if constexpr (exact)
-                conserve_(before, g);
-        }
+        if constexpr (exact)
+            conserve_(before, group);
+    }
 
-        for (std::size_t ig = 0; ig < groups_.size(); ++ig)
-            for (std::size_t ih = ig + 1; ih < groups_.size(); ++ih)
-            {
-                ++block;
-                auto& g = groups_[ig];
-                auto& h = groups_[ih];
-                if (g.slots.empty() or h.slots.empty())
-                    continue;
+    // every particle of the larger group meets one of the smaller
+    template<ScatteringLaw law, bool exact>
+    void collideBetween_(Group& groupA, Group& groupB, std::uint64_t const blockKey,
+                         double const dt)
+    {
+        if (groupA.slots.empty() or groupB.slots.empty())
+            return;
 
-                auto draw         = collisions::Stream{collisions::combine(key, block)};
-                auto const vth    = thermalSpeed_(g.slots, h.slots);
-                auto const before = exact ? sums_(g, h) : Sums{};
-                collisions::shuffle(g.slots, draw);
-                collisions::shuffle(h.slots, draw);
+        auto draw         = collisions::Stream{blockKey};
+        auto const vth    = thermalSpeed_(groupA.slots, groupB.slots);
+        auto const before = exact ? sums_(groupA, groupB) : Sums{};
+        collisions::shuffle(groupA.slots, draw);
+        collisions::shuffle(groupB.slots, draw);
 
-                auto const gIsLarge = g.slots.size() >= h.slots.size();
-                auto& large         = gIsLarge ? g : h;
-                auto& small         = gIsLarge ? h : g;
-                auto const strength = collisions::interStrength(small.slots.size()) * dt;
-                collisions::forEachInterPair(
-                    large.slots.size(), small.slots.size(), [&](auto const i, auto const j) {
-                        collidePair_<law>(large.slots[i], small.slots[j], large, small, strength,
-                                          vth, draw);
-                    });
-                if constexpr (exact)
-                    conserve_(before, g, h);
-            }
+        auto const aIsLarger = groupA.slots.size() >= groupB.slots.size();
+        auto& larger         = aIsLarger ? groupA : groupB;
+        auto& smaller        = aIsLarger ? groupB : groupA;
+        auto const strength  = collisions::interStrength(smaller.slots.size()) * dt;
+        collisions::forEachInterPair(larger.slots.size(), smaller.slots.size(),
+                                     [&](auto const i, auto const j) {
+                                         collidePair_<law>(larger.slots[i], smaller.slots[j],
+                                                           larger, smaller, strength, vth, draw);
+                                     });
+        if constexpr (exact)
+            conserve_(before, groupA, groupB);
+    }
 
-        for (auto const& g : groups_)
-            for (auto const& slot : g.slots)
+    // slots are copies, and v is the only field collisions change
+    void writeBackVelocities_()
+    {
+        for (auto const& group : groups_)
+            for (auto const& slot : group.slots)
                 (*slot.particles)[slot.index].v = slot.v;
+    }
+
+    static double sumOf_(std::vector<Slot> const& slots, auto&& term)
+    {
+        return std::accumulate(
+            slots.begin(), slots.end(), 0.,
+            [&](double const sum, auto const& slot) { return sum + term(slot); });
     }
 
     std::vector<Group> groups_;

@@ -42,58 +42,67 @@ def _populate_collisions(dp, sim):
     _warn_on_collision_accuracy(sim)
 
 
-def _warn_on_collision_accuracy(sim, threshold=0.02):
+def _warn_on_collision_accuracy(sim, s_threshold=0.02):
     """
     s at the thermal relative speed, on a sample of the initial profiles of each pair of
     populations: the relaxation rates are off by roughly 0.2 sqrt(s) (see collisions.hpp)
     """
-    collisions = sim.collisions
-    model = sim.model.model_dict
-    coords = np.meshgrid(
-        *[
-            np.linspace(0, n * dl, min(n, 16), endpoint=False)
-            for n, dl in zip(sim.cells, sim.dl)
-        ],
-        indexing="ij",
-    )
-    coords = [c.ravel() for c in coords]
-
-    def thermal_speed_squared(pop):
-        return sum(np.asarray(model[pop][f"vth{k}"](*coords)) ** 2 for k in "xyz") / 3.0
-
-    worst, worst_pair = 0.0, None
-    for a, b in itertools.combinations_with_replacement(sim.model.populations, 2):
-        ma, mb = model[a]["mass"], model[b]["mass"]
-        za, zb = model[a]["charge"], model[b]["charge"]
-        # one species collides as one group, of the total density of its populations
-        if (ma, za) == (mb, zb):
-            density = sum(
-                np.asarray(model[p]["density"](*coords))
-                for p in sim.model.populations
-                if (model[p]["mass"], model[p]["charge"]) == (ma, za)
-            )
-        else:
-            density = np.maximum(
-                model[a]["density"](*coords), model[b]["density"](*coords)
-            )
-        u = np.sqrt(thermal_speed_squared(a) + thermal_speed_squared(b))
-        s = (
-            collisions["nu0"]
-            * (za * zb) ** 2
-            * density
-            * sim.time_stepper.time_step
-            * collisions["every"]
-            / ((ma * mb / (ma + mb)) ** 2 * u**3)
-        )
-        if s.max() > worst:
-            worst, worst_pair = s.max(), (a, b)
-
-    if worst > threshold:
+    points = _sample_points(sim, per_dim=16)
+    pairs = itertools.combinations_with_replacement(sim.model.populations, 2)
+    s = {pair: _thermal_s(sim, *pair, points) for pair in pairs}
+    worst_pair = max(s, key=s.get)
+    worst = s[worst_pair]
+    if worst > s_threshold:
         print(
             f"WARNING: collisions: s at the thermal speed reaches {worst:.2g} for {worst_pair},"
             f" relaxation rates off by roughly {0.2 * np.sqrt(worst):.0%};"
-            f" reduce the time step or 'every' to get below {threshold}"
+            f" reduce the time step or 'every' to get below {s_threshold}"
         )
+
+
+def _sample_points(sim, per_dim):
+    """a coarse grid over the domain: the profiles are only sampled"""
+    axes = [
+        np.linspace(0, n * dl, min(n, per_dim), endpoint=False)
+        for n, dl in zip(sim.cells, sim.dl)
+    ]
+    return [c.ravel() for c in np.meshgrid(*axes, indexing="ij")]
+
+
+def _colliding_density(model, populations, a, b, points):
+    """one species collides as one group, of its total density; between species, the larger"""
+    species = (model[a]["mass"], model[a]["charge"])
+    if species == (model[b]["mass"], model[b]["charge"]):
+        return sum(
+            np.asarray(model[p]["density"](*points))
+            for p in populations
+            if (model[p]["mass"], model[p]["charge"]) == species
+        )
+    return np.maximum(model[a]["density"](*points), model[b]["density"](*points))
+
+
+def _thermal_s(sim, a, b, points):
+    """the largest s at the thermal relative speed of populations a and b"""
+    model = sim.model.model_dict
+
+    def thermal_speed_squared(pop):
+        return sum(np.asarray(model[pop][f"vth{k}"](*points)) ** 2 for k in "xyz") / 3.0
+
+    ma, mb = model[a]["mass"], model[b]["mass"]
+    za, zb = model[a]["charge"], model[b]["charge"]
+    density = _colliding_density(model, sim.model.populations, a, b, points)
+    u = np.sqrt(thermal_speed_squared(a) + thermal_speed_squared(b))
+    # cold populations give s = inf, empty ones nan
+    with np.errstate(divide="ignore", invalid="ignore"):
+        s = (
+            sim.collisions["nu0"]
+            * (za * zb) ** 2
+            * density
+            * sim.time_stepper.time_step
+            * sim.collisions["every"]
+            / ((ma * mb / (ma + mb)) ** 2 * u**3)
+        )
+    return np.nanmax(s, initial=0.0)
 
 
 def _populate_populations(dp, sim):

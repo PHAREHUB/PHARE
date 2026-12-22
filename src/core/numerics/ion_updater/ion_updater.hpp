@@ -234,15 +234,9 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositDomain_(Ions& ion
             interpolator_(enteredInDomain, pop.particleDensity(), pop.flux(), layout);
         };
 
-        // After this function is done domain particles overlaping ghost layers of neighbor patches
-        // are sent to these neighbor's patchghost particle array.
-        // After being pushed, some patch ghost particles may enter the domain. These need to be
-        // copied into the domain array so they are transfered to the neighbor patch
-        // ghost array and contribute to moments there too.
-        // On the contrary level ghost particles entering the domain here do not need to be copied:
-        // this pass only computes moments, they are deposited and the particle arrays are left
-        // as they are. Level border nodes also receive the contributions of levelghost old and
-        // new particles.
+        // this pass only computes moments: level ghost particles entering the domain are
+        // deposited and the particle arrays are left as they are. Level border nodes also
+        // receive the contributions of level ghost old and new particles.
 
         if (pop.levelGhostParticles().size())
             pushAndAccumulateGhosts(pop.levelGhostParticles());

@@ -45,16 +45,16 @@ is
 
 .. math::
 
-   \Omega_p \tau_i = \frac{3\sqrt{\pi}}{\sqrt{2}}\,
+   \Omega_p \tau_i = 3\sqrt{\pi}\,
                       \frac{T^{3/2} m^{1/2}}{\nu_0\, n\, Z^4}
-                    \approx 3.76\, \frac{T^{3/2} m^{1/2}}{\nu_0\, n\, Z^4},
+                    \approx 5.32\, \frac{T^{3/2} m^{1/2}}{\nu_0\, n\, Z^4},
    \qquad
    \frac{\lambda_\mathrm{mfp}}{d_i} = \sqrt{\frac{T}{m}}\; \Omega_p \tau_i .
 
 For example, protons at :math:`n = 1` and :math:`T = 0.1` have a mean free path of
-:math:`10\, d_i` for :math:`\nu_0 = 3.76\times 10^{-3}`. A small temperature anisotropy
-decays as :math:`e^{-t/(1.2\,\tau_i)}`. For one species the accuracy warning below,
-:math:`s_{th} > 0.02`, means :math:`\Delta t > \tau_i/270`: it only constrains strongly
+:math:`10\, d_i` for :math:`\nu_0 = 5.32\times 10^{-3}`. A small temperature anisotropy
+decays as :math:`e^{-t/(0.83\,\tau_i)}` (NRL rate, bracket :math:`\to 4/15`). For one species
+the accuracy warning below, :math:`s_{th} > 0.02`, means :math:`\Delta t > \tau_i/380`: it only constrains strongly
 collisional set-ups, :math:`\Omega_p\tau_i \lesssim 1`.
 
 

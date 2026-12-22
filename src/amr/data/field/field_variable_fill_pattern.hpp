@@ -271,13 +271,15 @@ NO_DISCARD bool isSamePatch(Geometry_t const& dst_geometry, Geometry_t const& sr
  * depositing domain particles since these hit only the two primal nodes surronding its position.
  * At higher orders, the stencil of domain particles close to the border also reaches the first
  * ghost nodes, which then hold contributions the neighbor lacks.
- * Particles leaving the patch are not deposited by it: once exchanged, the neighbor deposits
- * them as its own domain particles.
+ * The corrector deposits after the particle exchange, so only owned particles: a particle
+ * leaving the patch is deposited by the neighbor, as its own domain particle. The predictor
+ * deposits its pushed copies, leavers included: at order 1 the first ghost node then also
+ * holds a contribution the neighbor lacks.
  *
  * As a first try and to keep it simple, this fill pattern simply creates the overlap
  * that is the intersection of the field ghost boxes of the source and destination patch datas.
  * That is, at interpolation 1 we have 2 ghost cells  thus it is 5 nodes that overlap
- * even though only the border node has contributions from both sides.
+ * even though not all of them hold contributions from both sides.
  * */
 template<typename Gridlayout_t> // ghost field boxes follow the field's centering, primal or dual
 class FieldGhostInterpOverlapFillPattern : public SAMRAI::xfer::VariableFillPattern
