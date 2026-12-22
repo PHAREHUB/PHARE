@@ -744,7 +744,7 @@ class TestDataset(unittest.TestCase):
 
     def test_shapes_and_coords_1d_2d_3d(self):
         for dim in (1, 2, 3):
-            for interp, ng in ((1, 2), (2, 4), (3, 4), (None, 2)):
+            for interp, ng in ((1, 4), (2, 4), (3, 4), (None, 2)):
                 with self.subTest(dim=dim, interp=interp):
                     field, _ = self._memory_field(dim, two_node=True, interp_order=interp)
                     for lvl in field.levels().values():

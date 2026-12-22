@@ -197,9 +197,9 @@ namespace core
 
         // the charge flux averaged from the moment nodes to the E nodes: the ion current Ohm's
         // law reads. The particles gather E with the transpose of this average (Interpolator), so
-        // the work of E on the ions is exactly the grid sum of chargeFluxE.E (#1577). Computed one
-        // node beyond the domain, where Ohm reads it: the ghosts of the charge flux must be filled
-        // (HybridMessenger::fillIonMomentGhosts, which calls this)
+        // the work of E on the ions is exactly the grid sum of chargeFluxE.E (#1577). Computed on
+        // every ghost layer: Ohm reads one, the noise filter all of them. The ghosts of the charge
+        // flux must be filled (HybridMessenger::fillIonMomentGhosts, which calls this)
         void computeChargeFluxOnENodes(GridLayout const& layout)
         {
             using enum HybridQuantity::Scalar;
@@ -326,9 +326,7 @@ namespace core
         {
             auto const& chargeFluxComp = chargeFlux_(component);
             auto& ionCurrentComp       = chargeFluxE_(component);
-            auto const oneNodeBeyond
-                = Point<std::uint32_t, dimension>{ConstArray<std::uint32_t, dimension>(1)};
-            layout.evalOnBiggerBox(ionCurrentComp, oneNodeBeyond, [&](auto const&... node) {
+            layout.evalOnGhostBox(ionCurrentComp, [&](auto const&... node) {
                 ionCurrentComp(node...) = GridLayout::template project<fluxQty, ionCurrentQty>(
                     chargeFluxComp, std::array{node...});
             });

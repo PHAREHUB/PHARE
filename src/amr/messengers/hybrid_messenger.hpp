@@ -297,6 +297,13 @@ namespace amr
         }
 
 
+        // see HybridMessengerStrategy
+        void copyFilteredElectromagPatchGhosts(level_t const& level, double const fillTime)
+        {
+            strat_->copyFilteredElectromagPatchGhosts(level, fillTime);
+        }
+
+
 
         /**
          * @brief fillIonGhostParticles is called by a ISolver solving hybrid equations to fill the

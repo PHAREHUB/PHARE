@@ -220,6 +220,10 @@ def yeeCoordsFor(
         return origin[dim] + np.arange(size) * dl[dim] + offset
 
 
+# per interpolation order, as in C++ (ghost_width_calculator.hpp)
+HYBRID_FIELD_GHOSTS = (4, 4, 4)
+
+
 def check_hybrid_ghosts_or_interp(context, ghosts_nbr, interp_order):
     if ghosts_nbr is None and not interp_order:
         raise ValueError(
@@ -231,7 +235,6 @@ def check_hybrid_ghosts_or_interp(context, ghosts_nbr, interp_order):
 def HybridGridLayoutFor(
     box, origin, dl, interp_order, ghosts_nbr=None, is_particle_layout=False
 ):
-    field_ghosts = [2, 4, 4]
     particle_ghosts = [1, 2, 2]
 
     check_hybrid_ghosts_or_interp("HybridGridLayoutFor", ghosts_nbr, interp_order)
@@ -240,7 +243,7 @@ def HybridGridLayoutFor(
         ghosts_nbr = (
             particle_ghosts[interp_order - 1]
             if is_particle_layout
-            else field_ghosts[interp_order - 1]
+            else HYBRID_FIELD_GHOSTS[interp_order - 1]
         )
         ghosts_nbr = [ghosts_nbr] * box.ndim
 
@@ -286,7 +289,7 @@ class GridLayout:
         self.ghosts_nbr = (  # default for tests TORM
             ghosts_nbr
             if ghosts_nbr is not None
-            else [[2, 4, 4][interp_order - 1]] * box.ndim
+            else [HYBRID_FIELD_GHOSTS[interp_order - 1]] * box.ndim
         )
 
         if len(self.ghosts_nbr) != box.ndim:

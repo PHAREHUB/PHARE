@@ -156,6 +156,7 @@ struct ElectronsTest : public ::testing::Test
     UsableTensorField<dim> ionTensor, protonTensor;
 
     GridND ionChargeDensity, ionMassDensity, protonParticleDensity, protonChargeDensity, Pe;
+    GridND filteredDensity; // owned by the electrons, used with the noise filter only
 
     ParticleArray_t domainParticles{layout.AMRBox()};
     ParticleArray_t patchGhostParticles = domainParticles;
@@ -164,6 +165,13 @@ struct ElectronsTest : public ::testing::Test
 
     IonsT ions;
     Electrons<IonsT> electrons;
+
+    static PHARE::initializer::PHAREDict electronsDict(bool const noiseFilter)
+    {
+        auto dict            = createDict<dim>()["electrons"];
+        dict["noise_filter"] = noiseFilter;
+        return dict;
+    }
 
     template<typename... Args>
     auto static _ions(Args&... args)
@@ -195,7 +203,7 @@ struct ElectronsTest : public ::testing::Test
     }
 
 
-    ElectronsTest()
+    explicit ElectronsTest(bool const noiseFilter = false)
         : electromag{createDict<dim>()["electromag"]}
         , J{"J", layout, HybridQuantity::Vector::J}
         , F{"protons_flux", layout, HybridQuantity::Vector::V}
@@ -216,20 +224,24 @@ struct ElectronsTest : public ::testing::Test
         , protonChargeDensity{"protons_chargeDensity", HybridQuantity::Scalar::rho,
                               layout.allocSize(HybridQuantity::Scalar::rho)}
         , Pe{"Pe", HybridQuantity::Scalar::P, layout.allocSize(HybridQuantity::Scalar::P)}
+        , filteredDensity{"StandardHybridElectronFluxComputer_filteredDensity",
+                          HybridQuantity::Scalar::rho,
+                          layout.allocSize(HybridQuantity::Scalar::rho)}
         , ions{_ions(F, ionChargeDensity, ionMassDensity, protonParticleDensity,
                      protonChargeDensity, Vi, chargeFlux, ionTensor, protonTensor, pack,
                      chargeFluxE)}
-        , electrons{createDict<dim>()["electrons"], ions, J}
+        , electrons{electronsDict(noiseFilter), ions, J}
     {
         auto&& emm = std::get<0>(electrons.getCompileTimeResourcesViewList());
         auto&& fc  = std::get<0>(emm.getCompileTimeResourcesViewList());
 
 
         Ge.set_on(std::get<0>(fc.getCompileTimeResourcesViewList()));
+        std::get<3>(fc.getCompileTimeResourcesViewList()).setBuffer(&filteredDensity);
 
 
-        auto&& pc                 = std::get<1>(emm.getCompileTimeResourcesViewList());
-        auto const& [_, P, Pterm] = pc.getCompileTimeResourcesViewList();
+        auto&& pc              = std::get<1>(emm.getCompileTimeResourcesViewList());
+        auto const& [P, Pterm] = pc.getCompileTimeResourcesViewList();
         P.setBuffer(&Pe);
         pressureTerm.set_on(Pterm);
 
@@ -424,9 +436,9 @@ TYPED_TEST(ElectronsTest, ThatElectronsDensityEqualIonDensity)
 }
 
 
-// Ohm's ion current is the charge flux averaged from the moment nodes to the E nodes, one node
-// beyond the domain included, where Ohm reads it: the particles gather E with the transpose of
-// this average (#1577)
+// Ohm's ion current is the charge flux averaged from the moment nodes to the E nodes, every ghost
+// layer included: Ohm reads one, the noise filter all of them. The particles gather E with the
+// transpose of this average (#1577)
 TYPED_TEST(ElectronsTest, ThatChargeFluxEIsTheChargeFluxAveragedToTheEnodes)
 {
     static constexpr auto dim    = typename TypeParam::first_type{}();
@@ -436,28 +448,14 @@ TYPED_TEST(ElectronsTest, ThatChargeFluxEIsTheChargeFluxAveragedToTheEnodes)
     auto& layout  = this->layout;
     this->ions.computeChargeFluxOnENodes(layout);
 
-    auto constexpr directions = std::array{Direction::X, Direction::Y, Direction::Z};
-    auto const check          = [&]<auto fluxQty, auto ionCurrentQty>(Component const c) {
+    auto const check = [&]<auto fluxQty, auto ionCurrentQty>(Component const c) {
         auto const& F          = this->chargeFlux(c);
         auto const& ionCurrent = this->chargeFluxE(c);
-        std::array<std::uint32_t, dim> lower, upper;
-        std::size_t expected = 1, checked = 0;
-        for (std::size_t d = 0; d < dim; ++d)
-        {
-            lower[d] = layout.physicalStartIndex(ionCurrent, directions[d]) - 1;
-            upper[d] = layout.physicalEndIndex(ionCurrent, directions[d]) + 1;
-            expected *= upper[d] - lower[d] + 1;
-        }
         layout.evalOnGhostBox(ionCurrent, [&](auto const&... ijk) {
-            auto const idx = std::array{static_cast<std::uint32_t>(ijk)...};
-            for (std::size_t d = 0; d < dim; ++d)
-                if (idx[d] < lower[d] or idx[d] > upper[d])
-                    return;
-            ++checked;
+            auto const idx      = std::array{static_cast<std::uint32_t>(ijk)...};
             auto const averaged = GridYee::template project<fluxQty, ionCurrentQty>(F, idx);
             EXPECT_DOUBLE_EQ(ionCurrent(ijk...), averaged);
         });
-        EXPECT_EQ(checked, expected);
     };
     check.template operator()<Scalar::Vx, Scalar::Jx>(Component::X);
     check.template operator()<Scalar::Vy, Scalar::Jy>(Component::Y);
@@ -729,6 +727,9 @@ struct TwoPopulationElectronsTest : public ::testing::Test
         , ionMassDensity{"massDensity", HybridQuantity::Scalar::rho,
                          layout.allocSize(HybridQuantity::Scalar::rho)}
         , Pe{"Pe", HybridQuantity::Scalar::P, layout.allocSize(HybridQuantity::Scalar::P)}
+        , filteredDensity{"StandardHybridElectronFluxComputer_filteredDensity",
+                          HybridQuantity::Scalar::rho,
+                          layout.allocSize(HybridQuantity::Scalar::rho)}
         , popBuffers{{{pops[0].name, layout}, {pops[1].name, layout}}}
         , ions{makeIons()}
         , electrons{dict["electrons"], ions, J}
@@ -736,9 +737,10 @@ struct TwoPopulationElectronsTest : public ::testing::Test
         auto&& emm = std::get<0>(electrons.getCompileTimeResourcesViewList());
         auto&& fc  = std::get<0>(emm.getCompileTimeResourcesViewList());
         Ge.set_on(std::get<0>(fc.getCompileTimeResourcesViewList()));
+        std::get<3>(fc.getCompileTimeResourcesViewList()).setBuffer(&filteredDensity);
 
-        auto&& pc                 = std::get<1>(emm.getCompileTimeResourcesViewList());
-        auto const& [_, P, Pterm] = pc.getCompileTimeResourcesViewList();
+        auto&& pc              = std::get<1>(emm.getCompileTimeResourcesViewList());
+        auto const& [P, Pterm] = pc.getCompileTimeResourcesViewList();
         P.setBuffer(&Pe);
         pressureTerm.set_on(Pterm);
 
@@ -765,7 +767,7 @@ struct TwoPopulationElectronsTest : public ::testing::Test
 
     UsableVecField<dim> J, Ge, Ve, Vi, chargeFlux, chargeFluxE, pressureTerm;
     UsableTensorField<dim> ionTensor;
-    GridND ionChargeDensity, ionMassDensity, Pe;
+    GridND ionChargeDensity, ionMassDensity, Pe, filteredDensity;
     std::array<PopulationBuffers, nbrPops> popBuffers;
 
     IonsT ions;
@@ -812,6 +814,83 @@ TYPED_TEST(TwoPopulationElectronsTest, ThatElectronVelocityIsChargeWeighted)
     }
 }
 
+
+
+template<typename TypeInfo>
+struct NoiseFilteringElectronsTest : public ElectronsTest<TypeInfo>
+{
+    NoiseFilteringElectronsTest()
+        : ElectronsTest<TypeInfo>{/*noiseFilter=*/true}
+    {
+        // noise that differs from node to node
+        auto addNoise = [k = 0](auto& field) mutable {
+            for (auto& value : field)
+                value += .1 * std::sin(12.9898 * ++k);
+        };
+        addNoise(this->ionChargeDensity);
+        for (auto& component : this->chargeFluxE)
+            addNoise(component);
+    }
+
+    static auto constexpr oneNodeBeyond()
+    {
+        auto constexpr dim = ElectronsTest<TypeInfo>::dim;
+        return Point<std::uint32_t, dim>{ConstArray<std::uint32_t, dim>(1)};
+    }
+};
+
+TYPED_TEST_SUITE(NoiseFilteringElectronsTest, ElectronsTupleInfos, );
+
+
+// Ohm's law reads N = F n and G = F Ji - J, up to one node beyond the domain
+TYPED_TEST(NoiseFilteringElectronsTest, ThatOhmsDensityAndFluxAreFiltered)
+{
+    using GridYee = TestFixture::GridYee;
+    NoiseFilter<GridYee> const filter{this->layout};
+
+    auto expectedDensity = this->ionChargeDensity;
+    filter(this->ionChargeDensity, expectedDensity, 1);
+    UsableVecField<TestFixture::dim> filteredCurrent{"FJi", this->layout,
+                                                     HybridQuantity::Vector::J};
+    filter(this->chargeFluxE.super(), filteredCurrent.super(), 1);
+
+    this->electrons.update(this->layout);
+
+    auto const& N  = this->electrons.density();
+    auto const& Pe = this->electrons.pressure();
+    this->layout.evalOnBiggerBox(N, this->oneNodeBeyond(), [&](auto const&... node) {
+        EXPECT_EQ(N(node...), expectedDensity(node...));
+        EXPECT_NE(N(node...), this->ionChargeDensity(node...));
+    });
+    // on the ghost nodes the filter does not reach too
+    this->layout.evalOnGhostBox(
+        Pe, [&](auto const&... node) { EXPECT_TRUE(std::isfinite(Pe(node...))); });
+
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        auto const& G = this->electrons.flux()[c];
+        this->layout.evalOnBiggerBox(G, this->oneNodeBeyond(), [&](auto const&... node) {
+            EXPECT_EQ(G(node...), filteredCurrent[c](node...) - this->J[c](node...));
+        });
+    }
+}
+
+
+// n > 0 but F n < 0 beside a jump by more than 33 in one cell: refused, Ohm divides by F n
+TYPED_TEST(NoiseFilteringElectronsTest, ThatADensityJumpTheFilterCannotRepresentIsRefused)
+{
+    auto& n               = this->ionChargeDensity;
+    auto const setDensity = [&](double const thin) {
+        this->layout.ghost_amr_lcl_idx(
+            n, [&](auto const& node, auto const& local) { n(local) = node[0] < 10 ? 1. : thin; });
+    };
+
+    setDensity(1. / 32);
+    EXPECT_NO_THROW(this->electrons.update(this->layout));
+
+    setDensity(1. / 34);
+    EXPECT_THROW(this->electrons.update(this->layout), DictionaryException);
+}
 
 
 

@@ -80,3 +80,5 @@ def _populate_electrons(dp, sim):
             dp.add_string("simulation/" + item[0], item[1])
         else:
             dp.add_double("simulation/" + item[0], item[1])
+
+    dp.add_bool("simulation/electrons/noise_filter", sim.noise_filter)

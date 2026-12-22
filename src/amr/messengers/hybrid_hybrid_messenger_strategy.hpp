@@ -207,6 +207,14 @@ namespace amr
                                                   EfieldRefineOp_,
                                                   nonOverwriteInteriorTFfillPattern);
 
+            filtersNoise_ = hybridInfo->filtersNoise;
+            for (auto const& name : hybridInfo->filteredElectromag)
+            {
+                auto&& [id] = resourcesManager_->getIDsList(name);
+                filteredElectromagAlgoPatchGhost.registerRefine(id, id, id, nullptr,
+                                                                nonOverwriteInteriorTFfillPattern);
+            }
+
             registerGhostComms_(hybridInfo);
             registerInitComms(hybridInfo);
             registerSyncComms(hybridInfo);
@@ -387,6 +395,13 @@ namespace amr
             elecGhostsRefiners_.fill(E, level.getLevelNumber(), fillTime);
         }
 
+        void copyFilteredElectromagPatchGhosts(level_t const& level, double const fillTime) override
+        {
+            PHARE_LOG_SCOPE(3, "HybridHybridMessengerStrategy::copyFilteredElectromagPatchGhosts");
+
+            filteredElectromagPatchGhostsSchedules.at(level.getLevelNumber())->fillData(fillTime);
+        }
+
 
 
 
@@ -440,12 +455,14 @@ namespace amr
          * beyond the level. Same-level ghosts are copied from the neighbour's domain, level ghosts
          * are refined from the coarser level in space and in time (between the old copies saved
          * by prepareStep and the current moments), like E and B. Domain nodes are not touched.
-         * Nothing to fill on the root level: its ghosts are complete after the border sums.
+         * For the root level, see completeRootIonMomentGhosts_.
          */
         void fillIonMomentGhosts(IonsT& ions, level_t& level, double const fillTime) override
         {
             PHARE_LOG_SCOPE(1, "HybridHybridMessengerStrategy::fillIonMomentGhosts");
-            if (level.getLevelNumber() != rootLevelNumber)
+            if (level.getLevelNumber() == rootLevelNumber)
+                completeRootIonMomentGhosts_(fillTime);
+            else
                 fillIonMomentGhostsCheckingNaN_(ions, level, [&]() {
                     momentGhostsRefiners_.fill(level.getLevelNumber(), fillTime);
                 });
@@ -457,7 +474,9 @@ namespace amr
         {
             PHARE_LOG_SCOPE(1, "HybridHybridMessengerStrategy::fillIonMomentGhosts(transient)");
             auto const levelNumber = level.getLevelNumber();
-            if (levelNumber != rootLevelNumber)
+            if (levelNumber == rootLevelNumber)
+                completeRootIonMomentGhosts_(fillTime);
+            else
                 fillIonMomentGhostsCheckingNaN_(ions, level, [&]() {
                     momentGhostsRefiners_.fillTransient(
                         hierarchy, hierarchy->getPatchLevel(levelNumber), fillTime);
@@ -712,12 +731,27 @@ namespace amr
             // since levelghost nodes are not affected by the coarsening
             elecGhostsRefiners_.fill(hybridModel.state.electromag.E, levelNumber, time);
 
-            chargeDensityPatchGhostsRefiners_.fill(levelNumber, time);
-            chargeFluxPatchGhostsRefiners_.fill(levelNumber, time);
+            copyIonMomentPatchGhosts_(levelNumber, time);
             averageChargeFluxToENodes_(hybridModel.state.ions, level);
         }
 
     private:
+        // On the root level the border sums complete the node Ohm reads. The noise filter reads
+        // every ghost layer, and the sums can miss a deposit on the outermost one (patches G + 1
+        // cells apart, #1575)
+        void completeRootIonMomentGhosts_(double const time)
+        {
+            if (filtersNoise_)
+                copyIonMomentPatchGhosts_(rootLevelNumber, time);
+        }
+
+        // the density and the charge flux, from the domain of the neighbour patches
+        void copyIonMomentPatchGhosts_(int const levelNumber, double const time)
+        {
+            chargeDensityPatchGhostsRefiners_.fill(levelNumber, time);
+            chargeFluxPatchGhostsRefiners_.fill(levelNumber, time);
+        }
+
         void buildSameLevelSchedules_(hierarchy_ptr const& hierarchy, int const levelNumber)
         {
             auto const level = hierarchy->getPatchLevel(levelNumber);
@@ -736,6 +770,10 @@ namespace amr
                 = BalgoPatchGhost.createSchedule(level, &magneticRefinePatchStrategy_);
 
             elecPatchGhostsRefineSchedules[levelNumber] = EalgoPatchGhost.createSchedule(level);
+
+            if (filtersNoise_)
+                filteredElectromagPatchGhostsSchedules[levelNumber]
+                    = filteredElectromagAlgoPatchGhost.createSchedule(level);
 
             // technically not needed for finest as refluxing is not done onto it.
             patchGhostRefluxedSchedules[levelNumber] = PatchGhostRefluxedAlgo.createSchedule(level);
@@ -823,6 +861,7 @@ namespace amr
             levelGhostOwnership_.erase(levelNumber);
             magPatchGhostsRefineSchedules.erase(levelNumber);
             elecPatchGhostsRefineSchedules.erase(levelNumber);
+            filteredElectromagPatchGhostsSchedules.erase(levelNumber);
             patchGhostRefluxedSchedules.erase(levelNumber);
             domainGhostPartRefiners_.removeLevel(levelNumber);
             chargeDensityPatchGhostsRefiners_.removeLevel(levelNumber);
@@ -1204,6 +1243,12 @@ namespace amr
         std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> magGhostsRefineSchedules;
         std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> BpredGhostsRefineSchedules;
         std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> elecPatchGhostsRefineSchedules;
+
+        // with the noise filter only: E and B filtered for the ion push, in a single message
+        bool filtersNoise_ = false;
+        SAMRAI::xfer::RefineAlgorithm filteredElectromagAlgoPatchGhost;
+        std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>>
+            filteredElectromagPatchGhostsSchedules;
 
         SAMRAI::xfer::CoarsenAlgorithm RefluxAlgo{SAMRAI::tbox::Dimension{dimension}};
         SAMRAI::xfer::RefineAlgorithm PatchGhostRefluxedAlgo;
