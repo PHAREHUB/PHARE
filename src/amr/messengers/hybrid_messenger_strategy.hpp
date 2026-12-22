@@ -79,6 +79,11 @@ namespace amr
         virtual void fillElectricGhosts(VecFieldT& E, level_t const& level, double const fillTime)
             = 0;
 
+        // the filtered E and B (HybridMessengerInfo::filteredElectromag) from the domain of the
+        // neighbour patches. Level ghosts are left as they are
+        virtual void copyFilteredElectromagPatchGhosts(level_t const& level, double const fillTime)
+            = 0;
+
 
         virtual void fillIonGhostParticles(IonsT& ions, level_t& level, double const fillTime) = 0;
 

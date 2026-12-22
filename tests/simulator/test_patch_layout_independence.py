@@ -12,6 +12,8 @@ must agree on every level, to round-off.
 - one level of patches G + 1 and G + 2 cells wide, G the field ghost width: two patches are
   then G + 1 cells apart, which a border sum schedule does not pair, so the outermost ghost
   node of one of them misses the other's deposit (#1575). That node must not reach the domain.
+- both again with the noise filter, which reads 3 nodes further than Ohm's law: every ghost node of
+  the ion moments must then be complete, the outermost included.
 - on every run, the nodes shared by the domains of several patches (patch borders, periodic
   images included) hold the same bits on all of them; ghost nodes may differ.
 - a run with tagging and regrids, overlapping patches included: shared domain nodes as above,
@@ -35,19 +37,20 @@ dl = 0.125
 time_step = 0.00125
 time_step_nbr = 5
 small_patch_size = 8
-field_ghost_width = {1: 2, 2: 4, 3: 4}  # hybrid_options.hpp
+field_ghost_width = 4  # hybrid_options.hpp
 
 two_level_cells = {1: 64, 2: 32}
 refinement_box = {1: (16, 47), 2: (8, 23)}  # same bounds along every direction
 ppc = {1: 128, 2: 64}
 
 cases = [(ndim, interp) for ndim in (1, 2) for interp in (1, 2, 3)]
-# interp 1 patches cannot be 4 cells wide (pharein, SAMRAI issue 311): G + 1 only
+cases_with_filter = [(*case, noise_filter) for case in cases for noise_filter in (False, True)]
+# interp 1 patches cannot be 5 cells wide (pharein, SAMRAI issue 311): G + 2 only
 gap_cases = [
-    (ndim, interp, extra)
-    for ndim, interp in cases
+    (ndim, interp, extra, noise_filter)
+    for ndim, interp, noise_filter in cases_with_filter
     for extra in (1, 2)
-    if not (interp == 1 and extra == 2)
+    if not (interp == 1 and extra == 1)
 ]
 
 # file, dataset keys
@@ -97,7 +100,9 @@ def uniform_plasma(ndim, nbr_part_per_cell):
     ph.ElectronModel(closure="isothermal", Te=0.0)
 
 
-def config(test, ndim, interp, cells, patch_size, out, refinement_boxes=None):
+def config(
+    test, ndim, interp, cells, patch_size, out, noise_filter, refinement_boxes=None
+):
     sim = test.simulation(
         cells=[cells] * ndim,
         dl=[dl] * ndim,
@@ -109,6 +114,7 @@ def config(test, ndim, interp, cells, patch_size, out, refinement_boxes=None):
         refinement_boxes=refinement_boxes,
         resistivity=0.0,
         hyper_resistivity=0.001,
+        noise_filter=noise_filter,
         diag_options={
             "format": "phareh5",
             "options": {"dir": f"phare_outputs/{out}", "mode": "overwrite"},
@@ -220,17 +226,19 @@ class PatchLayoutIndependenceTest(SimulatorTest):
         with h5py.File(f"{diag_dir}/{FIELDS['B'][0]}") as h5:
             return len(patches_of(h5, 0.0, ilvl))
 
-    @data(*cases)
+    @data(*cases_with_filter)
     @unpack
-    def test_two_levels(self, ndim, interp):
-        print(f"{self._testMethodName}: {ndim}D interp {interp}")
+    def test_two_levels(self, ndim, interp, noise_filter):
+        print(f"{self._testMethodName}: {ndim}D interp {interp}, filter {noise_filter}")
         cells = two_level_cells[ndim]
         lower, upper = refinement_box[ndim]
         boxes = {"L0": {"B0": (Box1D if ndim == 1 else Box2D)(lower, upper)}}
-        small = self.run_sim(
-            config(self, ndim, interp, cells, small_patch_size, "patch_layout/small", boxes)
+        small, whole = (
+            self.run_sim(
+                config(self, ndim, interp, cells, size, f"patch_layout/{out}", noise_filter, boxes)
+            )
+            for out, size in (("small", small_patch_size), ("whole", cells))
         )
-        whole = self.run_sim(config(self, ndim, interp, cells, cells, "patch_layout/whole", boxes))
 
         self.assertEqual(self.nbr_patches(whole, 1), 1)
         self.assertGreater(self.nbr_patches(small, 1), 1)
@@ -247,12 +255,19 @@ class PatchLayoutIndependenceTest(SimulatorTest):
 
     @data(*gap_cases)
     @unpack
-    def test_patches_ghost_width_plus(self, ndim, interp, extra):
-        print(f"{self._testMethodName}: {ndim}D interp {interp}, patches G + {extra} wide")
-        width = field_ghost_width[interp] + extra
+    def test_patches_ghost_width_plus(self, ndim, interp, extra, noise_filter):
+        print(
+            f"{self._testMethodName}: {ndim}D interp {interp}, patches G + {extra} wide, "
+            f"filter {noise_filter}"
+        )
+        width = field_ghost_width + extra
         cells = width * 6
-        small = self.run_sim(config(self, ndim, interp, cells, width, "patch_layout/small"))
-        whole = self.run_sim(config(self, ndim, interp, cells, cells, "patch_layout/whole"))
+        small, whole = (
+            self.run_sim(
+                config(self, ndim, interp, cells, size, f"patch_layout/{out}", noise_filter)
+            )
+            for out, size in (("small", width), ("whole", cells))
+        )
 
         self.assertEqual(self.nbr_patches(whole, 0), 1)
         self.assertEqual(self.nbr_patches(small, 0), 6**ndim)

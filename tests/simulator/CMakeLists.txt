@@ -62,6 +62,7 @@ if(HighFive)
   phare_test_labels(hall_null_mode physics)
   # phare_python3_exec(9       tagging     test_tagging.py      ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2
   add_no_mpi_python3_test(tagging_quantities test_tagging_quantities.py ${CMAKE_CURRENT_BINARY_DIR})
+  add_no_mpi_python3_test(noise_filter test_noise_filter.py ${CMAKE_CURRENT_BINARY_DIR})
   add_no_mpi_python3_test(regrid_cadence test_regrid_cadence.py ${CMAKE_CURRENT_BINARY_DIR})
 
   if(testMPI)

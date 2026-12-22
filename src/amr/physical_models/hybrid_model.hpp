@@ -204,6 +204,8 @@ void HybridModel<GridLayoutT, Electromag, Ions, Electrons, AMR_Types, Grid_t>::f
     hybridInfo.modelIonChargeFlux  = state.ions.chargeFlux().name();
     hybridInfo.modelIonChargeFluxE = state.ions.chargeFluxE().name();
 
+    hybridInfo.filtersNoise = state.electrons.filtersNoise();
+
     hybridInfo.initElectric.emplace_back(state.electromag.E.name());
     hybridInfo.initMagnetic.emplace_back(state.electromag.B.name());
 

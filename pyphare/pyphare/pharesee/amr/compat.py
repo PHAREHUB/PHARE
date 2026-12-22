@@ -27,8 +27,8 @@ Scripts written for master's ``PatchHierarchy`` walk levels and patches::
   one file open per patch.
 
 Ghost width (``ghosts_nbr``): phareh5 files = the dataset's ``ghosts`` attribute, as master
-(fromh5.py:117-120); otherwise (vtkhdf, in-memory results) ``[2, 4, 4][interp_order - 1]``
-for hybrid fields (gridlayout.py:225) and 2 when the field has no ``interp_order`` (MHD).
+(fromh5.py:117-120); otherwise (vtkhdf, in-memory results) ``HYBRID_FIELD_GHOSTS[interp_order - 1]``
+for hybrid fields (gridlayout.py) and 2 when the field has no ``interp_order`` (MHD).
 
 Documented differences with master:
 
@@ -59,9 +59,6 @@ from collections.abc import Mapping, Sequence
 
 import numpy as np
 
-# hybrid field ghost width per interpolation order, as master's GridLayout default
-# (pyphare/core/gridlayout.py:225) and the C++ layout
-_HYBRID_FIELD_GHOSTS = (2, 4, 4)
 # width used when the field has no interpolation order (MHD vtkhdf files)
 _NO_INTERP_GHOSTS = 2
 
@@ -73,14 +70,16 @@ _VIEW_CACHE = weakref.WeakKeyDictionary()
 def default_ghost_width(interp_order):
     """Ghost width master shows for a field without a per-dataset ``ghosts`` attribute.
 
-    interp_order : 1, 2, 3 (hybrid) or None (MHD). Returns ``[2, 4, 4][interp_order - 1]``,
+    interp_order : 1, 2, 3 (hybrid) or None (MHD). Returns ``HYBRID_FIELD_GHOSTS[interp_order - 1]``,
     or 2 for None. Raises ValueError for another interpolation order.
     """
+    from pyphare.core.gridlayout import HYBRID_FIELD_GHOSTS
+
     if interp_order is None or int(interp_order) == 0:
         return _NO_INTERP_GHOSTS
     if int(interp_order) not in (1, 2, 3):
         raise ValueError(f"interp_order={interp_order}: expected 1, 2, 3 or None")
-    return _HYBRID_FIELD_GHOSTS[int(interp_order) - 1]
+    return HYBRID_FIELD_GHOSTS[int(interp_order) - 1]
 
 
 class _FieldInfo:

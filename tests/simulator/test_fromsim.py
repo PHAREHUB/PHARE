@@ -18,7 +18,7 @@ diag_outputs = "phare_outputs/test_fromsim"
 time_step = 0.001
 cells = (20, 20)
 dl = (0.2, 0.2)
-nghosts = 2  # interp_order 1
+nghosts = 4  # interp_order 1
 
 
 class FromSimTest(unittest.TestCase):

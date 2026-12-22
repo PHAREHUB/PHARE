@@ -285,8 +285,8 @@ NO_DISCARD bool isSamePatch(Geometry_t const& dst_geometry, Geometry_t const& sr
  *
  * As a first try and to keep it simple, this fill pattern simply creates the overlap
  * that is the intersection of the field ghost boxes of the source and destination patch datas.
- * That is, at interpolation 1 we have 2 ghost cells  thus it is 5 nodes that overlap
- * even though the outermost ghost should have 0 contribution.
+ * That is, with G ghost cells, 2 G + 1 nodes overlap, even though at interpolation 1 the ghosts
+ * beyond the first one have 0 contribution.
  *
  *                        ghost cells <-|-> patch
  *               +          +           +           +          +

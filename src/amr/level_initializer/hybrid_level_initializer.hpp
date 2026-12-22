@@ -92,6 +92,7 @@ namespace solver
             messenger.fillRootGhosts(model, level, time);
             keepOwnedParticles_(hierarchy, 0, level, model);
             depositMoments_(0, level, model, messenger, time);
+            fillIonMomentGhosts_(hierarchy, level, model, messenger, time);
             computeJ_(level, model, time);
             computeE_(level, model, messenger, time);
             messenger.prepareStep(model, level, time);
@@ -150,8 +151,9 @@ namespace solver
         }
 
         // the level ghost particles complete the domain nodes, border included, but not the
-        // node beyond the level that Ohm reads: the total density and E-node flux ghosts are
-        // refined from the coarser level in space and time, like E and B
+        // nodes beyond the level that Ohm reads: the total density and E-node flux ghosts are
+        // refined from the coarser level in space and time, like E and B. On level 0 the border
+        // sums complete the node Ohm reads, the noise filter needs more (see the messenger)
         void fillIonMomentGhosts_(hierarchy_ptr const& hierarchy, auto& level, HybridModel& model,
                                   HybridMessenger& messenger, double const time)
         {
@@ -220,11 +222,10 @@ namespace solver
                        double const time)
         {
             TimeSetter setTime{level, model, time};
-            auto& E         = model.state.electromag.E;
-            auto& electrons = model.state.electrons;
-            for (auto& patch : model.resourcesManager->enumerate(level, electrons))
-                electrons.update(amr::layoutFromPatch<GridLayoutT>(*patch));
-            Ohm_t{ohm_info, level, model}(model.state.electromag.B, model.state.J, E, electrons);
+            auto& E = model.state.electromag.E;
+            updateElectrons(level, model);
+            Ohm_t{ohm_info, level, model}(model.state.electromag.B, model.state.J, E,
+                                          model.state.electrons);
             setTime(E);
             messenger.fillElectricGhosts(E, level, 0.);
         }

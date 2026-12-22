@@ -601,6 +601,13 @@ def check_hyper_resistivity(**kwargs):
     return hyper_resistivity, hyper_mode
 
 
+def check_noise_filter(**kwargs):
+    noise_filter = kwargs.get("noise_filter", False)
+    if not isinstance(noise_filter, bool):
+        raise ValueError("Error: noise_filter should be True or False")
+    return noise_filter
+
+
 def check_regrid(**kwargs):
     valid_keys = ["auto", "always"]
     regrid = kwargs.get("regrid", "auto")
@@ -720,6 +727,7 @@ def checker(func):
             "resistivity",
             "hyper_resistivity",
             "hyper_mode",
+            "noise_filter",
             "strict",
             "restart_options",
             "tag_buffer",
@@ -814,6 +822,7 @@ def checker(func):
         nu, hyper_mode = check_hyper_resistivity(**kwargs)
         kwargs["hyper_resistivity"] = nu
         kwargs["hyper_mode"] = hyper_mode
+        kwargs["noise_filter"] = check_noise_filter(**kwargs)
 
         kwargs["dry_run"] = kwargs.get(
             "dry_run", os.environ.get("PHARE_DRY_RUN", "0") == "1"
@@ -1099,7 +1108,7 @@ class Simulation:
               useful for tests, where deterministic, reproducible refined regions matter more than accuracy - see
               `refinement="tagging"` above for the mode intended for science production runs.
         * **smallest_patch_size** (``int`` or ``tuple``), minimum number of cells in a patch in each direction
-          This parameter cannot be smaller than the number of field ghost nodes
+          This parameter cannot be smaller than 3
         * **largest_patch_size** (``int`` or ``tuple``), maximum size of a patch in each direction
 
 
@@ -1135,6 +1144,13 @@ class Simulation:
         * **hyper_resistivity** (``float``), default=0.0001, Hybrid Ohm's law hyper-resistivity value
         * **hyper_mode** (``str``), {"constant" (default), "spatial"}, "constant" uses `hyper_resistivity`
           as is; "spatial" scales it locally by ``(|B|/(n + 0.1) + 1) / 4**level``
+        * **noise_filter** (``bool``), default=False, filters the particle noise out of the ion
+          density and flux read by Ohm's law and, to keep the energy balance, out of E and B felt by
+          the ions. Each filtering removes 2-cell waves, halves 4-cell ones and takes 6% off 8-cell
+          ones; the scheme stays 2nd order. It slows down the numerical heating of ions much colder
+          than the electrons but does not stop it. A density that drops by a factor of about 20 or
+          more from one cell to the next can stop the run with an error. A run restarts with the value
+          it was started with.
 
         **Expert parameters:**
 

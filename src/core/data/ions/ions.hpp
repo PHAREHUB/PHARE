@@ -199,7 +199,8 @@ namespace core
         // law reads. The particles gather E with the transpose of this average (Interpolator), so
         // the work of E on the ions is exactly the grid sum of chargeFluxE.E (#1577). Computed one
         // node beyond the domain, where Ohm reads it: the charge flux is complete there after the
-        // border sums, and the messenger refills the level ghosts of refined levels afterwards
+        // border sums, and the messenger then fills the ghosts beyond a level, or further out
+        // (HybridHybridMessengerStrategy::fillIonMomentGhosts)
         void computeChargeFluxOnENodes(GridLayout const& layout)
         {
             using enum HybridQuantity::Scalar;

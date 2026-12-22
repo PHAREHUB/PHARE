@@ -722,9 +722,8 @@ protected:
         auto const& primalWeights = primal_weights_[iDim];
         auto& averaged            = averagedToDual_weights_[iDim];
 
-        // the averaged stencil starts one dual node left of the primal one: for a particle at the
-        // particle ghost width outside the patch, that node is the last field ghost node, at
-        // every order
+        // for a particle at the particle ghost width outside the patch, that node is the last field
+        // ghost node at orders 2 and 3 (nbrGhostsFromInterpOrder)
         assert(primal_startIndex_[iDim] > 0 && "the averaged stencil starts left of the field");
         averagedToDual_startIndex_[iDim] = primal_startIndex_[iDim] - 1;
         averaged.front()                 = .5 * primalWeights.front();

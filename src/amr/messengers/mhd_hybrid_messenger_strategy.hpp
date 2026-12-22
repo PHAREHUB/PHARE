@@ -104,6 +104,11 @@ namespace amr
         {
         }
 
+        void copyFilteredElectromagPatchGhosts(level_t const& /*level*/,
+                                               double const /*fillTime*/) override
+        {
+        }
+
         void fillIonGhostParticles(IonsT& /*ions*/, level_t& /*level*/,
                                    double const /*fillTime*/) override
         {
