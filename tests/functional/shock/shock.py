@@ -125,13 +125,14 @@ def lowest_density_over_one_di(run, time):
         x = density.x[ghosts:-ghosts]
         node_index.append(np.round(x / density.dl[0]).astype(int))
         n.append(density[patch.box])
-    # patches share their border nodes, whose x can differ by round-off from one patch to the other
-    _, first = np.unique(np.concatenate(node_index), return_index=True)
-    n = np.concatenate(n)[first]
+    n = np.concatenate(n)
+    # checked on every patch's copy of a shared node, before all but one are dropped;
     # not raised here: the other ranks are still to run the next orders
     if not np.isfinite(n).all():
         return np.nan
-    return np.convolve(n, np.ones(5) / 5, mode="valid").min()
+    # patches share their border nodes, whose x can differ by round-off from one patch to the other
+    _, first = np.unique(np.concatenate(node_index), return_index=True)
+    return np.convolve(n[first], np.ones(5) / 5, mode="valid").min()
 
 
 def main():
