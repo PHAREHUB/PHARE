@@ -14,8 +14,9 @@ must agree on every level, to round-off.
   node of one of them misses the other's deposit (#1575). That node must not reach the domain.
 - on every run, the nodes shared by the domains of several patches (patch borders, periodic
   images included) hold the same bits on all of them; ghost nodes may differ.
-- a run with tagging and regrids, overlapping patches included: shared domain nodes as above,
-  and the number of level 0 particles is constant (periodic domain).
+- a run with tagging and regrids, overlapping patches included, for each variant of Ohm's law
+  (ideal, resistive, hyper-resistive constant and spatial): shared domain nodes as above, and the
+  number of level 0 particles is constant (periodic domain).
 """
 
 import unittest
@@ -48,6 +49,15 @@ gap_cases = [
     for ndim, interp in cases
     for extra in (1, 2)
     if not (interp == 1 and extra == 2)
+]
+
+# Ohm's kernel variants (eta, nu, hyper_mode): each is a vectorized loop with a scalar remainder,
+# which must round the nodes shared by several patches alike (#1611)
+ohm_cases = [
+    (0.0, 0.0, "constant"),  # ideal only
+    (0.001, 0.0, "constant"),
+    (0.0, 0.001, "constant"),
+    (0.0, 0.001, "spatial"),
 ]
 
 # file, dataset keys
@@ -260,7 +270,10 @@ class PatchLayoutIndependenceTest(SimulatorTest):
         self.check_shared_domain_nodes(small, ndim, cells, timestamps())
         self.compare_layouts(small, whole, ndim, cells, timestamps())
 
-    def test_regrids_with_tagging(self):
+    @data(*ohm_cases)
+    @unpack
+    def test_regrids_with_tagging(self, resistivity, hyper_resistivity, hyper_mode):
+        print(f"{self._testMethodName}: eta {resistivity}, nu {hyper_resistivity} {hyper_mode}")
         ndim, interp, cells, steps = 2, 2, 32, 8
         times = timestamps(steps)
         sim = self.simulation(
@@ -273,10 +286,9 @@ class PatchLayoutIndependenceTest(SimulatorTest):
             max_nbr_levels=3,
             nesting_buffer=1,
             tagging_threshold=0.1,
-            resistivity=0.0,
-            # the ideal-only Ohm is the vectorized kernel: without hyper-resistivity, this case
-            # checks that its vector loop and scalar remainder round shared nodes alike (#1611)
-            hyper_resistivity=0.0,
+            resistivity=resistivity,
+            hyper_resistivity=hyper_resistivity,
+            hyper_mode=hyper_mode,
             diag_options={
                 "format": "phareh5",
                 "options": {"dir": "phare_outputs/patch_layout/tagging", "mode": "overwrite"},

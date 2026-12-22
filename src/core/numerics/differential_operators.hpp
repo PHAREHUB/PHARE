@@ -6,9 +6,9 @@
 #include "core/data/ndarray/ndarray_vector.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 #include "core/utilities/constants.hpp"
+#include "core/utilities/fixed_fma.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/utilities/meta/for_N.hpp"
-#include "core/utilities/numeric.hpp"
 
 #include <array>
 #include <cstddef>
@@ -216,13 +216,17 @@ NO_DISCARD double laplacian(GridLayout const& layout, Src const& f,
     static_assert(Src::dimension == GridLayout::dimension,
                   "field and layout dimensions must match");
 
-    return sum(for_N_make_array<GridLayout::dimension>([&](auto ic) {
+    // the sum over directions is fixed_fma'd: left as a sum of rounded products, gcc may fuse one
+    // differently in a vectorized loop and its scalar remainder (#1611). 2.0 * f is exact
+    double lap = 0.;
+    for_N<GridLayout::dimension>([&](auto ic) {
         constexpr auto d = ic();
         auto const inv   = layout.inverseMeshSize(static_cast<Direction>(d));
-        return inv * inv
-               * (detail::shifted<d>(f, idx, 1) - 2.0 * detail::shifted<d>(f, idx, 0)
-                  + detail::shifted<d>(f, idx, -1));
-    }));
+        auto const d2f   = detail::shifted<d>(f, idx, 1) - 2.0 * detail::shifted<d>(f, idx, 0)
+                         + detail::shifted<d>(f, idx, -1);
+        lap = fixed_fma(inv * inv, d2f, lap);
+    });
+    return lap;
 }
 
 } // namespace PHARE::core
