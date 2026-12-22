@@ -5,11 +5,15 @@ External magnetic field
 **Goal:** give a run an external (background) magnetic field B0, a field you
 prescribe and that PHARE does not evolve, and write it to disk.
 
-.. warning::
+.. note::
 
-   No solver uses B0 yet: declaring it does not change the plasma or the
-   magnetic field of the run. PHARE computes it, keeps it up to date and
-   writes it.
+   The MHD solver splits the magnetic field as B = B0 + B1 and evolves the
+   perturbation B1 and the energy density without the external field
+   contributions, ``Etot1``. The ``bx``, ``by``, ``bz`` given to ``MHDModel``
+   are the total field; ``b1x``, ``b1y``, ``b1z`` give B1 instead.
+   ``ElectromagDiagnostics`` dumps the total field with ``quantity="B"`` and
+   the perturbation with ``quantity="B1"``. The Hybrid solver does not use B0
+   yet.
 
 
 Minimal example

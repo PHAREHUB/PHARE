@@ -109,7 +109,7 @@ NO_DISCARD bool isWholeCoarseCells(SAMRAI::hier::Box const& box)
 
 /**
  * @brief True for the quantities whose copies into a coarse-interpolation temporary must cover
- * whole coarse cells: the B components.
+ * whole coarse cells: the B components, and the B1 components of the MHD model.
  *
  * The divB touch-up on a temporary reads whole coarse cells, but the temporary's edge can cut a
  * coarse cell in half. If B were copied only up to that edge, the faces beyond it would be
@@ -119,11 +119,14 @@ NO_DISCARD bool isWholeCoarseCells(SAMRAI::hier::Box const& box)
 template<typename PhysicalQuantity>
 NO_DISCARD constexpr bool copiesWholeCoarseCells(PhysicalQuantity const qty)
 {
+    bool b = false;
     if constexpr (requires { PhysicalQuantity::Bx; })
-        return qty == PhysicalQuantity::Bx or qty == PhysicalQuantity::By
-               or qty == PhysicalQuantity::Bz;
-    else
-        return false;
+        b = qty == PhysicalQuantity::Bx or qty == PhysicalQuantity::By
+            or qty == PhysicalQuantity::Bz;
+    if constexpr (requires { PhysicalQuantity::B1x; })
+        b = b or qty == PhysicalQuantity::B1x or qty == PhysicalQuantity::B1y
+            or qty == PhysicalQuantity::B1z;
+    return b;
 }
 
 

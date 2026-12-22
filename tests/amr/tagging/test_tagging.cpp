@@ -15,12 +15,14 @@
 #include "tests/core/data/gridlayout/test_gridlayout.hpp"
 #include "tests/core/data/vecfield/test_vecfield_fixtures.hpp"
 #include "tests/core/data/mhd_state/test_mhd_state_fixtures.hpp"
+#include "tests/core/models/test_external_field_fixtures.hpp"
 
 #include "gtest/gtest.h"
 
 #include <cmath>
 #include <limits>
 #include <map>
+#include <memory>
 #include <random>
 #include <span>
 #include <string>
@@ -348,6 +350,16 @@ struct MockHybridModel
 
 
 template<std::size_t dim>
+struct MockExternalFieldManager
+{
+    using state_type = PHARE::core::ExternalFieldState<PHARE::core::VecFieldMHD<dim>>;
+
+    state_type const& state() const { return *field; }
+
+    std::shared_ptr<state_type> field = std::make_shared<state_type>("ext", false);
+};
+
+template<std::size_t dim>
 struct MockMHDModel
 {
     static constexpr std::string_view model_type_name = "MHDModel";
@@ -362,16 +374,35 @@ struct MockMHDModel
         usable.set_on(state);
     }
 
+    auto& enableExternalField()
+    {
+        auto field = std::make_shared<PHARE::core::UsableExternalFieldState<dim>>(
+            "ext", layout, /*timeDependent=*/false);
+        externalFieldManager.field = field;
+        return field->B0();
+    }
+
     gridlayout_type layout;
     PHARE::core::UsableMHDState<dim> usable;
     PHARE::core::MHDState<PHARE::core::VecFieldMHD<dim>> state;
+    MockExternalFieldManager<dim> externalFieldManager;
 };
 
 
 template<typename Model>
+auto resolved(Model& model, std::string const& name, tagging::ComponentBuffers& buffers)
+{
+    return tagging::resolveQuantity<Model>(name)(model, model.layout, buffers);
+}
+
+template<typename Model>
 auto resolved(Model& model, std::string const& name)
 {
-    return tagging::resolveQuantity<Model>(name)(model);
+    tagging::ComponentBuffers buffers;
+    auto components = resolved(model, name, buffers);
+    if (!buffers.empty())
+        throw std::runtime_error("'" + name + "' is computed, pass the buffers");
+    return components;
 }
 
 template<typename Model>
@@ -478,15 +509,96 @@ TEST(TaggingQuantities, mhdAllowed)
     ASSERT_EQ(rhoVy.size(), 1u);
     EXPECT_EQ(rhoVy[0].data(), s.rhoV.getComponent(Component::Y).data());
 
-    auto const etot = resolved(model, "Etot");
-    ASSERT_EQ(etot.size(), 1u);
-    EXPECT_EQ(etot[0].data(), s.Etot.data());
+    for (std::string const name : {"Etot", "Etot1"})
+    {
+        auto const etot = resolved(model, name);
+        ASSERT_EQ(etot.size(), 1u) << name;
+        EXPECT_EQ(etot[0].data(), s.Etot1.data()) << name;
+    }
 
-    auto const b = resolved(model, "B");
+    for (std::string const name : {"B", "B1"})
+    {
+        auto const b = resolved(model, name);
+        ASSERT_EQ(b.size(), 3u) << name;
+        EXPECT_EQ(b[0].data(), s.B1.getComponent(Component::X).data()) << name;
+        EXPECT_EQ(b[1].data(), s.B1.getComponent(Component::Y).data()) << name;
+        EXPECT_EQ(b[2].data(), s.B1.getComponent(Component::Z).data()) << name;
+    }
+
+    for (std::string const name : {"By", "B1y"})
+    {
+        auto const by = resolved(model, name);
+        ASSERT_EQ(by.size(), 1u) << name;
+        EXPECT_EQ(by[0].data(), s.B1.getComponent(Component::Y).data()) << name;
+    }
+}
+
+template<typename Field, typename Fn>
+void fillField(Field& field, Fn&& fn)
+{
+    auto constexpr dim = Field::dimension;
+    auto const shape   = field.shape();
+    if constexpr (dim == 1)
+        for (std::uint32_t i = 0; i < shape[0]; ++i)
+            field(i) = fn(std::array<std::uint32_t, 1>{i});
+    if constexpr (dim == 2)
+        for (std::uint32_t i = 0; i < shape[0]; ++i)
+            for (std::uint32_t j = 0; j < shape[1]; ++j)
+                field(i, j) = fn(std::array<std::uint32_t, 2>{i, j});
+    if constexpr (dim == 3)
+        for (std::uint32_t i = 0; i < shape[0]; ++i)
+            for (std::uint32_t j = 0; j < shape[1]; ++j)
+                for (std::uint32_t k = 0; k < shape[2]; ++k)
+                    field(i, j, k) = fn(std::array<std::uint32_t, 3>{i, j, k});
+}
+
+template<typename Field>
+void fillConstant(Field& field, double value)
+{
+    fillField(field, [&](auto const&) { return value; });
+}
+
+TEST(TaggingQuantities, mhdTotalWithExternalField)
+{
+    using PHARE::core::Component;
+    MockMHDModel<2> model;
+    auto& s  = model.state;
+    auto& B0 = model.enableExternalField();
+
+    fillConstant(s.B1.getComponent(Component::X), 1.);
+    fillConstant(s.B1.getComponent(Component::Y), 2.);
+    fillConstant(s.B1.getComponent(Component::Z), 3.);
+    fillConstant(B0.getComponent(Component::X), 10.);
+    fillConstant(B0.getComponent(Component::Y), 20.);
+    fillConstant(B0.getComponent(Component::Z), 30.);
+    fillConstant(s.Etot1, 5.);
+
+    auto const center = model.layout.physicalStartIndex(PHARE::core::QtyCentering::dual,
+                                                        PHARE::core::Direction::X)
+                        + 5;
+    auto const at = [&](auto const& field) { return field(center, center); };
+
+    tagging::ComponentBuffers buffers;
+    auto const b = resolved(model, "B", buffers);
     ASSERT_EQ(b.size(), 3u);
-    EXPECT_EQ(b[0].data(), s.B.getComponent(Component::X).data());
-    EXPECT_EQ(b[1].data(), s.B.getComponent(Component::Y).data());
-    EXPECT_EQ(b[2].data(), s.B.getComponent(Component::Z).data());
+    EXPECT_DOUBLE_EQ(at(b[0]), 11.);
+    EXPECT_DOUBLE_EQ(at(b[1]), 22.);
+    EXPECT_DOUBLE_EQ(at(b[2]), 33.);
+    EXPECT_NE(b[0].data(), s.B1.getComponent(Component::X).data());
+    EXPECT_EQ(b[0].physicalQuantity(), s.B1.getComponent(Component::X).physicalQuantity());
+
+    auto const bz = resolved(model, "Bz", buffers);
+    ASSERT_EQ(bz.size(), 1u);
+    EXPECT_DOUBLE_EQ(at(bz[0]), 33.);
+
+    auto const etot = resolved(model, "Etot", buffers);
+    ASSERT_EQ(etot.size(), 1u);
+    EXPECT_DOUBLE_EQ(at(etot[0]), 5. + 0.5 * (100. + 400. + 900.) + (10. + 40. + 90.));
+
+    auto const b1 = resolved(model, "B1");
+    EXPECT_EQ(b1[0].data(), s.B1.getComponent(Component::X).data());
+    auto const etot1 = resolved(model, "Etot1");
+    EXPECT_EQ(etot1[0].data(), s.Etot1.data());
 }
 
 TEST(TaggingQuantities, notAvailableForTaggingYet)
@@ -513,28 +625,13 @@ TEST(TaggingQuantities, unknownListsAllowed)
     auto const mhdError = resolveError<MockMHDModel<2>>("nonsense");
     EXPECT_TRUE(contains(mhdError, "unknown")) << mhdError;
     EXPECT_TRUE(contains(mhdError, "Etot")) << mhdError;
+    EXPECT_TRUE(contains(mhdError, "B1")) << mhdError;
+
+    auto const hybridB1Error = resolveError<MockHybridModel<2>>("B1");
+    EXPECT_TRUE(contains(hybridB1Error, "unknown")) << hybridB1Error;
 }
 
 
-
-template<typename Field, typename Fn>
-void fillField(Field& field, Fn&& fn)
-{
-    auto constexpr dim = Field::dimension;
-    auto const shape   = field.shape();
-    if constexpr (dim == 1)
-        for (std::uint32_t i = 0; i < shape[0]; ++i)
-            field(i) = fn(std::array<std::uint32_t, 1>{i});
-    if constexpr (dim == 2)
-        for (std::uint32_t i = 0; i < shape[0]; ++i)
-            for (std::uint32_t j = 0; j < shape[1]; ++j)
-                field(i, j) = fn(std::array<std::uint32_t, 2>{i, j});
-    if constexpr (dim == 3)
-        for (std::uint32_t i = 0; i < shape[0]; ++i)
-            for (std::uint32_t j = 0; j < shape[1]; ++j)
-                for (std::uint32_t k = 0; k < shape[2]; ++k)
-                    field(i, j, k) = fn(std::array<std::uint32_t, 3>{i, j, k});
-}
 
 template<typename Model>
 std::vector<int> sentinelTags(Model const& model)
@@ -575,7 +672,7 @@ void fillMHDStep(Model& model, double low, double high)
     using PHARE::core::Component;
     auto const ghosts = Model::gridlayout_type::options.field_ghost_width;
     for (std::size_t c = 0; c < 3; ++c)
-        fillField(model.state.B.getComponent(static_cast<Component>(c)),
+        fillField(model.state.B1.getComponent(static_cast<Component>(c)),
                   [](auto const&) { return 1.0; });
     fillField(model.state.rho, [&](auto const& idx) { return idx[0] < ghosts + 10 ? low : high; });
 }
@@ -771,12 +868,6 @@ bool allEqual(std::vector<int> const& tags, int value)
     return std::all_of(tags.begin(), tags.end(), [&](int tag) { return tag == value; });
 }
 
-template<typename Field>
-void fillConstant(Field& field, double value)
-{
-    fillField(field, [&](auto const&) { return value; });
-}
-
 template<typename Model>
 void fillB(Model& model, double bx, double by, double bz)
 {
@@ -797,7 +888,7 @@ TEST(PerQuantity, PerQuantityThresholds)
     using Model = MockMHDModel<2>;
     Model model;
     fillConstant(model.state.rho, 1.);
-    fillConstant(model.state.Etot, 3.);
+    fillConstant(model.state.Etot1, 3.);
     auto const tags = [&](std::map<std::string, double> const& quantities) {
         return tagsOf(CellValueCriterion<Model>{quantitiesDict(quantities)}, model);
     };
@@ -810,9 +901,29 @@ template<typename Model>
 void fillMHDB(Model& model, double bx, double by, double bz)
 {
     using PHARE::core::Component;
-    fillConstant(model.state.B.getComponent(Component::X), bx);
-    fillConstant(model.state.B.getComponent(Component::Y), by);
-    fillConstant(model.state.B.getComponent(Component::Z), bz);
+    fillConstant(model.state.B1.getComponent(Component::X), bx);
+    fillConstant(model.state.B1.getComponent(Component::Y), by);
+    fillConstant(model.state.B1.getComponent(Component::Z), bz);
+}
+
+TEST(PerQuantity, TotalFieldIncludesTheExternalField)
+{
+    using PHARE::core::Component;
+    using Model = MockMHDModel<2>;
+    Model model;
+    fillMHDB(model, 1., 1., 1.);
+    fillConstant(model.state.rho, 1.);
+    auto& B0 = model.enableExternalField();
+    fillConstant(B0.getComponent(Component::X), 10.);
+    fillConstant(B0.getComponent(Component::Y), 0.);
+    fillConstant(B0.getComponent(Component::Z), 0.);
+    auto const tags = [&](std::map<std::string, double> const& quantities) {
+        return tagsOf(CellValueCriterion<Model>{quantitiesDict(quantities)}, model);
+    };
+    EXPECT_TRUE(allEqual(tags({{"Bx", 10.5}}), 1));
+    EXPECT_TRUE(allEqual(tags({{"B1x", 10.5}}), 0));
+    EXPECT_TRUE(allEqual(tags({{"B", 10.5}}), 1));
+    EXPECT_TRUE(allEqual(tags({{"B1", 10.5}}), 0));
 }
 
 TEST(PerQuantity, IndicatorReceivesEveryComponentInOrder)
@@ -1194,7 +1305,7 @@ TEST(LohnerStrategy, PerQuantityParametersFollowTheName)
 {
     MockMHDModel<2> model;
     fillMHDStep(model, 100., 100.01);
-    fillConstant(model.state.Etot, 3.);
+    fillConstant(model.state.Etot1, 3.);
     PHARE::initializer::PHAREDict dict;
     dict["nbr_quantities"]  = 2;
     dict["Q0"]["name"]      = std::string{"rho"};
@@ -1603,9 +1714,9 @@ TEST(LohnerStrategy, NaNComponentFailsOnlyItsQuantity)
     using Model = MockMHDModel<2>;
     Model model;
     fillMHDStep(model, 1., 2.);
-    fillField(model.state.B.getComponent(Component::Y),
+    fillField(model.state.B1.getComponent(Component::Y),
               [](auto const& idx) { return idx[0] < ghostWidth<Model> + 10 ? 1. : 2.; });
-    fillConstant(model.state.B.getComponent(Component::X),
+    fillConstant(model.state.B1.getComponent(Component::X),
                  std::numeric_limits<double>::quiet_NaN());
     forBothLohner<Model>([&](auto method) {
         using Strategy   = decltype(method);
