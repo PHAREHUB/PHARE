@@ -264,32 +264,74 @@ class LegacyRun:
         h = compute_hier_from(_compute_to_primal, hier, value="mhdEtot")
         return ScalarField.FROM(h)
 
+    def _periodicities(self, filename):
+        """Periodicity of every direction, from the root attributes of ``filename``
+        (all periodic on files written before the attribute existed)."""
+        import h5py
+
+        with h5py.File(os.path.join(self.path, filename), "r") as f:
+            dim = int(np.asarray(f.attrs["dimension"]).ravel()[0])
+            per = f.attrs.get("periodicities", np.ones(dim))
+        return np.asarray(per).ravel().astype(bool)
+
     def GetMagneticFlux(
-        self, time, interp="nearest", xn=None, yn=None, Xn=None, Yn=None
+        self,
+        time,
+        interp="nearest",
+        xn=None,
+        yn=None,
+        Xn=None,
+        Yn=None,
+        method="trapezoid",
     ):
+        """Z component ``(Az, (xn, yn))`` of the vector potential of a 2D run, ``<Az> = 0``.
+
+        method: "trapezoid" (default) or "FFT", any case (ValueError unless the run is
+        periodic in both directions); see ``pyphare.pharesee.amr.recipes.vector_potential_z``.
+        The name is kept for compatibility: Az is not a magnetic flux.
+        """
+        from pyphare.pharesee.amr.recipes import (
+            check_vector_potential_periodicity,
+            vector_potential_z,
+        )
+
+        method = check_vector_potential_periodicity(method, self._periodicities("EM_B.h5"))
         hier = self._get_hierarchy(time, "EM_B.h5")
 
         # Reuse grids if provided, otherwise generate them
-        if xn is None or yn is None or Xn is None or Yn is None:
-            domain = self.GetDomainSize()
-            dl = self.GetDl(hier.finest_level(time))
-            xn = np.arange(0, domain[0] + dl[0], dl[0])
-            yn = np.arange(0, domain[1] + dl[1], dl[1])
+        given = not (xn is None or yn is None or Xn is None or Yn is None)
+        domain = self.GetDomainSize()
+        dl = self.GetDl(hier.finest_level(time))
+        if method == "FFT":
+            # the nodes of one whole period, both ends included
+            nx, ny = (round(L / d) for L, d in zip(domain[:2], dl[:2]))
+            gx, gy = np.linspace(0, domain[0], nx + 1), np.linspace(0, domain[1], ny + 1)
+        else:
+            gx = np.arange(0, domain[0] + dl[0], dl[0])
+            gy = np.arange(0, domain[1] + dl[1], dl[1])
+        if not given:
+            xn, yn = gx, gy
             Xn, Yn = np.meshgrid(xn, yn, indexing="ij")
 
         merged_B = self._get(hier, time, merged=True, interp=interp)
         bx_interp = merged_B["Bx"][0]
         by_interp = merged_B["By"][0]
 
-        bx = bx_interp(Xn, Yn)
-        by = by_interp(Xn, Yn)
+        if method == "trapezoid":
+            Az = vector_potential_z(bx_interp(Xn, Yn), by_interp(Xn, Yn), xn, yn, method)
+            return Az, (xn, yn)
 
-        from scipy.integrate import cumulative_trapezoid
+        GX, GY = np.meshgrid(gx, gy, indexing="ij")
+        Az = vector_potential_z(bx_interp(GX, GY), by_interp(GX, GY), gx, gy, method)
+        if given:
+            from scipy.interpolate import RegularGridInterpolator
 
-        Az_x0 = -cumulative_trapezoid(by[:, 0], xn, initial=0)
-        Az = cumulative_trapezoid(bx, yn, axis=1, initial=0)
-        Az += Az_x0[:, np.newaxis]
-
+            how = "nearest" if interp == "nearest" else "linear"
+            f = RegularGridInterpolator(
+                (gx, gy), Az, method=how, bounds_error=False, fill_value=None
+            )
+            pts = np.stack([np.asarray(Xn).ravel(), np.asarray(Yn).ravel()], axis=-1)
+            Az = f(pts).reshape(np.shape(Xn))
         return Az, (xn, yn)
 
     def FindPrimaryXPoint(self, Az, xn, yn):
@@ -312,7 +354,7 @@ class LegacyRun:
 
         return xn[idx[0]], yn[idx[1]], idx
 
-    def GetReconnectionRate(self, times, interp="nearest"):
+    def GetReconnectionRate(self, times, interp="nearest", method="trapezoid"):
         domain = self.GetDomainSize()
         hier = self._get_hierarchy(times[0], "EM_B.h5")
         dl = self.GetDl(hier.finest_level(times[0]))
@@ -324,7 +366,9 @@ class LegacyRun:
         xpoint_trajectory = []
 
         for t in times:
-            Az, _ = self.GetMagneticFlux(t, interp=interp, xn=xn, yn=yn, Xn=Xn, Yn=Yn)
+            Az, _ = self.GetMagneticFlux(
+                t, interp=interp, xn=xn, yn=yn, Xn=Xn, Yn=Yn, method=method
+            )
 
             x_xp, y_xp, idx = self.FindPrimaryXPoint(Az, xn, yn)
 
@@ -1208,8 +1252,13 @@ class Run(LegacyRun):
             return self._yee_on_legacy("GetPe", route, args, kwargs)
         return self._derived_getter("GetPe", "Pe", "ions_charge_density", args, kwargs)
 
-    def GetMagneticFlux(self, time, interp="nearest", xn=None, yn=None, Xn=None, Yn=None):
-        """Magnetic flux function ``(Az, (xn, yn))`` of a 2D run (master's algorithm).
+    def GetMagneticFlux(self, time, interp="nearest", xn=None, yn=None, Xn=None, Yn=None,
+                        method="trapezoid"):
+        """Z component ``(Az, (xn, yn))`` of the vector potential of a 2D run, ``<Az> = 0``.
+
+        The name is kept for compatibility: Az is not a magnetic flux. method: "trapezoid"
+        (default, master's integration) or "FFT", any case (ValueError unless the run is
+        periodic in both directions); see ``pyphare.pharesee.amr.recipes.vector_potential_z``.
 
         New reader: B painted on the node grid of the finest level (``finest()``), as master's
         merged finest data; coarse-fine gaps are filled by ``finest()`` (cubic), not by
@@ -1220,23 +1269,25 @@ class Run(LegacyRun):
         on master) samples the finest-level values on given ``xn, yn`` grids.
         """
         if self._route("EM_B").legacy:
-            return self._legacy("GetMagneticFlux", (time, interp, xn, yn, Xn, Yn), {})
-        return self._derived("Az", time, None, interp=interp, xn=xn, yn=yn, Xn=Xn, Yn=Yn)
+            return self._legacy("GetMagneticFlux", (time, interp, xn, yn, Xn, Yn),
+                                {"method": method})
+        return self._derived("Az", time, None, interp=interp, xn=xn, yn=yn, Xn=Xn, Yn=Yn,
+                             method=method)
 
-    def GetReconnectionRate(self, times, interp="nearest"):
+    def GetReconnectionRate(self, times, interp="nearest", method="trapezoid"):
         """``(t_centred, rates, flux_at_xpoint, xpoint_trajectory)``, master's algorithm.
 
-        New reader: the flux function of every time from ``GetMagneticFlux``, sampled as on
+        New reader: Az of every time from ``GetMagneticFlux``, sampled as on
         master on one grid, the finest level's nodes at the first time (a change of the
         finest level between dumps does not change the sampling).
         """
         if self._route("EM_B").legacy:
-            return self._legacy("GetReconnectionRate", (times, interp), {})
+            return self._legacy("GetReconnectionRate", (times, interp), {"method": method})
         times = np.asarray(times, dtype=np.float64)
         flux_at_xpoint, xpoint_trajectory = [], []
         grid = {}
         for t in times:
-            Az, (xn, yn) = self.GetMagneticFlux(t, interp=interp, **grid)
+            Az, (xn, yn) = self.GetMagneticFlux(t, interp=interp, method=method, **grid)
             if not grid:
                 Xn, Yn = np.meshgrid(xn, yn, indexing="ij")
                 grid = dict(xn=xn, yn=yn, Xn=Xn, Yn=Yn)

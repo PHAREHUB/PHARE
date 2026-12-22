@@ -8,7 +8,7 @@ usage:
                                                            ``mpirun -n 3`` with --mpi3
   gen_sample_data.py [--root DIR] [--force] --mpi3 FORMAT  the 3-rank run (2d_tagged), to be
                                                            launched with ``mpirun -n 3``
-CASE: 1d, 2d_static, 2d_tagged, 3d (hybrid), 2d_mhd (MHD); FORMAT: h5, vtk.
+CASE: 1d, 2d_static, 2d_tagged, 3d, 2d_plume (hybrid), 2d_mhd (MHD); FORMAT: h5, vtk.
 Output: ``<root>/<case>/<format>`` (single process) and ``<root>_mpi3/2d_tagged/<format>``
 (3 ranks). root: --root, else ``$PHARESEE_SAMPLE_DATA``, else ``<repo>/build/sample_data``
 (see sample_data.py). PHARE's per-rank logs go to ``<case dir>/.log``.
@@ -27,7 +27,9 @@ import subprocess
 import sys
 import time
 
-CASES = ("2d_static", "2d_tagged", "1d", "3d", "2d_mhd")
+import numpy as np
+
+CASES = ("2d_static", "2d_tagged", "1d", "3d", "2d_mhd", "2d_plume")
 FORMATS = {"h5": "phareh5", "vtk": "pharevtkhdf"}
 MPI3_CASE = "2d_tagged"
 
@@ -89,6 +91,59 @@ def harris_funcs(L=0.5):
         return density, bx, by, bz, T
 
     return mk
+
+
+PLUME = dict(center=(10.0, 10.0), radius=5.0, width=0.2)
+
+
+def plume_profile(s):
+    """1 - 10|s|^3 + 15 s^4 - 6|s|^5 on [-1, 1], 0 elsewhere (C2, integral 1)."""
+    a = np.abs(s)
+    return np.where(a <= 1, 1 - 10 * a**3 + 15 * a**4 - 6 * a**5, 0.0)
+
+
+def plume_funcs():
+    """(density, bx, by, bz, T) of a plasma plume (corona) in the periodic 20x20 box: a
+    ring of azimuthal B, |B| = plume_profile((r / R - 1) / w), R = 5, w = 0.2 (B in
+    4 < r < 6 around (10, 10)), Az a function of r only (``plume_az``)."""
+    (x0, y0), R, w = PLUME["center"], PLUME["radius"], PLUME["width"]
+
+    def polar(x, y):
+        dx, dy = (x - x0) / R, (y - y0) / R
+        r = np.sqrt(dx**2 + dy**2)
+        return dx, dy, np.clip(r, 1e-8, None), plume_profile((r - 1) / w)
+
+    def density(x, y):
+        r = np.sqrt((x - x0) ** 2 + (y - y0) ** 2) / 8.0
+        return 0.8 * plume_profile(r) + 0.2
+
+    def bx(x, y):
+        _, dy, r, p = polar(x, y)
+        return p * dy / r
+
+    def by(x, y):
+        dx, _, r, p = polar(x, y)
+        return -p * dx / r
+
+    def bz(x, y):
+        return 0.0 * x
+
+    def T(x, y):
+        return 1.0 + 0.0 * x
+
+    return density, bx, by, bz, T
+
+
+def plume_az(x, y):
+    """Exact Az of ``plume_funcs`` (Bx = dAz/dy, By = -dAz/dx), Az = 0 at the centre:
+    Az(r) = R w P((r / R - 1) / w), P(s) = int_-1^s plume_profile, so Az = 0 for
+    r < R (1 - w) and R w (= 1) for r > R (1 + w). Not of zero mean."""
+    (x0, y0), R, w = PLUME["center"], PLUME["radius"], PLUME["width"]
+    r = np.sqrt((x - x0) ** 2 + (y - y0) ** 2)
+    s = np.clip((r / R - 1) / w, -1.0, 1.0)
+    a = np.abs(s)
+    F = a - 2.5 * a**4 + 3 * a**5 - a**6  # int_0^|s| plume_profile, F(1) = 1/2
+    return R * w * (0.5 + np.sign(s) * F)
 
 
 def build_mhd(diag):
@@ -194,6 +249,22 @@ def build(case, fmt, out_dir):
         def vx(x, y):
             return VD * blob(x, y)
 
+        ppc = 10
+    elif case == "2d_plume":
+        # 3 levels; the ring (4 < r < 6 around (10, 10)) crosses the L0 and L1 boxes, every
+        # level holds several patches. Only B at t=0 is exact (plume_az).
+        dt, nsteps = 0.0005, 10
+        sim = ph.Simulation(
+            time_step=dt, time_step_nbr=nsteps, cells=(50, 50), dl=(0.4, 0.4),
+            refinement_boxes={
+                "L0": {"B0": [(15, 15), (39, 39)]},  # 6 < x, y < 16
+                "L1": {"B0": [(40, 40), (69, 69)]},  # 8 < x, y < 14
+            },
+            largest_patch_size=16,
+            **common,
+        )
+        ts = dt * np.array([0, nsteps])
+        density, bx, by, bz, T = plume_funcs()
         ppc = 10
     elif case == "1d":
         dt, nsteps = 0.001, 30
