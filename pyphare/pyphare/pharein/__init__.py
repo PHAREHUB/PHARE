@@ -19,7 +19,7 @@ from .external_field import (
 from .load_balancer import LoadBalancer
 from .maxwellian_fluid_model import MaxwellianFluidModel
 from .mhd_model import MHDModel
-from .simulation import Simulation
+from .simulation import Simulation, collision_nu0
 from .uniform_model import UniformModel
 
 __all__ = [
@@ -38,6 +38,7 @@ __all__ = [
     "Simulation",
     "UniformModel",
     "UserDefinedExternalField",
+    "collision_nu0",
 ]
 
 # This exists to allow a condition variable for when we are running PHARE from C++ via phare-exe

@@ -41,13 +41,13 @@ The call chain
   diagnostics if due (:src:`pyphare/pyphare/simulator/simulator.py#L150-L166`,
   :src:`pyphare/pyphare/simulator/simulator.py#L234-L242`).
 * ``Simulator::advance`` uses a fixed ``dt``, or an adaptive one (MHD only:
-  the hybrid solver refuses it, :src:`src/amr/solvers/solver_ppc.hpp#L330`)
-  (:src:`src/simulator/simulator.hpp#L571-L634`).
+  the hybrid solver refuses it, :src:`src/amr/solvers/solver_ppc.hpp#L370`)
+  (:src:`src/simulator/simulator.hpp#L582-L612`).
 * SAMRAI owns the loop over levels and calls back PHARE's
   ``MultiPhysicsIntegrator``, its *level strategy*
-  (:src:`src/simulator/simulator.hpp#L306-L307`).
+  (:src:`src/simulator/simulator.hpp#L306`).
 * Synchronization: ``standardLevelSynchronization``
-  (:src:`src/amr/multiphysics_integrator.hpp#L690-L731`); regrid interval 2 is
+  (:src:`src/amr/multiphysics_integrator.hpp#L743-L784`); regrid interval 2 is
   SAMRAI's default for a ratio of 2.
 
 
@@ -89,7 +89,7 @@ level-2 steps.
 
 * With a fixed time step, the only one in hybrid, a level twice finer takes 4
   sub-steps: ``getMaxFinerLevelDt`` asks for
-  :math:`\Delta t / \text{ratio}^2` (:src:`src/amr/multiphysics_integrator.hpp#L524-L531`,
+  :math:`\Delta t / \text{ratio}^2` (:src:`src/amr/multiphysics_integrator.hpp#L577-L584`,
   ratio fixed at 2, :src:`src/amr/amr_constants.hpp#L9`). With an adaptive
   time step (MHD) each finer level sizes its sub-steps from its own stable
   step: see :doc:`/dev/subcycling`.
@@ -131,12 +131,13 @@ the one already at :math:`t+\Delta t`. Here :math:`t_f` is the middle of the
 second fine sub-step, where :math:`E_\text{avg}` is filled.
 
 ``MultiPhysicsIntegrator::advanceLevel``
-(:src:`src/amr/multiphysics_integrator.hpp#L609-L685`), every time SAMRAI calls it:
+(:src:`src/amr/multiphysics_integrator.hpp#L662-L738`), every time SAMRAI calls it:
 
 * first sub-step only: ``messenger.firstStep`` makes the new level ghost
   particles (:doc:`/dev/level_ghost_particles`), ``solver.resetFluxSum``;
-* ``solver.prepareStep`` and ``messenger.prepareStep`` save B (and E) at
-  :math:`t` (:src:`src/amr/multiphysics_integrator.hpp#L650-L651`);
+* ``solver.prepareStep`` and ``messenger.prepareStep`` save B (and E, and the
+  ion moments the finer level refines) at :math:`t`
+  (:src:`src/amr/multiphysics_integrator.hpp#L703-L704`);
 * ``solver.advanceLevel``: the physics (hybrid: :doc:`/dev/ppc_order`;
   MHD: :doc:`/dev/mhd_solver`);
 * last sub-step only: ``messenger.lastStep``; finest level: accumulate the flux
@@ -144,7 +145,7 @@ second fine sub-step, where :math:`E_\text{avg}` is filled.
 
 The messenger is chosen by the models of the level and the coarser one; one
 object per model pair (``registerMessengers_``,
-:src:`src/amr/multiphysics_integrator.hpp#L1002-L1043`). Level 0, the *root*
+:src:`src/amr/multiphysics_integrator.hpp#L1055-L1096`). Level 0, the *root*
 level, also has one, for its patches only.
 
 
@@ -158,12 +159,12 @@ Coarse level runs ahead, ghosts are interpolated in time
 
 **Problem.** Fine ghosts are needed at times between two coarse steps.
 
-**Fix.** ``prepareStep`` saves B and E at :math:`t`
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L568-L585`);
+**Fix.** ``prepareStep`` saves B, E, the ion charge density and the E-edge ion current
+at :math:`t` (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L600-L631`);
 fine fills interpolate between them and the new coarse values
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L816-L857`), at
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L862-L915`), at
 the time the data stands for (:math:`E_\text{avg}`: mid-sub-step,
-:src:`src/amr/solvers/solver_ppc.hpp#L535-L563`). :pr:`1278`
+:src:`src/amr/solvers/solver_ppc.hpp#L575-L603`). :pr:`1278`
 
 Two saved copies of B
 ^^^^^^^^^^^^^^^^^^^^^
@@ -172,8 +173,8 @@ Two saved copies of B
 coarse level's refluxing.
 
 **Fix.** The messenger and the solver each keep a copy
-(:src:`src/amr/solvers/solver_ppc.hpp#L256-L272`), filled one after the other
-(:src:`src/amr/multiphysics_integrator.hpp#L650-L651`). Do not merge them.
+(:src:`src/amr/solvers/solver_ppc.hpp#L296-L312`), filled one after the other
+(:src:`src/amr/multiphysics_integrator.hpp#L703-L704`). Do not merge them.
 
 .. _dev-one-time-step-sync:
 
@@ -183,17 +184,17 @@ Coarse B is recomputed, not averaged (refluxing)
 **Problem.** The coarse B must follow the fine solution and keep div B = 0.
 
 **Fix.** The solver sums :math:`E_\text{avg}/4` over the fine sub-steps
-(:src:`src/amr/solvers/solver_ppc.hpp#L276-L288`; finest level in
-:src:`src/amr/multiphysics_integrator.hpp#L666-L671`, others at sync
-:src:`src/amr/multiphysics_integrator.hpp#L715-L723`); at sync this average
+(:src:`src/amr/solvers/solver_ppc.hpp#L316-L328`; finest level in
+:src:`src/amr/multiphysics_integrator.hpp#L719-L724`, others at sync
+:src:`src/amr/multiphysics_integrator.hpp#L768-L776`); at sync this average
 replaces the coarse :math:`E_\text{avg}` and coarse Faraday is redone
-(:src:`src/amr/solvers/solver_ppc.hpp#L308-L320`). See :doc:`/dev/coarsening`.
+(:src:`src/amr/solvers/solver_ppc.hpp#L348-L360`). See :doc:`/dev/coarsening`.
 
 Diagnostics come from Python, not from the level loop
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Problem.** ``MultiPhysicsIntegrator::dump_`` looks like the diagnostics
-writer (:src:`src/amr/multiphysics_integrator.hpp#L552-L567`).
+writer (:src:`src/amr/multiphysics_integrator.hpp#L605-L620`).
 
 **Fix.** Regular dumps happen in ``Simulator.dump()`` after ``advance``
 returns (:src:`pyphare/pyphare/simulator/simulator.py#L163`); ``dump_`` only

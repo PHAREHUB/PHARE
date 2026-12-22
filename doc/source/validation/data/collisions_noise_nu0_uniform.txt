@@ -1,0 +1,9 @@
+# PHARE code 81519b24a (src/ and pyphare/ identical to it: yes), build build_rel, serial (1 MPI rank)
+# written 2026-12-22 by doc/source/validation/scripts/run_doc_runs.py
+# command: python3 collisions_noise.py 0 0 out.txt
+# nu0 0.0 refined 0
+# seed dB2 dE2_near_border T_ratio_L0
+1 6.411529e-05 7.806027e-05 1.000242e+00
+2 6.944861e-05 7.429355e-05 1.000799e+00
+3 4.155402e-05 4.109507e-05 1.001346e+00
+4 3.787164e-05 4.709457e-05 1.001681e+00

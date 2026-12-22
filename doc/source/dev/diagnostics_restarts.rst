@@ -47,20 +47,24 @@ When a dump happens
 * ``t`` is SAMRAI's: the sum of the steps, so it drifts from ``n × dt`` by
   their rounding (~1e-11 relative after 1e6 steps). Constant ``dt``: every
   step is ``dt`` and the run stops after ``time_step_nbr`` steps, not when
-  ``t`` reaches the final time (:src:`src/simulator/simulator.hpp#L79-L87`);
+  ``t`` reaches the final time (:src:`src/simulator/simulator.hpp#L79-L88`);
   adaptive ``dt``: the last step is cut to land on the final time exactly
-  (:src:`src/simulator/simulator.hpp#L587-L604`).
+  (:src:`src/simulator/simulator.hpp#L592-L609`).
 * Constant ``dt``: requested times are on the step grid; ``t_req`` is due at
   the nearest step end, ``t_req − t < dt / 2``, and the data are labelled
   ``t_req``, not ``t``, which shows the drift: ``0.009000000000000001`` for
-  ``0.009`` (``is_due``, :src:`src/core/utilities/timestamps.hpp#L73-L79`;
-  :src:`src/diagnostic/diagnostic_manager.hpp#L252-L254`).
+  ``0.009`` (``is_due``, :src:`src/core/utilities/timestamps.hpp#L69-L79`;
+  :src:`src/diagnostic/diagnostic_manager.hpp#L280-L282`).
 * Adaptive ``dt``: ``t_req`` is due when ``t_req − t < dt`` compared in
   float, at the last step end before it, and the data are labelled ``t``;
   a dump is never missed or doubled, panel 2 shows why the float.
 * All passed times are consumed at once (``advance_past_due``,
   :src:`src/core/utilities/timestamps.hpp#L82-L98`); restarts use the same rule
-  (:src:`src/restarts/restarts_manager.hpp#L86-L98`).
+  (:src:`src/restarts/restarts_manager.hpp#L144-L161`).
+* A diagnostic is computed before it is written, whatever made the write due
+  (``DiagnosticsManager::dump``,
+  :src:`src/diagnostic/diagnostic_manager.hpp#L260-L287`): the momentum tensors are
+  computed only there (:doc:`/dev/output_moments`).
 
 Writing in parallel (``phareh5``)
 ---------------------------------
@@ -142,7 +146,18 @@ Open the restart file before the hierarchy exists
    **Problem.** SAMRAI's ``PatchHierarchy`` constructor checks whether the run is a restart.
 
    **Fix.** ``amr::Hierarchy`` inherits first from ``HierarchyRestarter``, which opens the file
-   (:src:`src/amr/wrappers/hierarchy.hpp#L37-L62`, :src:`src/amr/wrappers/hierarchy.hpp#L113`).
+   (:src:`src/amr/wrappers/hierarchy.hpp#L46-L62`, :src:`src/amr/wrappers/hierarchy.hpp#L113`).
+
+Restart files that lack data are refused
+   **Problem.** A restart file restores only the patch data it holds; data registered since it
+   was written stays unallocated, and the first read of it crashes.
+
+   **Fix.** After loading, every resource the level's model reads from a restart file must be
+   allocated on every patch, else the run stops with an error naming the missing data. The
+   decision is shared by all ranks
+   (``mpi::any``), so none is left waiting for one that stopped (``checkRestartRestoredAllData_``,
+   :src:`src/amr/multiphysics_integrator.hpp#L374-L415`). Files written before :issue:`1577`
+   (no ion current on the E edges) cannot be loaded.
 
 A restarted run takes the times of the run it continues
    **Problem.** PHARE computed each step end itself (``dt × n``, or a compensated sum) and
@@ -167,11 +182,15 @@ A restarted run regrids like the run it continues
 Fine-level and emergency dumps
    **Problem.** Normal dumps happen only at level 0 step ends; a crash loses the state that caused it.
 
-   **Fix.** ``fine_dump_lvl_max``: a refined level dumps all its diagnostics at its own sub-step ends,
-   ignoring write timestamps (:src:`src/amr/multiphysics_integrator.hpp#L552-L568`,
-   :src:`src/diagnostic/diagnostic_manager.hpp#L225-L233`). ``allow_emergency_dumps``: some errors
-   dump all levels first (:src:`src/simulator/simulator.hpp#L637-L647`), only in builds where errors
-   are exceptions (``devMode``, :doc:`/dev/hpc_internals`).
+   **Fix.** ``fine_dump_lvl_max``: a refined level dumps its diagnostics at its own sub-step ends,
+   ignoring write timestamps (:src:`src/amr/multiphysics_integrator.hpp#L605-L621`,
+   :src:`src/diagnostic/diagnostic_manager.hpp#L241-L257`). ``allow_emergency_dumps``: some errors
+   dump all levels first (:src:`src/simulator/simulator.hpp#L641-L652`), only in builds where errors
+   are exceptions (``devMode``, :doc:`/dev/hpc_internals`). Both write one level at a time
+   (``dump_level``), when levels may be at different times: they skip the momentum tensors,
+   computed only when written (``isLazyFluidQuantity``,
+   :src:`src/diagnostic/diagnostic_props.hpp#L60-L65`), and say so once in the log, so these
+   files have no data at that time rather than stale data.
 
 .. note:: Known issues
 
@@ -183,6 +202,7 @@ Fine-level and emergency dumps
 Go deeper
 ---------
 
+* :doc:`/dev/output_moments` — the momentum tensors, computed only when a diagnostic writes them.
 * :doc:`/dev/hpc_internals` — what is collective, errors across ranks.
 
 Related

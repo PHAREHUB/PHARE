@@ -54,11 +54,13 @@ may write. Look at node 8: only the init/regrid and moment-sum patterns touch it
      - Used for
    * - ``FieldFillPattern`` / ``TensorFieldFillPattern``,
        ``overwrite_interior = false``
-     - ghost fills of B and E; patch ghosts of the charge density
+     - ghost fills of B and E; ghosts of the charge density and of the E-edge ion
+       current (:doc:`/dev/moments`)
    * - same, ``overwrite_interior = true``
      - B on a new level (``BalgoInit``) and after regrid (``BregridAlgo``)
    * - ``FieldGhostInterpOverlapFillPattern`` (and ``Tensor...``)
-     - summing moments across borders (:doc:`/dev/moments`)
+     - summing moments across borders (:doc:`/dev/moments`); the level-0 B maximum
+       at init
    * - ``NoOverlapFillPattern``
      - MHD E: only physical-boundary ghosts are set
 
@@ -66,8 +68,9 @@ may write. Look at node 8: only the init/regrid and moment-sum patterns touch it
   compile-time setting instead
   (:src:`src/amr/data/field/field_variable_fill_pattern.hpp#L140-L153`).
 * Registrations: hybrid
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L161-L203`,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L878-L929`;
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L168-L210`,
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L854-L934`,
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L939-L990`;
   MHD E :src:`src/amr/messengers/mhd_messenger.hpp#L528-L541`.
 
 
@@ -96,9 +99,9 @@ Look at the hatched cells: both patches hold them; only id 1 keeps particles the
   :src:`src/amr/wrappers/hierarchy.hpp#L357-L362`).
 * Owner = smallest ``GlobalId``; each patch finds its non-owned cells locally,
   no communication; periodic copies carry their patch's id
-  (``makeNonOwnedBoxes``, :src:`src/amr/resources_manager/amr_utils.hpp#L253-L289`).
+  (``makeNonOwnedBoxes``, :src:`src/amr/resources_manager/amr_utils.hpp#L254-L290`).
 * The hybrid solver builds these boxes once per level
-  (``SolverPPC::make_boxes``, :src:`src/amr/solvers/solver_ppc.hpp#L158-L171`)
+  (``SolverPPC::make_boxes``, :src:`src/amr/solvers/solver_ppc.hpp#L198-L211`)
   and keeps domain particles only in owned cells (:doc:`/dev/grabbing_particles`).
 * No overlap: the set is empty, nothing changes. :pr:`1334`
 
@@ -119,8 +122,8 @@ in ``calculateOverlap`` via the field geometry for copies
 ``computeFillBoxesOverlap`` for refined values
 (:src:`src/amr/data/field/field_variable_fill_pattern.hpp#L155-L194`). New
 levels use ``true``, since they have no values yet
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L881-L882`,
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L182-L183`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L942-L943`,
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L189-L190`).
 
 The setting is a type, not a value
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

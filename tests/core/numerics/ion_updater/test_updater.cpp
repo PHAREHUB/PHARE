@@ -228,6 +228,7 @@ struct IonsBuffers
     Grid alphaChargeDensity;
 
     UsableVecFieldND protonF, alphaF, Vi, chargeFlux;
+    UsableVecFieldND chargeFluxE; // the charge flux averaged to the E nodes
     UsableTensorField<dim> M, alpha_M, protons_M;
 
     static constexpr int ghostSafeMapLayer
@@ -266,6 +267,7 @@ struct IonsBuffers
         , alphaF{"alpha_flux", layout, HybridQuantity::Vector::V}
         , Vi{"bulkVel", layout, HybridQuantity::Vector::V}
         , chargeFlux{"chargeFlux", layout, HybridQuantity::Vector::V}
+        , chargeFluxE{"chargeFluxE", layout, HybridQuantity::Vector::J}
         , M{"momentumTensor", layout, HybridQuantity::Tensor::M}
         , alpha_M{"alpha_momentumTensor", layout, HybridQuantity::Tensor::M}
         , protons_M{"protons_momentumTensor", layout, HybridQuantity::Tensor::M}
@@ -304,6 +306,7 @@ struct IonsBuffers
         , alphaF{"alpha_flux", layout, HybridQuantity::Vector::V}
         , Vi{"bulkVel", layout, HybridQuantity::Vector::V}
         , chargeFlux{"chargeFlux", layout, HybridQuantity::Vector::V}
+        , chargeFluxE{"chargeFluxE", layout, HybridQuantity::Vector::J}
         , M{"momentumTensor", layout, HybridQuantity::Tensor::M}
         , alpha_M{"alpha_momentumTensor", layout, HybridQuantity::Tensor::M}
         , protons_M{"protons_momentumTensor", layout, HybridQuantity::Tensor::M}
@@ -334,14 +337,16 @@ struct IonsBuffers
         alphaF.copyData(source.alphaF);
         Vi.copyData(source.Vi);
         chargeFlux.copyData(source.chargeFlux);
+        chargeFluxE.copyData(source.chargeFluxE);
     }
 
     void setBuffers(Ions& ions)
     {
         {
-            auto const& [V, m, cd, md, cf] = ions.getCompileTimeResourcesViewList();
+            auto const& [V, m, cd, md, cf, cfE] = ions.getCompileTimeResourcesViewList();
             Vi.set_on(V);
             chargeFlux.set_on(cf);
+            chargeFluxE.set_on(cfE);
             M.set_on(m);
             cd.setBuffer(&ionChargeDensity);
             md.setBuffer(&ionMassDensity);
@@ -778,7 +783,7 @@ TYPED_TEST(IonUpdaterTest, particlesUntouchedInMomentOnlyMode)
 
     this->fillIonsMomentsGhosts();
 
-    ionUpdater.updateIons(this->ions);
+    ionUpdater.updateIons(this->ions, this->layout);
 
 
     auto& populations = this->ions.getRunTimeResourcesViewList();
@@ -824,7 +829,7 @@ TYPED_TEST(IonUpdaterTest, particlesUntouchedInMomentOnlyMode)
 //
 //    this->fillIonsMomentsGhosts();
 //
-//    ionUpdater.updateIons(this->ions);
+//    ionUpdater.updateIons(this->ions, this->layout);
 //
 //    auto& populations = this->ions.getRunTimeResourcesViewList();
 //
@@ -845,10 +850,11 @@ TYPED_TEST(IonUpdaterTest, momentsAreChangedInParticlesAndMomentsMode)
     IonsBuffers ionsBufferCpy{this->ionsBuffers, this->layout};
 
     ionUpdater.updatePopulations(this->ions, this->EM, this->boxing, this->dt, UpdaterMode::all);
+    ionUpdater.depositDomain(this->ions, this->layout);
 
     this->fillIonsMomentsGhosts();
 
-    ionUpdater.updateIons(this->ions);
+    ionUpdater.updateIons(this->ions, this->layout);
 
     this->checkMomentsHaveEvolved(ionsBufferCpy);
     this->checkDensityIsAsPrescribed();
@@ -869,7 +875,7 @@ TYPED_TEST(IonUpdaterTest, momentsAreChangedInMomentsOnlyMode)
 
     this->fillIonsMomentsGhosts();
 
-    ionUpdater.updateIons(this->ions);
+    ionUpdater.updateIons(this->ions, this->layout);
 
     this->checkMomentsHaveEvolved(ionsBufferCpy);
     this->checkDensityIsAsPrescribed();
@@ -887,7 +893,7 @@ TYPED_TEST(IonUpdaterTest, thatNoNaNsExistOnPhysicalNodesMoments)
 
     this->fillIonsMomentsGhosts();
 
-    ionUpdater.updateIons(this->ions);
+    ionUpdater.updateIons(this->ions, this->layout);
 
     auto ix0 = this->layout.physicalStartIndex(QtyCentering::primal, Direction::X);
     auto ix1 = this->layout.physicalEndIndex(QtyCentering::primal, Direction::X);
@@ -1117,6 +1123,8 @@ struct IonUpdaterOwnershipTest : public IonUpdaterTest<DimInterpT>
         }
 
         ionUpdater.updatePopulations(this->ions, this->EM, boxing, this->dt, mode);
+        if (mode == UpdaterMode::all) // deposited once the particles are exchanged
+            ionUpdater.depositDomain(this->ions, this->layout);
 
         std::size_t ipop = 0;
         for (auto& pop : this->ions)
@@ -1141,7 +1149,7 @@ TYPED_TEST_SUITE(IonUpdaterOwnershipTest, DimInterps1D, );
 
 
 
-TYPED_TEST(IonUpdaterOwnershipTest, particleEnteringNonOwnedCellLeavesDomainAndIsDepositedOnce)
+TYPED_TEST(IonUpdaterOwnershipTest, particleEnteringNonOwnedCellLeavesDomainAndIsNotDepositedHere)
 {
     typename TestFixture::IonUpdater_t ionUpdater{init_dict["simulation"]["algo"]["ion_updater"]};
 
@@ -1160,6 +1168,7 @@ TYPED_TEST(IonUpdaterOwnershipTest, particleEnteringNonOwnedCellLeavesDomainAndI
     }
 
     ionUpdater.updatePopulations(this->ions, this->EM, boxing, this->dt, UpdaterMode::all);
+    ionUpdater.depositDomain(this->ions, this->layout);
 
     std::size_t ipop = 0;
     for (auto& pop : this->ions)
@@ -1177,9 +1186,63 @@ TYPED_TEST(IonUpdaterOwnershipTest, particleEnteringNonOwnedCellLeavesDomainAndI
         EXPECT_EQ(TestFixture::count(patchGhost, [](auto const& p) { return p.iCell[0] == 60; }),
                   nbrCrossing[ipop]);
 
+        // the leaving particles are deposited by the patch owning their cell, after the exchange
         auto const deposited = TestFixture::total(pop.particleDensity());
-        auto const expected  = TestFixture::weights(domain) + TestFixture::weights(patchGhost);
+        auto const expected  = TestFixture::weights(domain);
         EXPECT_NEAR(deposited, expected, 1e-10 * expected);
+        ++ipop;
+    }
+}
+
+
+
+TYPED_TEST(IonUpdaterOwnershipTest, exchangedLeaversAreDepositedOnce)
+{
+    typename TestFixture::IonUpdater_t ionUpdater{init_dict["simulation"]["algo"]["ion_updater"]};
+
+    auto const nonOwned = std::vector{TestFixture::box(60, 99)};
+    auto const boxing   = this->makeBoxing(nonOwned);
+    this->eraseNonOwned(nonOwned);
+
+    for (auto& pop : this->ions)
+    {
+        this->setVelocityX(pop.domainParticles(), 1);
+        this->setVelocityX(pop.levelGhostParticles(), 0);
+    }
+
+    ionUpdater.updatePopulations(this->ions, this->EM, boxing, this->dt, UpdaterMode::all);
+
+    std::vector<double> expected, expectedFlux;
+    for (auto& pop : this->ions)
+    {
+        auto& domain     = pop.domainParticles();
+        auto& patchGhost = pop.patchGhostParticles();
+        ASSERT_GT(patchGhost.size(), 0u);
+        expected.push_back(TestFixture::weights(domain) + TestFixture::weights(patchGhost));
+        double flux = 0;
+        for (auto const* particles : {&domain, &patchGhost})
+            for (auto const& particle : *particles)
+                flux += particle.weight * particle.v[0];
+        expectedFlux.push_back(flux);
+
+        // what the exchange does, the receiving patch being this one: this checks that
+        // depositDomain deposits each particle once, test_moment_deposit.py checks that no
+        // particle is lost or counted twice across patches
+        for (auto const& particle : patchGhost)
+            domain.push_back(particle);
+        patchGhost.clear();
+    }
+
+    ionUpdater.depositDomain(this->ions, this->layout);
+
+    // and the deposited flux totals the particles' sum of w v_x
+    std::size_t ipop = 0;
+    for (auto& pop : this->ions)
+    {
+        auto const deposited = TestFixture::total(pop.particleDensity());
+        EXPECT_NEAR(deposited, expected[ipop], 1e-10 * expected[ipop]);
+        auto const flux = TestFixture::total(pop.flux().getComponent(Component::X));
+        EXPECT_NEAR(flux, expectedFlux[ipop], 1e-10 * std::abs(expectedFlux[ipop]));
         ++ipop;
     }
 }

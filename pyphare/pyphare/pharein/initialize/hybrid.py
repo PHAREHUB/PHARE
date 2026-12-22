@@ -1,3 +1,7 @@
+import itertools
+
+import numpy as np
+
 from .dict_populator import DictPopulator
 
 
@@ -18,10 +22,87 @@ def populateDict(sim):
     dp.add_double("simulation/algo/ohm/resistivity", sim.resistivity)
     dp.add_double("simulation/algo/ohm/hyper_resistivity", sim.hyper_resistivity)
     dp.add_enum_int("simulation/algo/ohm/hyper_mode", "HyperMode", sim.hyper_mode)
+    _populate_collisions(dp, sim)
 
     _populate_populations(dp, sim)
     _populate_electromagnetic(dp, sim)
     _populate_electrons(dp, sim)
+
+
+def _populate_collisions(dp, sim):
+    if sim.collisions is None:
+        return
+    path = "simulation/algo/collisions/"
+    collisions = sim.collisions
+    dp.add_double(path + "nu0", collisions["nu0"])
+    dp.add_int(path + "every", collisions["every"])
+    dp.add_enum_int(path + "scheme", "ScatteringLaw", collisions["scheme"])
+    dp.add_bool(path + "exact_conservation", collisions["exact_conservation"])
+    dp.add_size_t(path + "seed", collisions["seed"])
+    _warn_on_collision_accuracy(sim)
+
+
+def _warn_on_collision_accuracy(sim, s_threshold=0.02):
+    """
+    s at the thermal relative speed, on a sample of the initial profiles of each pair of
+    populations: the relaxation rates are off by roughly 0.2 sqrt(s) (see collisions.hpp)
+    """
+    points = _sample_points(sim, per_dim=16)
+    pairs = itertools.combinations_with_replacement(sim.model.populations, 2)
+    s = {pair: _thermal_s(sim, *pair, points) for pair in pairs}
+    worst_pair = max(s, key=s.get)
+    worst = s[worst_pair]
+    if worst > s_threshold:
+        print(
+            f"WARNING: collisions: s at the thermal speed reaches {worst:.2g} for {worst_pair},"
+            f" relaxation rates off by roughly {0.2 * np.sqrt(worst):.0%};"
+            f" reduce the time step or 'every' to get below {s_threshold}"
+        )
+
+
+def _sample_points(sim, per_dim):
+    """a coarse grid over the domain: the profiles are only sampled"""
+    axes = [
+        np.linspace(0, n * dl, min(n, per_dim), endpoint=False)
+        for n, dl in zip(sim.cells, sim.dl)
+    ]
+    return [c.ravel() for c in np.meshgrid(*axes, indexing="ij")]
+
+
+def _colliding_density(model, populations, a, b, points):
+    """one species collides as one group, of its total density; between species, the larger"""
+    species = (model[a]["mass"], model[a]["charge"])
+    if species == (model[b]["mass"], model[b]["charge"]):
+        return sum(
+            np.asarray(model[p]["density"](*points))
+            for p in populations
+            if (model[p]["mass"], model[p]["charge"]) == species
+        )
+    return np.maximum(model[a]["density"](*points), model[b]["density"](*points))
+
+
+def _thermal_s(sim, a, b, points):
+    """the largest s at the thermal relative speed of populations a and b"""
+    model = sim.model.model_dict
+
+    def thermal_speed_squared(pop):
+        return sum(np.asarray(model[pop][f"vth{k}"](*points)) ** 2 for k in "xyz") / 3.0
+
+    ma, mb = model[a]["mass"], model[b]["mass"]
+    za, zb = model[a]["charge"], model[b]["charge"]
+    density = _colliding_density(model, sim.model.populations, a, b, points)
+    u = np.sqrt(thermal_speed_squared(a) + thermal_speed_squared(b))
+    # cold populations give s = inf, empty ones nan
+    with np.errstate(divide="ignore", invalid="ignore"):
+        s = (
+            sim.collisions["nu0"]
+            * (za * zb) ** 2
+            * density
+            * sim.time_stepper.time_step
+            * sim.collisions["every"]
+            / ((ma * mb / (ma + mb)) ** 2 * u**3)
+        )
+    return np.nanmax(s, initial=0.0)
 
 
 def _populate_populations(dp, sim):

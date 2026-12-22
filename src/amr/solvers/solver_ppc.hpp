@@ -8,6 +8,7 @@
 #include "mpi/mpi_utils.hpp"
 #include "core/data/vecfield/vecfield.hpp"
 #include "core/numerics/ion_updater/ion_updater.hpp"
+#include "core/numerics/collisions/collisions.hpp"
 #include "core/numerics/riemann_solvers/mhd_speeds.hpp"
 
 #include "amr/solvers/solver.hpp"
@@ -21,7 +22,9 @@
 #include <SAMRAI/hier/Patch.h>
 #include "SAMRAI/hier/PatchLevel.h"
 
+#include <iostream>
 #include <memory>
+#include <numeric>
 #include <stdexcept>
 #include <tuple>
 #include <unordered_map>
@@ -64,6 +67,9 @@ private:
 
     core::OhmInfo ohm_info;
     IonUpdater_t ionUpdater_;
+    core::Collisions<Ions> collisions_;
+    std::size_t collisionSteps_ = 0;
+    bool collisionsWarned_      = false;
 
 
 public:
@@ -77,6 +83,7 @@ public:
         : ISolver<AMR_Types>{"PPC"}
         , ohm_info{core::OhmInfo::FROM(dict["ohm"])}
         , ionUpdater_{dict["ion_updater"]}
+        , collisions_{core::CollisionInfo::FROM(dict)}
 
     {
     }
@@ -151,8 +158,41 @@ private:
                   double const currentTime, double const newTime);
 
 
+    // once per run, when more than 1% of all pairs deflect beyond s = 1 at a non thermal speed.
+    // The counters add up from the start of the run, so a problem appearing late is diluted.
+    void warnOnCollisions_()
+    {
+        if (collisionsWarned_) // the same on all ranks
+            return;
+        auto const& counters = collisions_.counters();
+        auto const total     = [](std::size_t const local) {
+            auto const all = mpi::collect(local);
+            return std::accumulate(all.begin(), all.end(), std::size_t{0});
+        };
+        auto const tooManyLargeS = total(counters.large_s) * 100 > total(counters.pairs);
+        if (tooManyLargeS and mpi::rank() == 0)
+            std::cerr << "WARNING: collisions: s > 1 for more than 1% of the pairs, reduce the "
+                         "time step or 'every'\n";
+        collisionsWarned_ = tooManyLargeS;
+    }
+
     void moveIons_(level_t& level, HybridModel& model, Messenger& fromCoarser,
                    double const currentTime, double const newTime, core::UpdaterMode mode);
+
+    // the steps of moveIons_
+    void pushIons_(level_t& level, HybridModel& model, double const dt, core::UpdaterMode mode);
+    void exchangeLeavers_(level_t& level, HybridModel& model, Messenger& fromCoarser,
+                          double const newTime);
+    void collide_(level_t& level, HybridModel& model, double const currentTime,
+                  double const newTime);
+    void depositDomain_(level_t& level, HybridModel& model);
+    void completeMoments_(level_t& level, HybridModel& model, Messenger& fromCoarser,
+                          double const newTime);
+
+    auto const& patchBoxing_(level_t const& level, patch_t const& patch) const
+    {
+        return boxing.at(level.getLevelNumber()).patches.at(amr::to_string(patch.getGlobalId()));
+    }
 
 
     void make_boxes(hierarchy_t const& hierarchy, level_ptr const& level)
@@ -595,17 +635,37 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
     PHARE_DEBUG_DO(_debug_log_move_ions(level, model);)
 
     TimeSetter setTime{level, model, newTime};
-    auto& rm                = *model.resourcesManager;
-    auto const& levelBoxing = boxing[level.getLevelNumber()].patches;
+    auto& ions = model.state.ions;
 
+    pushIons_(level, model, newTime - currentTime, mode);
+    setTime(ions); // before calling the messenger
+
+    // the domain_only predictor deposits its pushed copies in the updater. Otherwise the
+    // moments are deposited once every particle sits on the patch owning its cell, as at
+    // level initialization: a particle leaving for a neighbor is deposited there, as a domain
+    // particle, and the border sums complete the nodes shared by patches.
+    if (mode != core::UpdaterMode::domain_only)
+    {
+        exchangeLeavers_(level, model, fromCoarser, newTime);
+        collide_(level, model, currentTime, newTime); // every cell's particles are on one patch
+        depositDomain_(level, model);
+    }
+
+    completeMoments_(level, model, fromCoarser, newTime);
+}
+
+
+template<typename HybridModel, typename AMR_Types>
+void SolverPPC<HybridModel, AMR_Types>::pushIons_(level_t& level, HybridModel& model,
+                                                  double const dt, core::UpdaterMode mode)
+{
+    auto& rm   = *model.resourcesManager;
     auto& ions = model.state.ions;
     try
     {
         PHARE_LOG_SCOPE(1, "SolverPPC::moveIons");
-        auto dt = newTime - currentTime;
         for (auto& patch : rm.enumerate(level, ions, electromagAvg_))
-            ionUpdater_.updatePopulations(ions, electromagAvg_,
-                                          levelBoxing.at(amr::to_string(patch->getGlobalId())), dt,
+            ionUpdater_.updatePopulations(ions, electromagAvg_, patchBoxing_(level, *patch), dt,
                                           mode);
     }
     catch (core::DictionaryException const& ex)
@@ -614,9 +674,84 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
     }
     if (mpi::any_errors())
         throw core::DictionaryException{}("ID", "Updater::updatePopulations");
+}
 
-    // this needs to be done before calling the messenger
-    setTime(ions);
+
+// hands each leaving particle to the patch owning its cell, as a domain particle
+template<typename HybridModel, typename AMR_Types>
+void SolverPPC<HybridModel, AMR_Types>::exchangeLeavers_(level_t& level, HybridModel& model,
+                                                         Messenger& fromCoarser,
+                                                         double const newTime)
+{
+    PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::fillIonGhostParticles");
+    auto& rm   = *model.resourcesManager;
+    auto& ions = model.state.ions;
+
+    // the filter below is exact only if the updater kept owned domain particles only
+    PHARE_DEBUG_DO({
+        for (auto& patch : rm.enumerate(level, ions))
+        {
+            auto const& boxes = patchBoxing_(level, *patch);
+            for (auto const& pop : ions)
+                for (auto const& particle : pop.domainParticles())
+                    if (!boxes.isOwned(particle.iCell))
+                        throw std::runtime_error("domain particle outside owned cells");
+        }
+    })
+
+    fromCoarser.fillIonGhostParticles(ions, level, newTime);
+
+    // the exchange hands a leaving particle to every patch whose domain contains its
+    // cell; on overlapping patches only the owner keeps it
+    for (auto& patch : rm.enumerate(level, ions))
+        ions.eraseDomainParticlesIn(patchBoxing_(level, *patch).nonOwnedBoxes);
+}
+
+
+// collides the domain particles of each patch, every `every` steps, over `every` steps
+template<typename HybridModel, typename AMR_Types>
+void SolverPPC<HybridModel, AMR_Types>::collide_(level_t& level, HybridModel& model,
+                                                 double const currentTime, double const newTime)
+{
+    auto const dt   = newTime - currentTime;
+    auto const step = std::llround(currentTime / dt); // the same after a restart
+    if (!collisions_.collidesAt(step))
+        return;
+
+    PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::collisions");
+    using core::collisions::combine;
+    auto& rm               = *model.resourcesManager;
+    auto& ions             = model.state.ions;
+    auto const key         = combine(combine(collisions_.seed, level.getLevelNumber()), step);
+    auto const collisionDt = dt * collisions_.every;
+    for (auto& patch : rm.enumerate(level, ions))
+        collisions_(ions, patchBoxing_(level, *patch).domainBox, key, collisionDt);
+
+    auto constexpr warningCheckEvery = 100; // collision steps, a collective MPI call each
+    if (++collisionSteps_ % warningCheckEvery == 0)
+        warnOnCollisions_();
+}
+
+
+template<typename HybridModel, typename AMR_Types>
+void SolverPPC<HybridModel, AMR_Types>::depositDomain_(level_t& level, HybridModel& model)
+{
+    PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::depositDomain");
+    auto& rm   = *model.resourcesManager;
+    auto& ions = model.state.ions;
+    for (auto& patch : rm.enumerate(level, ions))
+        ionUpdater_.depositDomain(ions, patchBoxing_(level, *patch).layout);
+}
+
+
+// level ghost particles, border sums, then the total moments and their ghosts
+template<typename HybridModel, typename AMR_Types>
+void SolverPPC<HybridModel, AMR_Types>::completeMoments_(level_t& level, HybridModel& model,
+                                                         Messenger& fromCoarser,
+                                                         double const newTime)
+{
+    auto& rm   = *model.resourcesManager;
+    auto& ions = model.state.ions;
 
     // level ghost particles are deposited by one patch each, the border sums then add them up
     {
@@ -632,35 +767,13 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
         fromCoarser.fillDensityBorders(ions, level, newTime);
     }
 
-    if (mode != core::UpdaterMode::domain_only)
-    {
-        PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::fillIonGhostParticles");
-
-        // the filter below is exact only if the updater kept owned domain particles only
-        PHARE_DEBUG_DO({
-            for (auto& patch : rm.enumerate(level, ions))
-            {
-                auto const& boxes = levelBoxing.at(amr::to_string(patch->getGlobalId()));
-                for (auto const& pop : ions)
-                    for (auto const& particle : pop.domainParticles())
-                        if (!boxes.isOwned(particle.iCell))
-                            throw std::runtime_error("domain particle outside owned cells");
-            }
-        })
-
-        fromCoarser.fillIonGhostParticles(ions, level, newTime);
-
-        // the exchange hands a leaving particle to every patch whose domain contains its
-        // cell; on overlapping patches only the owner keeps it
-        for (auto& patch : rm.enumerate(level, ions))
-            ions.eraseDomainParticlesIn(
-                levelBoxing.at(amr::to_string(patch->getGlobalId())).nonOwnedBoxes);
-    }
-
     for (auto& patch : rm.enumerate(level, ions))
-        ionUpdater_.updateIons(ions);
+        ionUpdater_.updateIons(ions, amr::layoutFromPatch<GridLayout>(*patch));
 
-    // no need to update time, since it has been done before
+    {
+        PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::fillIonMomentGhosts");
+        fromCoarser.fillIonMomentGhosts(ions, level, newTime);
+    }
 }
 
 

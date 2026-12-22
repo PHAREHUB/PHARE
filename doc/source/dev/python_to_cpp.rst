@@ -30,7 +30,7 @@ The picture
    initialize(), advance() in a loop | | /dev/one_time_step
 
 Steps 1 to 4 happen in that order inside ``Simulator.setup()``
-(:src:`pyphare/pyphare/simulator/simulator.py#L104-L128`).
+(:src:`pyphare/pyphare/simulator/simulator.py#L104-L122`).
 
 
 How it works
@@ -40,7 +40,7 @@ How it works
    electrons and the diagnostics are plain Python objects. Nothing reaches
    C++ yet.
 #. **The parameters go to C++.** ``populateDict()``
-   (:src:`pyphare/pyphare/pharein/__init__.py#L83-L99`) walks these objects
+   (:src:`pyphare/pyphare/pharein/__init__.py#L84-L100`) walks these objects
    and writes every value into the ``PHAREDict`` under a path such as
    ``simulation/AMR/tag_buffer``. It writes through the small pybind module
    ``dictator`` (:src:`src/initializer/dictator.cpp#L41-L65`), which has one
@@ -59,7 +59,7 @@ How it works
    SAMRAI hierarchy.
 #. **C++ builds the simulator.** The module's ``make_simulator`` creates
    ``Simulator<options>`` and calls its ``setup`` with the dictionary
-   (``makeSimulator``, :src:`src/simulator/simulator.hpp#L658-L664`).
+   (``makeSimulator``, :src:`src/simulator/simulator.hpp#L663-L669`).
    Every C++ object then reads its own part of the dictionary in its
    constructor (solvers, messengers, diagnostics, ...).
 
@@ -100,7 +100,7 @@ and many C++ objects, created at different times, need to read them.
 process (:src:`src/initializer/data_provider.hpp#L111-L130`). Python writes
 into it; C++ constructors read from it. ``stop()`` deletes it. The Python
 ``Simulator`` calls it (``clearDict``,
-:src:`pyphare/pyphare/pharein/__init__.py#L74-L80`) when it is reset, so a
+:src:`pyphare/pyphare/pharein/__init__.py#L75-L81`) when it is reset, so a
 second simulation in the same Python process does not see stale values.
 
 The stand-alone executable takes another road

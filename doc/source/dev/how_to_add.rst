@@ -33,12 +33,12 @@ Add a boundary condition
   :term:`ghost cells <ghost cell>`.
 * MHD only at this commit: Python refuses physical boundaries for hybrid
   (:src:`pyphare/pyphare/pharein/boundary.py#L187-L192`); the hybrid model's ``BoundaryManager`` has no field
-  quantities (:src:`src/amr/physical_models/hybrid_model.hpp#L98-L107`); no particle boundary yet.
+  quantities (:src:`src/amr/physical_models/hybrid_model.hpp#L108-L117`); no particle boundary yet.
 
 New boundary type:
 
 #. Add it at the end of ``enum class BoundaryType`` (:src:`src/core/boundary/boundary_defs.hpp#L16`).
-#. Expose it to Python: ``.value("my_name", ...)`` in :src:`src/python3/cpp_etc.cpp#L234-L238`.
+#. Expose it to Python: ``.value("my_name", ...)`` in :src:`src/python3/cpp_etc.cpp#L235-L239`.
 #. A ``Boundary`` dataclass with ``type = "my-name"`` in ``pharein/boundary.py``, declared *above*
    ``_type_to_class`` (built from the classes defined before it,
    :src:`pyphare/pyphare/pharein/boundary.py#L150-L156`).
@@ -102,13 +102,13 @@ Add a hybrid field
 #. **Use:** ``auto _ = resourcesManager->setOnPatch(*patch, myField);``.
 #. **Ghosts:** a list in ``HybridMessengerInfo``, filled in ``fillMessengerInfo``, a refiner in
    ``registerQuantities``, and the fill called by the solver (e.g. ``fillFluxBorders``,
-   :src:`src/amr/solvers/solver_ppc.hpp#L626-L629`). See :doc:`messengers`.
+   :src:`src/amr/solvers/solver_ppc.hpp#L761-L764`). See :doc:`messengers`.
 #. **Restarts:** nothing to do, every registered resource is saved
-   (:src:`src/amr/resources_manager/resources_manager.hpp#L349-L355`).
+   (:src:`src/amr/resources_manager/resources_manager.hpp#L354-L360`).
 
 **Pitfall.** Nothing checks that names are unique: a second resource with the same name is skipped and
 both share the same data (``registerResource_``,
-:src:`src/amr/resources_manager/resources_manager.hpp#L571-L587`).
+:src:`src/amr/resources_manager/resources_manager.hpp#L589-L605`).
 
 Go deeper
 ---------

@@ -87,9 +87,9 @@ Particles
 
    patch ghost particle
       A particle of a patch that has just moved out of the patch into cells
-      of a same-level neighbour (the patch's ghost layer). The patch deposits
-      it, then the neighbour takes it into its own domain, and the patch ghost
-      array is emptied. See :doc:`/dev/grabbing_particles`.
+      of a same-level neighbour (the patch's ghost layer). The patch sets it
+      aside until the neighbour takes it into its own domain, then the patch ghost
+      array is emptied; the neighbour deposits it. See :doc:`/dev/grabbing_particles`.
 
    level ghost particle
       A particle in the ghost layer at the border of a refined level, made by
@@ -149,8 +149,9 @@ Mesh and adaptive mesh refinement
    coarsening
       Replacing coarse-level values by values taken from the finer level, where
       a finer level exists. In the hybrid solver the electric field is averaged
-      along each edge from the fine edges, the ion moments are copied from the
-      fine node that sits on the coarse node, and the magnetic field is not
+      along each edge from the fine edges, and so is the ion current on the E
+      edges; the charge density is copied from the fine node that sits on the
+      coarse node, and the magnetic field is not
       coarsened: it is recomputed by :term:`reflux`. See :doc:`/dev/coarsening`.
 
    tagging

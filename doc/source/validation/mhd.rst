@@ -34,7 +34,7 @@ its accuracy.
 The repository has a CI script that configures levels 11 to 100 with ``PHARE_DRY_RUN=1``
 (:src:`res/ci/jobs/pull_request/dry_run_functional_tests.sh#L11-L12`). In a dry run the
 simulation is built and validated but neither initialised nor advanced
-(:src:`pyphare/pyphare/pharein/simulation.py#L1179`).
+(:src:`pyphare/pyphare/pharein/simulation.py#L1270`).
 
 Tests that check something
 --------------------------
@@ -52,8 +52,8 @@ Tests that check something
   test that measures the order of the scheme in more than one dimension.
 * **Shock tube with boundaries** (``py3_mhd_shock_with_boundaries_mpi_n_10``, level 11,
   10 ranks). The density is finite and the first interior cell stays within 5 % of the
-  left state (:src:`tests/functional/mhd_shock/shock_with_boundaries.py#L66`,
-  :src:`tests/functional/mhd_shock/shock_with_boundaries.py#L76`).
+  left state (:src:`tests/functional/mhd_shock/shock_with_boundaries.py#L66-L68`,
+  :src:`tests/functional/mhd_shock/shock_with_boundaries.py#L76-L79`).
 * **Harris sheet with boundaries** (``py3_mhd_harris_with_boundaries_mpi_n_10``, level 11).
   No NaN in B, and :math:`|B_y|` at the walls below :math:`10^{-6}`
   (:src:`tests/functional/mhd_harris/harris_with_boundaries.py#L54-L73`).
@@ -137,8 +137,10 @@ commit, build, command and date. One script runs everything and rewrites them:
 
    python3 doc/source/validation/scripts/run_doc_runs.py --build <PHARE build dir>
 
-It takes about 40 seconds on a workstation (33 serial runs, four at a time by default,
-``--jobs`` changes it; about 20 seconds with eight). With
+The 33 MHD runs take about 40 seconds on a workstation (serial runs, four at a time by default,
+``--jobs`` changes it; about 20 seconds with eight); ``--only 'mhd_*'`` selects them. The script
+also runs the hybrid energy runs (4) and the collision noise runs (6, about 7 minutes with six in
+parallel). With
 ``--check`` it reruns into a temporary folder and compares with the committed files, with a
 relative tolerance for each quantity; errors at the precision floor of the single-precision
 output are not compared, so a build that writes double precision, or another compiler, can
@@ -149,7 +151,7 @@ modules the runs need: in 1D, with ``Rusanov`` unless stated, ``Constant``, ``Li
 
 .. literalinclude:: scripts/run_doc_runs.py
    :language: python
-   :lines: 1-20
+   :lines: 1-21
    :caption: run_doc_runs.py: runs everything, rewrites or checks the data files (start of the file)
 
 .. literalinclude:: scripts/mhd_convergence_scan.py
