@@ -39,8 +39,8 @@ Who triggers a regrid
   :term:`refinement ratio`: 2 if even (or 1), 3 if a multiple of 3.
 * ``tagCellsForRefinement`` calls PHARE's ``applyGradientDetector``: the level's
   tagger runs on every patch, then the denoise filter
-  (:src:`src/amr/multiphysics_integrator.hpp#L420-L437`,
-  :src:`src/amr/multiphysics_integrator.hpp#L924-L936`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L473-L490`,
+  :src:`src/amr/multiphysics_integrator.hpp#L977-L989`).
 * Fixed boxes instead: ``refinement/boxes`` selects ``REFINE_BOXES``,
   ``refinement/tagging`` selects ``GRADIENT_DETECTOR``
   (:src:`src/amr/wrappers/integrator.hpp#L286-L357`).
@@ -485,7 +485,7 @@ cell counts 4 and stays. The lone tag counts 1 and is removed (red).
 
 * ``applyGradientDetector`` runs the tagger on every patch, then ``TagFilter`` with
   the level tagger's ``minTaggedAround()`` (the user's ``denoise``) when it is above 0
-  (:src:`src/amr/multiphysics_integrator.hpp#L434-L436`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L487-L489`).
 * ``TagFilter::operator()`` copies the tags into a scratch variable with one ghost cell,
   fills the ghosts from the other patches of the level with a cached same-level schedule,
   then clears every tag with fewer than ``minTaggedAround`` tagged cells in its
@@ -533,7 +533,7 @@ Schematic, not the output of a run: the real boxes depend on the clustering algo
   :src:`pyphare/pyphare/pharein/simulation.py#L792`).
 * ``"berger"``: Berger-Rigoutsos, boxes at most 10 cells wide; ``"tile"``: SAMRAI's
   tile clustering, the default
-  (:src:`src/amr/wrappers/integrator.hpp#L184-L208`,
+  (:src:`src/amr/wrappers/integrator.hpp#L172-L207`,
   :src:`pyphare/pyphare/pharein/simulation.py#L614`).
 * Boxes are split between ranks by the ``CascadePartitioner``
   (:src:`src/amr/wrappers/integrator.hpp#L95-L97`, :doc:`/dev/load_balancing`).
@@ -625,7 +625,7 @@ Schematic: the blue part is copied from the old level, the orange part refined f
 
 ``initializeLevelData`` is called for every level SAMRAI creates or replaces;
 ``isRegridding`` tells a regrid
-(:src:`src/amr/multiphysics_integrator.hpp#L317-L366`).
+(:src:`src/amr/multiphysics_integrator.hpp#L318-L367`).
 
 #. Allocate the data; ``messenger.registerLevel``.
 #. ``solver.onRegrid()``: before the fill above level 0, after for level 0; the hybrid solver
@@ -635,25 +635,28 @@ Schematic: the blue part is copied from the old level, the orange part refined f
    ``regridRefined_``), else the initial condition on level 0 (``initL0_``) or
    ``messenger.initLevel`` above it (``initRefined_``)
    (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L66-L138`).
-#. Rebuild what is derived (``finishRefined_``): moments, level ghost contribution, J, "old"
-   copies. A level 0 rebalance moves its moments instead of depositing them
-   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L140-L202`).
+#. Rebuild what is derived (``finishRefined_``): moments with the level ghost
+   contribution, the moment ghosts beyond the level (refined from the coarser level,
+   :doc:`/dev/moments`), J, "old" copies
+   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L140-L206`). A level 0
+   rebalance moves its moments instead of depositing them
+   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L100-L115`).
 #. Estimate the load (not on a level 0 rebalance)
-   (:src:`src/amr/multiphysics_integrator.hpp#L362-L365`).
+   (:src:`src/amr/multiphysics_integrator.hpp#L363-L366`).
 
 ``HybridHybridMessengerStrategy::regrid``
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L264-L306`):
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L271-L313`):
 
 * **B**: one schedule from new, old and coarser level; a NaN check keeps copied faces
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L979-L987`,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L178-L183`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1045-L1053`,
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L185-L190`).
 * **E**, **domain particles**: same rule, see :doc:`/dev/field_refinement`,
   :doc:`/dev/particle_splitting`.
 * **Moments**: moved with the level on a level 0 rebalance only
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L277-L281`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L284-L288`).
 * **Level ghost particles (old)**: ``fillTransient`` from the split of the coarser
   domain particles (above level 0); the "new" ones are refined in the next first step
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L284-L300`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L291-L307`).
 
 Load balancing of level 0
 -------------------------
@@ -681,7 +684,7 @@ Level ghost particles are not regridded
 SAMRAI MPI module, according to the code comment (issue :issue:`604`).
 
 **Fix.** ``regrid`` uses ``fillTransient`` only
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L284-L299`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L291-L306`).
 
 Nodes on a ghost box border after a regrid (fixed in SAMRAI)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -693,7 +696,7 @@ nodes on a ghost box border touching an old-level patch were not copied.
 (`SAMRAI pull request 312 <https://github.com/LLNL/SAMRAI/pull/312>`_, which replaced
 `pull request 293 <https://github.com/LLNL/SAMRAI/pull/293>`_). The SAMRAI that PHARE
 downloads (``develop`` branch) contains it, so PHARE has no workaround; the comment at
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L302-L305` is a leftover.
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L309-L312` is a leftover.
 
 Denoise must not depend on the patch layout
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -715,7 +718,7 @@ on that level number, or to the end of the run; a ``weak_ptr`` key would not fre
 **Fix.** ``resetHierarchyConfiguration`` calls ``TagFilter::onHierarchyChanged``, which drops
 the schedules of rebuilt or removed levels
 (:src:`src/amr/tagging/tag_filter.hpp#L49-L57`,
-:src:`src/amr/multiphysics_integrator.hpp#L414`). :pr:`1626`.
+:src:`src/amr/multiphysics_integrator.hpp#L467`). :pr:`1626`.
 
 .. note:: Known issue
 
@@ -739,7 +742,7 @@ Schedules built once per regrid
 
 **Fix.** ``initializeLevelData`` registers only its own level; cross-level schedules
 go through ``onHierarchyChanged``
-(:src:`src/amr/multiphysics_integrator.hpp#L370-L416`,
+(:src:`src/amr/multiphysics_integrator.hpp#L418-L469`,
 :ref:`dev-messengers-schedules`). :pr:`1419`.
 
 The wrapper tags once more when it regrids

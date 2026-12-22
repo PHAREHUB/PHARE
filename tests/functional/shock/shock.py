@@ -10,6 +10,11 @@ from pyphare.simulator.simulator import Simulator, startMPI
 
 ph.NO_GUI()
 
+# behind each piston edge the density dips. Averaged over 1 d_i its lowest value is 0.42-0.47 at
+# every order (measured to t=30, before #1610 and after its fix); a discretization error that
+# empties it must fail here, not only crash at order 1 (#1610: 0.31 at t=4.25, then E = inf)
+LOWEST_DENSITY_OVER_ONE_DI = 0.35
+
 
 def config(interp_order):
     """Configure the simulation
@@ -110,6 +115,26 @@ def config(interp_order):
     return sim
 
 
+def lowest_density_over_one_di(run, time):
+    """the lowest ion density averaged over 1 d_i (5 nodes at dl = 0.2): the trough depth
+    without the node to node particle noise; NaN if any node is not finite"""
+    node_index, n = [], []
+    for patch in run.GetNi(time).level(0).patches:
+        density = patch.patch_datas["value"]
+        ghosts = density.ghosts_nbr[0]
+        x = density.x[ghosts:-ghosts]
+        node_index.append(np.round(x / density.dl[0]).astype(int))
+        n.append(density[patch.box])
+    n = np.concatenate(n)
+    # checked on every patch's copy of a shared node, before all but one are dropped;
+    # not raised here: the other ranks are still to run the next orders
+    if not np.isfinite(n).all():
+        return np.nan
+    # patches share their border nodes, whose x can differ by round-off from one patch to the other
+    _, first = np.unique(np.concatenate(node_index), return_index=True)
+    return np.convolve(n[first], np.ones(5) / 5, mode="valid").min()
+
+
 def main():
     import glob
     import os
@@ -119,6 +144,7 @@ def main():
     import matplotlib.pyplot as plt
 
     dry_run = False
+    lowest_density = {}
     for interp_order in (1, 2, 3):
         sim = config(interp_order)
         Simulator(sim).run()
@@ -129,6 +155,14 @@ def main():
             nt = sim.time_stepper.final_time / dt + 1
             times = dt * np.arange(nt)
             r = Run(f"shock_{interp_order}")
+            # np.min keeps a NaN, the builtin min can drop it
+            lowest_density[interp_order] = np.min(
+                [lowest_density_over_one_di(r, t) for t in times]
+            )
+            print(
+                f"interp order {interp_order}: lowest density over 1 d_i "
+                f"{lowest_density[interp_order]:.3f}"
+            )
             for it, t in enumerate(times):
                 fig, ax = plt.subplots()
                 B = r.GetB(t, merged=True)
@@ -178,6 +212,17 @@ def main():
         ax.set_xlim((0, 250))
         ax.legend()
         fig.savefig("shock_By.png")
+
+        emptied = {
+            order: n
+            for order, n in lowest_density.items()
+            if not n >= LOWEST_DENSITY_OVER_ONE_DI  # also true for NaN
+        }
+        if emptied:
+            raise RuntimeError(
+                f"density behind the shock below {LOWEST_DENSITY_OVER_ONE_DI} or not finite "
+                f"(interp order: lowest density over 1 d_i) {emptied}"
+            )
 
 
 if __name__ == "__main__":

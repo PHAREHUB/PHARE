@@ -765,6 +765,142 @@ using My2dTypes = ::testing::Types<Interpolator<2, 1>, Interpolator<2, 2>, Inter
 INSTANTIATE_TYPED_TEST_SUITE_P(testInterpolator, ACollectionOfParticles_2d, My2dTypes);
 
 
+// ---------------------------------------------------------------------------------------------
+// The ion current Ohm's law reads is the moment-node flux averaged to the E nodes
+// (Ions::computeChargeFluxOnENodes), and the particles gather E with the transpose of that
+// average (#1577): for any E and any particles, sum_p w_p v_p . E(x_p), with E(x_p) from the
+// production gather, equals sum_Enodes Avg(F) . E, with F from the production deposit. That is
+// what makes the work of E on the ions a grid product Ohm's law can cancel, with a current that
+// has the density's shape. Particles fill the domain and the particle ghost layer, so supports
+// reach the ghost nodes; both start-index branches (delta < 0.5 and >= 0.5) are hit in every
+// direction.
+// ---------------------------------------------------------------------------------------------
+template<typename InterpolatorT>
+struct AGatherOfE : public ::testing::Test
+{
+    static constexpr auto dim          = InterpolatorT::dimension;
+    static constexpr auto interp_order = InterpolatorT::interp_order;
+    constexpr static PHARE::SimOpts opts{dim, interp_order};
+
+    using PHARE_TYPES     = PHARE_Types<opts>;
+    using GridLayout_t    = PHARE_TYPES::Hybrid::GridLayout_t;
+    using ParticleArray_t = PHARE_TYPES::Hybrid::ParticleArray_t;
+    using Electromag_t    = PHARE_TYPES::Hybrid::Electromag_t;
+    using Grid_t          = PHARE_TYPES::Hybrid::Grid_t;
+    using Scalar          = HybridQuantity::Scalar;
+
+    static constexpr std::uint32_t nCells = 12;
+    static constexpr int pgw              = GridLayout_t::options.particle_ghost_width;
+
+    GridLayout_t layout{ConstArray<double, dim>(.1), ConstArray<std::uint32_t, dim>(nCells),
+                        ConstArray<double, dim>(0.)};
+    Electromag_t em{"EM"};
+    UsableVecField<dim> B{"EM_B", layout, HybridQuantity::Vector::B};
+    UsableVecField<dim> E{"EM_E", layout, HybridQuantity::Vector::E};
+    UsableVecField<dim> F{"F", layout, HybridQuantity::Vector::V};
+    Grid_t rho{"rho", layout, HybridQuantity::Scalar::rho};
+    ParticleArray_t particles{grow(layout.AMRBox(), pgw + 1)};
+    InterpolatorT interp;
+    std::mt19937_64 rng{12345};
+
+    AGatherOfE()
+    {
+        std::uniform_real_distribution<double> u{-1., 1.};
+        for (std::uint8_t c = 0; c < 3; ++c)
+        {
+            layout.evalOnGhostBox(E[c], [&](auto const&... ijk) { E[c](ijk...) = u(rng); });
+            layout.evalOnGhostBox(B[c], [&](auto const&... ijk) { B[c](ijk...) = u(rng); });
+        }
+        E.set_on(em.E);
+        B.set_on(em.B);
+
+        std::uniform_int_distribution<int> cell{-pgw, int(nCells) - 1 + pgw};
+        std::uniform_real_distribution<double> unit{0., 1.};
+        for (int i = 0; i < 2000; ++i)
+        {
+            auto& part = particles.emplace_back();
+            for (std::size_t d = 0; d < dim; ++d)
+            {
+                part.iCell[d] = cell(rng);
+                part.delta[d] = unit(rng);
+            }
+            part.weight = 0.5 + unit(rng);
+            for (auto& v : part.v)
+                v = u(rng);
+        }
+    }
+
+    double gatheredWork()
+    {
+        double work = 0.;
+        for (auto const& part : particles)
+        {
+            auto const [pE, pB] = interp(part, em, layout);
+            for (std::size_t c = 0; c < 3; ++c)
+                work += part.weight * part.v[c] * pE[c];
+        }
+        return work;
+    }
+
+    // the time loop's deposit, on the moment nodes
+    void deposit()
+    {
+        rho.zero();
+        F.zero();
+        interp(makeIndexRange(particles), rho, F, layout);
+    }
+
+    // F averaged to the node of E component c, as Ions::computeChargeFluxOnENodes does
+    double momentFluxOnE(std::uint8_t const c, MeshIndex<dim> const& i) const
+    {
+        if (c == 0)
+            return GridLayout_t::template project<Scalar::Vx, Scalar::Ex>(F[0], i);
+        if (c == 1)
+            return GridLayout_t::template project<Scalar::Vy, Scalar::Ey>(F[1], i);
+        return GridLayout_t::template project<Scalar::Vz, Scalar::Ez>(F[2], i);
+    }
+
+    // sum over every E node of the ghost box: a dual node j averages the primal nodes j and j+1,
+    // which exist for every j
+    double gridWork() const
+    {
+        double work = 0.;
+        for (std::uint8_t c = 0; c < 3; ++c)
+            layout.evalOnGhostBox(E[c], [&](auto const&... ijk) {
+                work += momentFluxOnE(c, MeshIndex<dim>{ijk...}) * E[c](ijk...);
+            });
+        return work;
+    }
+};
+
+using GatherOfEInterpolators
+    = ::testing::Types<Interpolator<1, 1>, Interpolator<1, 2>, Interpolator<1, 3>,
+                       Interpolator<2, 1>, Interpolator<2, 2>, Interpolator<2, 3>,
+                       Interpolator<3, 1>, Interpolator<3, 2>, Interpolator<3, 3>>;
+TYPED_TEST_SUITE(AGatherOfE, GatherOfEInterpolators);
+
+
+TYPED_TEST(AGatherOfE, ParticlesHitBothStartIndexBranchesInEveryDirection)
+{
+    for (std::size_t d = 0; d < TestFixture::dim; ++d)
+    {
+        auto const below = std::count_if(this->particles.begin(), this->particles.end(),
+                                         [&](auto const& p) { return p.delta[d] < .5; });
+        EXPECT_GT(below, 0);
+        EXPECT_LT(below, static_cast<long>(this->particles.size()));
+    }
+}
+
+
+TYPED_TEST(AGatherOfE, IsTheTransposeOfAveragingTheMomentFluxToTheEnodes)
+{
+    this->deposit();
+    auto const gathered = this->gatheredWork();
+    auto const onGrid   = this->gridWork();
+    EXPECT_NEAR(onGrid, gathered, 1e-13 * std::abs(gathered)) << gathered << " " << onGrid;
+}
+
+
 int main(int argc, char** argv)
 {
     ::testing::InitGoogleTest(&argc, argv);
