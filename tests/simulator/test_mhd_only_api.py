@@ -81,6 +81,34 @@ class MHDOnlyAPITest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mhd_simulation(refined_particle_nbr=nbr)
 
+    def test_poynting_flux_from_ct_defaults_to_false(self):
+        self.assertIs(mhd_simulation().poynting_flux_from_ct, False)
+
+    def test_poynting_flux_from_ct_true_is_kept(self):
+        sim = mhd_simulation(poynting_flux_from_ct=True)
+        self.assertIs(sim.poynting_flux_from_ct, True)
+
+    def test_poynting_flux_from_ct_must_be_bool(self):
+        for value in (1, "true", np.True_):
+            with self.assertRaises(ValueError):
+                mhd_simulation(poynting_flux_from_ct=value)
+
+    def test_poynting_flux_from_ct_rejects_hlld(self):
+        ph.global_vars.sim = None
+        with self.assertRaises(ValueError):
+            ph.Simulation(
+                time_step=0.001,
+                time_step_nbr=1,
+                cells=cells,
+                dl=dl,
+                model_options=["MHDModel"],
+                reconstruction="Constant",
+                limiter="None",
+                riemann="HLLD",
+                mhd_timestepper="TVDRK2",
+                poynting_flux_from_ct=True,
+            )
+
     def test_single_patch_for_LO(self):
         """regression: this used to build a GridLayout with no ghosts_nbr, which an
         MHD-only run cannot derive from its (absent) interp_order"""
@@ -161,6 +189,95 @@ class MHDOnlyThroughTestHelperTest(SimulatorTest):
         self.assertTrue(any("requires the Hall term" in m for m in messages), messages)
         simulator.reset()
         del simulator
+
+
+class PoyntingFluxFromCTRunTest(SimulatorTest):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.simulator = None
+
+    def tearDown(self):
+        if self.simulator is not None:
+            self.simulator.reset()
+        self.simulator = None
+        ph.global_vars.sim = None
+        super().tearDown()
+
+    def deck(self, ndim, time_step_nbr=1, **kwargs):
+        defaults = dict(
+            reconstruction="Linear",
+            limiter="VanLeer",
+            riemann="Rusanov",
+        )
+        defaults.update(kwargs)
+        sim = self.simulation(
+            time_step=0.001,
+            time_step_nbr=time_step_nbr,
+            cells=(cells,) * ndim,
+            dl=(dl,) * ndim,
+            model_options=["MHDModel"],
+            mhd_timestepper="TVDRK2",
+            diag_options={
+                "format": "phareh5",
+                "options": {"dir": "phare_outputs/poynting_ct", "mode": "overwrite"},
+            },
+            **defaults,
+        )
+        L = cells * dl
+
+        def wave(*xyz):
+            return 0.1 * np.sin(2 * np.pi * xyz[0] / L) + 0.0 * sum(xyz)
+
+        def const(value):
+            return lambda *xyz: value + 0.0 * xyz[0]
+
+        ph.MHDModel(
+            density=const(1.0),
+            vx=wave,
+            vy=wave,
+            vz=const(0.0),
+            bx=const(1.0),
+            by=wave,
+            bz=const(0.5),
+            p=const(1.0),
+        )
+        return sim
+
+    def advance_to_end(self, sim, time_step_nbr=1):
+        from pyphare.simulator.simulator import Simulator
+
+        self.simulator = Simulator(sim)
+        self.simulator.run()
+        self.assertAlmostEqual(self.simulator.currentTime(), 0.001 * time_step_nbr)
+        self.simulator.reset()
+        self.simulator = None
+
+    def test_ct_poynting_runs(self):
+        self.advance_to_end(self.deck(1, poynting_flux_from_ct=True))
+
+    def test_ct_poynting_hall_dissipative_runs(self):
+        for poynting_flux_from_ct in (False, True):
+            sim = self.deck(
+                2,
+                time_step_nbr=2,
+                reconstruction="WENOZ",
+                limiter="None",
+                hall=True,
+                eta=1e-3,
+                nu=1e-4,
+                poynting_flux_from_ct=poynting_flux_from_ct,
+            )
+            self.advance_to_end(sim, time_step_nbr=2)
+
+    def test_hlld_ct_rejected_by_cpp(self):
+        from pyphare.simulator.simulator import Simulator
+
+        sim = self.deck(1, reconstruction="Constant", limiter="None", riemann="HLLD")
+        sim.poynting_flux_from_ct = True
+        self.simulator = Simulator(sim)
+        with self.assertRaises(ValueError) as raised:
+            self.simulator.initialize()
+        self.assertIn("poynting_flux_from_ct", str(raised.exception.__cause__))
 
 
 if __name__ == "__main__":

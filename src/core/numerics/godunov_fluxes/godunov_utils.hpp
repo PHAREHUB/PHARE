@@ -91,6 +91,8 @@ struct PerIndex
         P   = Etot;
     }
 
+    void remove_magnetic_energy() { P -= 0.5 * (B.x * B.x + B.y * B.y + B.z * B.z); }
+
     template<typename T>
     PerIndex& operator=(PerIndex<T> const& other)
     {
