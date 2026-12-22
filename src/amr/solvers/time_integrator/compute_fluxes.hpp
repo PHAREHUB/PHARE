@@ -41,6 +41,7 @@ public:
         : fVMethodInfo_{FVMethodInfo_t::FROM(dict["fv_method"])}
         , nonIdealInfo_{NonIdealInfo_t::FROM(dict["fv_method"])}
         , constrainedTransportInfo_{ConstrainedTransportInfo_t::FROM(dict["constrained_transport"])}
+        , approximation_{dict}
         , gamma_{dict["to_primitive"]["heat_capacity_ratio"]}
     {
         // eta/nu are duplicated into both info structs
@@ -55,7 +56,7 @@ public:
                     double const newTime)
     {
         auto& numericalState = approximation_.averageStateToPointValues(
-            model, state, level, newTime, gamma_, nonIdealInfo_.isNonIdeal);
+            model, state, bc, level, newTime, gamma_, nonIdealInfo_.isNonIdeal);
 
         if (nonIdealInfo_.isNonIdeal)
             NonIdealElectricField_t{level, model, nonIdealInfo_,
@@ -71,6 +72,8 @@ public:
 
         bc.fillElectricGhosts(state.E, level, newTime);
     }
+
+    void fillMessengerInfo(auto& info) const { approximation_.fillMessengerInfo(info); }
 
     void registerResources(MHDModel& model)
     {
@@ -91,7 +94,7 @@ private:
     NonIdealInfo_t nonIdealInfo_;
     ConstrainedTransportInfo_t constrainedTransportInfo_;
 
-    PointValueApproximation approximation_{};
+    PointValueApproximation approximation_;
     core::UpwindConstrainedTransportState<VecField> ct_{};
     core::NonIdealElectricFieldState<VecField> non_ideal_electric_state_{nonIdealInfo_.isNonIdeal};
     double gamma_;

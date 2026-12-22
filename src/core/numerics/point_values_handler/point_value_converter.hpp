@@ -2,6 +2,7 @@
 #define PHARE_CORE_NUMERICS_POINT_VALUE_CONVERTER_HPP
 
 #include "core/data/vecfield/vecfield_component.hpp"
+#include "core/numerics/point_values_handler/troubled_cell_detector.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/utilities/point/point.hpp"
 
@@ -19,22 +20,40 @@ class PointValueConverter
     constexpr static auto dimension = GridLayout::dimension;
 
 public:
-    explicit PointValueConverter(GridLayout const& layout)
+    explicit PointValueConverter(GridLayout const& layout,
+                                 ConversionLimiterInfo const& limiter = {})
         : layout_{layout}
+        , limiter_{limiter}
     {
     }
 
+    // With the limiter, pv.troubled must hold the troubled cells, ghosts included: their point
+    // values are the averages, and so are those of B on every face of a troubled cell.
     void toPointValues(auto& pv, auto const& state)
     {
         static constexpr auto toPointValue = PointValueConversionMode::ToPointValue;
         static constexpr auto shrink       = point_value_conversion_shrink;
 
-        auto convert_cell = [&](auto const& src, auto& dst) {
-            Point const amount{ConstArray<std::uint32_t, dimension>(shrink)};
+        auto convert = [&](auto const& src, auto& dst, auto const& amount, auto const& converted,
+                           auto const& isTroubled) {
+            if (limiter_.enabled())
+                layout_.evalOnShrinkedGhostBox(src, amount, [&](auto&... args) mutable {
+                    MeshIndex<dimension> const index{args...};
+                    dst(index) = isTroubled(index) ? src(index) : converted(index);
+                });
+            else
+                layout_.evalOnShrinkedGhostBox(src, amount, [&](auto&... args) mutable {
+                    dst(args...) = converted({args...});
+                });
+        };
 
-            layout_.evalOnShrinkedGhostBox(src, amount, [&](auto&... args) mutable {
-                dst(args...) = getCellCentered<toPointValue>(src, {args...});
-            });
+        auto convert_cell = [&](auto const& src, auto& dst) {
+            convert(
+                src, dst, Point{ConstArray<std::uint32_t, dimension>(shrink)},
+                [&](MeshIndex<dimension> const& index) {
+                    return getCellCentered<toPointValue>(src, index);
+                },
+                [&](MeshIndex<dimension> const& index) { return pv.troubled(index) > 0.; });
         };
 
         convert_cell(state.rho, pv.rho);
@@ -48,9 +67,14 @@ public:
             for (std::size_t i = 0; i < dimension; ++i)
                 amount[i] = (i == static_cast<std::size_t>(dir_tag)) ? 0u : shrink;
 
-            layout_.evalOnShrinkedGhostBox(src, amount, [&](auto&... args) mutable {
-                dst(args...) = getFaceCentered<dir_tag, toPointValue>(src, {args...});
-            });
+            convert(
+                src, dst, amount,
+                [&](MeshIndex<dimension> const& index) {
+                    return getFaceCentered<dir_tag, toPointValue>(src, index);
+                },
+                [&](MeshIndex<dimension> const& index) {
+                    return isFaceOfTroubledCell_<dir_tag>(pv.troubled, index);
+                });
         };
 
         convert_face.template operator()<Direction::X>(state.B(core::Component::X),
@@ -114,6 +138,25 @@ public:
     }
 
 private:
+    // Whether one of the two cells sharing the face is troubled. A component with no normal
+    // direction in this dimension (Bz in 2D, By and Bz in 1D) is cell-centred: its own cell. The
+    // outermost faces of the ghost box have a single cell in it.
+    template<auto direction>
+    static bool isFaceOfTroubledCell_(auto const& troubled, MeshIndex<dimension> const& face)
+    {
+        constexpr auto normal = static_cast<std::size_t>(direction);
+
+        if constexpr (normal >= dimension)
+            return troubled(face) > 0.;
+        else
+        {
+            auto before = face;
+            --before[normal];
+            return (face[normal] > 0 && troubled(before) > 0.)
+                   || (face[normal] < troubled.shape()[normal] && troubled(face) > 0.);
+        }
+    }
+
     template<PointValueConversionMode mode, typename Field>
     auto getCellCentered(Field const& f, MeshIndex<dimension> index) const
     {
@@ -147,6 +190,7 @@ private:
     }
 
     GridLayout layout_;
+    ConversionLimiterInfo limiter_;
 };
 } // namespace PHARE::core
 
