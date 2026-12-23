@@ -139,6 +139,14 @@ class MHDInitializationTest(InitializationTest):
         if qty in ["e", "b", "eb"]:
             return eb_hier
 
+        if qty == "mhd":
+            mhd_hier = None
+            for quantity in ["rho", "V", "P"]:
+                mhd_hier = hierarchy_from(
+                    h5_filename=diag_outputs + f"/mhd_{quantity}.h5", hier=mhd_hier
+                )
+            return mhd_hier
+
         if qty == "moments" or qty == "fields":
             mom_hier = hierarchy_from(
                 h5_filename=diag_outputs + "/ions_charge_density.h5", hier=eb_hier
@@ -147,3 +155,70 @@ class MHDInitializationTest(InitializationTest):
                 h5_filename=diag_outputs + "/ions_bulkVelocity.h5", hier=mom_hier
             )
             return mom_hier
+
+    def _test_primitives_are_as_provided_by_user(self, dim, **kwargs):
+        """rho, V and P dumped at t=0 are the user's profiles at the cell centres.
+
+        The init samples rho, rho*V, B and Etot (composed from the user's profiles) at their
+        own nodes, so rho and V = (rho*V)/rho come back to round-off. P is computed from Etot
+        with B projected from its faces to the cell centre, a second-order average: P differs
+        from the user's p by (gamma - 1)/2 * (|B|^2 - |B projected|^2), which is the tolerance.
+        """
+        hier = self.getHierarchy(
+            dim,
+            None,
+            qty="mhd",
+            diag_outputs=f"test_primitives/{dim}/{self.ddt_test_id()}",
+            **kwargs,
+        )
+
+        sim = ph.global_vars.sim
+        model = sim.model.model_dict
+        dl = np.asarray(sim.dl)
+
+        def projected_b2(*xyz):
+            # each component along its primal direction (if that direction is resolved) is the
+            # mean of its two faces around the cell centre
+            b2 = 0.0
+            for d, component in enumerate(["bx", "by", "bz"]):
+                b = model[component]
+                if d < dim:
+                    lo, hi = list(xyz), list(xyz)
+                    lo[d] = xyz[d] - 0.5 * dl[d]
+                    hi[d] = xyz[d] + 0.5 * dl[d]
+                    b2 = b2 + (0.5 * (b(*lo) + b(*hi))) ** 2
+                else:
+                    b2 = b2 + b(*xyz) ** 2
+            return b2
+
+        def exact_b2(*xyz):
+            return sum(model[c](*xyz) ** 2 for c in ["bx", "by", "bz"])
+
+        def on(pd, fn):
+            interior = tuple(slice(g, -g) if g else slice(None) for g in pd.ghosts_nbr)
+            mesh = [m[interior] for m in pd.meshgrid()]
+            xyz = [m.flatten() for m in mesh]
+            expected = np.broadcast_to(fn(*xyz), xyz[0].shape).reshape(mesh[0].shape)
+            return pd.dataset[:][interior], expected
+
+        projection_error = 0.0
+        max_p_error = 0.0
+        for patch in hier.level(0).patches:
+            pds = patch.patch_datas
+            computed, expected = on(pds["mhdRho"], model["density"])
+            phut.assert_fp_any_all_close(computed, expected, atol=1e-14)
+            for c in ["x", "y", "z"]:
+                computed, expected = on(pds[f"mhdV{c}"], model[f"v{c}"])
+                phut.assert_fp_any_all_close(computed, expected, atol=1e-14)
+
+            computed, expected = on(pds["mhdP"], model["p"])
+            _, b2 = on(pds["mhdP"], exact_b2)
+            _, b2_projected = on(pds["mhdP"], projected_b2)
+            projection_error = max(
+                projection_error,
+                np.max(0.5 * (sim.gamma - 1.0) * np.abs(b2 - b2_projected)),
+            )
+            max_p_error = max(max_p_error, np.max(np.abs(computed - expected)))
+            p_atol = phut.any_fp_tol(computed, expected, atol=1e-13)["atol"]
+
+        self.assertLessEqual(max_p_error, projection_error + p_atol)

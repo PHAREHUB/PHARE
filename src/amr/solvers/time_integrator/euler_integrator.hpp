@@ -10,7 +10,7 @@ namespace PHARE::solver
 {
 
 
-template<typename FVMethodStrategy, typename MHDModel,
+template<typename FVMethodStrategy, typename MHDModel, typename PointValueApproximation,
          typename MessengerT = amr::MHDMessenger<MHDModel>>
 class EulerIntegrator : public BaseMHDTimestepper<MHDModel, MessengerT>
 {
@@ -29,7 +29,8 @@ public:
     {
         this->resetButcherFluxes_(model, level);
 
-        euler_(model, state, state, fluxes, bc, level, currentTime, newTime);
+        euler_(model, state, state, fluxes, bc, level, currentTime, newTime,
+               core::RKStageContext::endOfStep(newTime));
 
         this->accumulateButcherFluxes_(model, state.E, fluxes, level);
     }
@@ -50,7 +51,7 @@ public:
     using Super::exposeFluxes;
 
 private:
-    Euler<FVMethodStrategy, MHDModel> euler_;
+    Euler<FVMethodStrategy, MHDModel, PointValueApproximation> euler_;
 };
 
 

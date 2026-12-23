@@ -31,33 +31,42 @@
 3,3,6
 3,3,12
 3,3,27
-# --- MHD-only builds (dim,reconstruction,limiter,riemann) ---
+# --- MHD-only builds (dim,order,reconstruction,limiter,riemann) ---
 # hall is a runtime option: each line serves Hall and non-Hall runs
 # --- one line per single-run functional test ---
-# mhd_harris, mhd_harris_3d (Hall), hall_null_mode
-# amr_convergence alfven2d (ideal) and whistler2d (Hall)
-2,WENOZ,None,Rusanov
-3,WENOZ,None,Rusanov
+# mhd_harris_with_boundaries, hall_null_mode, amr_convergence alfven2d (ideal) and whistler2d
+# (Hall), O2 half
+2,O2,WENOZ,None,Rusanov
+# mhd_harris_3d (Hall)
+3,O2,WENOZ,None,Rusanov
+# O4 with WENOZ in every dimension: uniform advance profile checks, amr_convergence O4 checks,
+# mhd_harris_periodic and the Hall compute-flux gtest (3D)
+1,O4,WENOZ,None,Rusanov
+2,O4,WENOZ,None,Rusanov
+3,O4,WENOZ,None,Rusanov
 # mhd_alfven2d, mhd_rotor, mhd_orszagtang (ideal), hall_null_mode (Linear)
-2,Linear,VanLeer,Rusanov
+2,O2,Linear,VanLeer,Rusanov
 # mhd_shock (also covers 1D convergence @ Linear), mhd_dispersion whistler1d (Hall)
-1,Linear,VanLeer,Rusanov
+1,O2,Linear,VanLeer,Rusanov
 # mhd_orszagtang_3d (also covers 3D convergence @ Linear)
-3,Linear,VanLeer,Rusanov
+3,O2,Linear,VanLeer,Rusanov
 # --- mhd_convergence (1D): remaining reconstructions ---
-1,Constant,None,Rusanov
-1,WENO3,None,Rusanov
-1,WENOZ,None,Rusanov
-1,MP5,None,Rusanov
-# --- mhd_multidimensional_convergence (3D): remaining order-2 reconstructions ---
-3,WENO3,None,Rusanov
-3,MP5,None,Rusanov
+1,O2,Constant,None,Rusanov
+1,O2,WENO3,None,Rusanov
+1,O2,WENOZ,None,Rusanov
+1,O2,MP5,None,Rusanov
+1,O4,MP5,None,Rusanov
+# --- mhd_multidimensional_convergence (3D): remaining reconstructions ---
+3,O2,WENO3,None,Rusanov
+3,O2,MP5,None,Rusanov
+# the fourth-order half of the same sweep -- only WENOZ and MP5 carry an O4 branch
+3,O4,MP5,None,Rusanov
 # (no semicolons in comments -- CMake file(STRINGS) splits lines on them)
 # --- coverage-only: gaps not hit by any test ---
-1,Linear,MinMod,Rusanov
-1,Constant,None,HLL
-1,Constant,None,HLLD
-# --- coupled build (dim,interp,nbRefinedPart,reconstruction,limiter,riemann) ---
+1,O2,Linear,MinMod,Rusanov
+1,O2,Constant,None,HLL
+1,O2,Constant,None,HLLD
+# --- coupled build (dim,interp,nbRefinedPart,order,reconstruction,limiter,riemann) ---
 # proven by a one-timestep gate: mhd_harris/harris.py's config with interp_order/
-# refined_particle_nbr forced explicit (its own default is 4-field MHD-only)
-2,1,4,WENOZ,None,Rusanov
+# refined_particle_nbr forced explicit (its own default is 5-field MHD-only)
+2,1,4,O2,WENOZ,None,Rusanov

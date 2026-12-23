@@ -255,8 +255,8 @@ Extra terms
 Which combinations exist
 ------------------------
 
-``reconstruction``, ``limiter``, ``riemann`` and the dimension are fixed when PHARE is
-compiled: each combination is a separate compiled module. ``hall``, ``eta``, ``nu`` and the
+``mhd_order``, ``reconstruction``, ``limiter``, ``riemann`` and the dimension are fixed when
+PHARE is compiled: each combination is a separate compiled module. ``hall``, ``eta``, ``nu`` and the
 integrator are chosen at run time: every module runs with or without the Hall term. The
 list built by default is in :src:`res/sim/all.txt`; among others it contains, in 1D, 2D and 3D,
 ``Linear`` + ``VanLeer`` + ``Rusanov`` and ``WENOZ`` + ``None`` + ``Rusanov``. ``HLL`` and
@@ -265,9 +265,9 @@ list built by default is in :src:`res/sim/all.txt`; among others it contains, in
 If you ask for a combination that was not built, the run stops at start-up with a
 message like::
 
-   No module named 'pybindlibs.cpp_2_MP5_None_HLLD'.
+   No module named 'pybindlibs.cpp_2_O2_MP5_None_HLLD'.
    This run needs the build permutation
-       2,MP5,None,HLLD
+       2,O2,MP5,None,HLLD
    Add it to a res/sim permutation file (res/sim/all.txt) and rebuild.
 
 followed by the list of combinations that are built. Add the printed line to the file
