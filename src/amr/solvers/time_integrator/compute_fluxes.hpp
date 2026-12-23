@@ -12,14 +12,11 @@
 
 namespace PHARE::solver
 {
-template<typename FVMethodStrategy, typename MHDModel>
+template<typename FVMethodStrategy, typename MHDModel, typename PointValueApproximation>
 class ComputeFluxes
 {
-    using level_t = MHDModel::level_t;
-    // using Layout        = MHDModel::gridlayout_type;
+    using level_t       = MHDModel::level_t;
     using Dispatchers_t = Dispatchers<MHDModel>;
-
-    using Ampere_t = Dispatchers_t::Ampere_t;
 
     using FVMethod_t     = Dispatchers_t::template FVMethod_t<FVMethodStrategy>;
     using FVMethodInfo_t = FVMethod_t::info_type;
@@ -33,60 +30,61 @@ class ComputeFluxes
     using NonIdealElectricField_t = Dispatchers_t::NonIdealElectricField_t;
     using NonIdealInfo_t          = NonIdealElectricField_t::info_type;
 
-    using ToPrimitiveConverter_t    = Dispatchers_t::ToPrimitiveConverter_t;
-    using ToConservativeConverter_t = Dispatchers_t::ToConservativeConverter_t;
+    // from point values, CT and the flux averaging read the non-ideal EMF beyond the cell box
+    constexpr static bool pointValues = Rec<typename MHDModel::gridlayout_type>::pointValues;
 
-    using VecField    = MHDModel::vecfield_type;
-    using Equations_t = FVMethod_t::Equations_t;
+    using VecField = MHDModel::vecfield_type;
 
 
 public:
-    ComputeFluxes(PHARE::initializer::PHAREDict const& dict)
+    explicit ComputeFluxes(PHARE::initializer::PHAREDict const& dict)
         : fVMethodInfo_{FVMethodInfo_t::FROM(dict["fv_method"])}
         , nonIdealInfo_{NonIdealInfo_t::FROM(dict["fv_method"])}
         , constrainedTransportInfo_{ConstrainedTransportInfo_t::FROM(dict["constrained_transport"])}
-        , to_primitive_gamma_{dict["to_primitive"]["heat_capacity_ratio"]}
-        , to_conservative_gamma_{dict["to_conservative"]["heat_capacity_ratio"]}
+        , approximation_{dict}
+        , gamma_{dict["to_primitive"]["heat_capacity_ratio"]}
     {
         // eta/nu are duplicated into both info structs
         assert(nonIdealInfo_.eta == constrainedTransportInfo_.eta
                && nonIdealInfo_.nu == constrainedTransportInfo_.nu);
     }
 
+    // The flux pipeline runs on the approximation's point values: the state itself at second
+    // order, a separate point-value state at fourth order, whose fluxes and EMF are then turned
+    // back into face and edge averages.
     void operator()(MHDModel& model, auto& state, auto& fluxes, auto& bc, level_t& level,
                     double const newTime)
     {
-        ToPrimitiveConverter_t{level, model}(state, to_primitive_gamma_);
-        TimeSetter{level, model, newTime}(state.rho, state.rhoV, state.Etot, state.V, state.P);
+        auto& numericalState = approximation_.averageStateToPointValues(
+            model, state, bc, level, newTime, gamma_, nonIdealInfo_.isNonIdeal);
 
         if (nonIdealInfo_.isNonIdeal)
-        {
-            Ampere_t{level, model}(state.B, state.J);
-            TimeSetter{level, model, newTime}(state.B, state.J);
-            NonIdealElectricField_t{level, model, nonIdealInfo_}(non_ideal_electric_state_, state);
-        }
+            NonIdealElectricField_t{level, model, nonIdealInfo_,
+                                    pointValues}(non_ideal_electric_state_, numericalState);
 
-        FVMethod_t{level, model, fVMethodInfo_}(ct_, non_ideal_electric_state_, state, fluxes);
-        TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.J);
+        FVMethod_t{level, model, fVMethodInfo_}(ct_, non_ideal_electric_state_, numericalState,
+                                                fluxes);
 
-        // unecessary if we decide to store both primitive and conservative variables
-        ToConservativeConverter_t{level, model}(state, to_conservative_gamma_);
-        TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.rhoV, state.Etot);
+        ConstrainedTransport_t{level, model, constrainedTransportInfo_}(
+            ct_, non_ideal_electric_state_, numericalState, state.E);
 
-        ConstrainedTransport_t{level, model,
-                               constrainedTransportInfo_}(ct_, non_ideal_electric_state_, state);
+        approximation_.pointValueFluxesToAverages(model, fluxes, state.E, level, newTime);
 
         bc.fillElectricGhosts(state.E, level, newTime);
     }
 
+    void fillMessengerInfo(auto& info) const { approximation_.fillMessengerInfo(info); }
+
     void registerResources(MHDModel& model)
     {
+        model.resourcesManager->registerResources(approximation_);
         model.resourcesManager->registerResources(ct_);
         model.resourcesManager->registerResources(non_ideal_electric_state_);
     }
 
     void allocate(MHDModel& model, auto& patch, double const allocateTime) const
     {
+        model.resourcesManager->allocate(approximation_, patch, allocateTime);
         model.resourcesManager->allocate(ct_, patch, allocateTime);
         model.resourcesManager->allocate(non_ideal_electric_state_, patch, allocateTime);
     }
@@ -96,10 +94,10 @@ private:
     NonIdealInfo_t nonIdealInfo_;
     ConstrainedTransportInfo_t constrainedTransportInfo_;
 
+    PointValueApproximation approximation_;
     core::UpwindConstrainedTransportState<VecField> ct_{};
     core::NonIdealElectricFieldState<VecField> non_ideal_electric_state_{nonIdealInfo_.isNonIdeal};
-    double to_primitive_gamma_;
-    double to_conservative_gamma_;
+    double gamma_;
 };
 } // namespace PHARE::solver
 

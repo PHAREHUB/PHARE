@@ -7,11 +7,11 @@
 
 namespace PHARE::solver
 {
-template<typename FVMethodStrategy, typename MHDModel>
+template<typename FVMethodStrategy, typename MHDModel, typename PointValueApproximation>
 class Euler
 {
-    using level_t                  = MHDModel::level_t;
-    using ComputeFluxes_t          = ComputeFluxes<FVMethodStrategy, MHDModel>;
+    using level_t         = typename MHDModel::level_t;
+    using ComputeFluxes_t = ComputeFluxes<FVMethodStrategy, MHDModel, PointValueApproximation>;
     using EulerUsingComputedFlux_t = EulerUsingComputedFlux<MHDModel>;
 
 public:
@@ -22,15 +22,18 @@ public:
 
     void operator()(MHDModel& model, auto& state, auto& statenew, auto& fluxes, auto& bc,
                     level_t& level, double const currentTime, double const newTime,
-                    double dt = std::nan(""))
+                    core::RKStageContext const& context, double dt = std::nan(""))
     {
         if (std::isnan(dt))
             dt = newTime - currentTime;
 
         compute_fluxes_(model, state, fluxes, bc, level, newTime);
 
-        euler_using_computed_flux_(model, state, statenew, state.E, fluxes, bc, level, newTime, dt);
+        euler_using_computed_flux_(model, state, statenew, state.E, fluxes, bc, level, newTime,
+                                   context, dt);
     }
+
+    void fillMessengerInfo(auto& info) const { compute_fluxes_.fillMessengerInfo(info); }
 
     void registerResources(MHDModel& model) { compute_fluxes_.registerResources(model); }
 

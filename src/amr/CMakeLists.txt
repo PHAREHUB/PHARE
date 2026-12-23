@@ -22,6 +22,9 @@ set( SOURCES_INC
      data/field/refine/field_refine_operator.hpp
      data/field/refine/field_refiner_kernel.hpp
      data/field/refine/composite_field_refiner.hpp
+     data/field/refine/sweep_field_refiner.hpp
+     data/field/refine/total_energy_refiner.hpp
+     data/field/refine/total_energy_refine_operator.hpp
      data/field/refine/coarse_cell_round_out.hpp
      data/field/refine/magnetic_composite_refiner.hpp
      data/field/refine/field_refine_patch_strategy.hpp
@@ -46,6 +49,9 @@ set( SOURCES_INC
      messengers/hybrid_hybrid_messenger_strategy.hpp
      messengers/mhd_hybrid_messenger_strategy.hpp
      messengers/mhd_messenger.hpp
+     messengers/mhd_temporal_transfer.hpp
+     messengers/mc2011_temporal_transfer.hpp
+     messengers/mhd_messenger_fwd.hpp
      messengers/messenger_factory.hpp
      messengers/messenger_info.hpp
      messengers/hybrid_messenger_info.hpp
