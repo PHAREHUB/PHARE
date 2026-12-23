@@ -50,20 +50,27 @@ constexpr std::uint32_t nbrGhostsFromInterpOrder()
  *
  * Ghost cells are needed for:
  * - Reconstruction stencil width
+ * - At fourth order, three more layers: point-value conversion (1) and two for the current
+ *   (AmperePV), which the point-value fluxes and EMF read beyond the domain. The edge averaging
+ *   of the EMF needs none: it averages each component along its own edge direction only, and CT
+ *   evaluates the EMF one layer further along that axis alone
  * - Rounded to even so the ghost box stays a whole-coarse-cell union (lower even / upper odd) at
  *   refinement ratio 2 — the invariant the magnetic touch-up's fill-box round-out clips
  *   against (see coarse_cell_round_out.hpp and
  *   MagneticRefinePatchStrategy::reconstructionRegion)
  *
- * There is no layer for J: ampere computes it on the ghost box shrinked by one, and only the
- * non-ideal electric field reads it, on the domain edges: resistivity at the edge, Hall and the
- * hyper-resistive Laplacian one cell away. The flux contributions project that field to the face,
- * so they stay within the domain. See NonIdealElectricField and Godunov::transverse_on_face_.
+ * At second order there is no layer for J: ampere computes it on the ghost box shrinked by one,
+ * and only the non-ideal electric field reads it, on the domain edges: resistivity at the edge,
+ * Hall and the hyper-resistive Laplacian one cell away. The flux contributions project that field
+ * to the face, so they stay within the domain. See NonIdealElectricField and
+ * Godunov::transverse_on_face_.
  */
-template<std::uint32_t reconstruction_nghosts>
+template<std::uint32_t reconstruction_nghosts, std::uint32_t mhd_order = 2>
 constexpr std::uint32_t nbrGhostsFromReconstruction()
 {
-    return roundUpToEven(reconstruction_nghosts);
+    static_assert(mhd_order == 2 || mhd_order == 4);
+    constexpr std::uint32_t extra = mhd_order == 4 ? 3 : 0;
+    return roundUpToEven(reconstruction_nghosts + extra);
 }
 
 
