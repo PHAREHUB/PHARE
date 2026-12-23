@@ -13,7 +13,7 @@ def _simulator_id_parts(sim):
         parts += [str(sim.interp_order), str(sim.refined_particle_nbr)]
 
     if sim.mhd_timestepper:
-        parts += [sim.reconstruction, sim.limiter, sim.riemann]
+        parts += [f"O{sim.mhd_order}", sim.reconstruction, sim.limiter, sim.riemann]
 
     return parts
 

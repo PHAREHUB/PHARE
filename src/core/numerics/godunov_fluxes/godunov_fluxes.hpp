@@ -55,9 +55,12 @@ struct GodunovInfo
 {
     double const gamma;
 
+    bool const hall;
+
     GodunovInfo static FROM(initializer::PHAREDict const& dict)
     {
-        return {dict["heat_capacity_ratio"].template to<double>()};
+        return {dict["heat_capacity_ratio"].template to<double>(),
+                cppdict::get_value(dict, "hall", false)};
     }
 };
 
@@ -71,6 +74,7 @@ class Godunov
     using RiemannSolver_t           = RiemannSolver;
     constexpr static auto dimension = GridLayout::dimension;
     using Scalar                    = GridLayout::Scalar;
+    constexpr static std::size_t projectionOrder = Reconstructor_t::pointValues ? 4 : 2;
 
 public:
     using Info_t      = GodunovInfo;
@@ -82,10 +86,14 @@ public:
     static_assert(GridLayout::options.field_ghost_width >= Reconstruction_t::nghosts,
                   "MHD ghost width too small for the reconstruction stencil");
 
+    // Fourth-order Hall runs damp the dispersive branch with the upwind whistler speed in the
+    // wave fan: they accept no hyper-resistivity, a second-order term. Its dissipation scales
+    // with the interface jump, so it follows the scheme's order. Second order keeps
+    // hyper-resistivity as the Hall damping and runs without the fan.
     explicit Godunov(GodunovInfo const& info, GridLayout const& layout)
         : layout_{layout}
         , equations_{info.gamma}
-        , riemann_{info.gamma}
+        , riemann_{info.gamma, info.hall && Reconstructor_t::pointValues}
     {
     }
 
@@ -112,21 +120,30 @@ public:
                     });
 
                     fluxes.template get_dir<direction>({indices...})
-                        = riemann_.template solve<direction>(uL, uR, fL, fR);
+                        = riemann_.template solve<direction>(uL, uR, fL, fR,
+                                                             layout_.inverseMeshSize(direction));
 
                     ct_state.template save<direction>(riemann_.vt, riemann_.uct_coefs,
                                                       {indices...});
                 });
 
             if (non_ideal_electric_state.active())
-                layout_.evalOnBox(fluxes.template expose_centering<direction>(),
-                                  [&](auto&... indices) {
-                                      auto F = fluxes.template get_dir<direction>({indices...});
-                                      auto const [Et, Bt] = transverse_on_face_<direction>(
-                                          non_ideal_electric_state.E(), state.B, {indices...});
-                                      equations_.template non_ideal_contributions<direction>(
-                                          Et, Bt, F.B, F.Etot());
-                                  });
+            {
+                auto const nonIdeal = [&](auto&... indices) {
+                    auto F              = fluxes.template get_dir<direction>({indices...});
+                    auto const [Et, Bt] = transverse_on_face_<direction>(
+                        non_ideal_electric_state.E(), state.B, {indices...});
+                    equations_.template non_ideal_contributions<direction>(Et, Bt, F.B, F.Etot());
+                };
+
+                // point-value fluxes are averaged over their face afterwards, which reads one
+                // more face on each transverse side
+                if constexpr (Reconstructor_t::pointValues)
+                    layout_.evalOnBiggerBox(fluxes.template expose_centering<direction>(),
+                                            getGrow<direction, dimension>(1), nonIdeal);
+                else
+                    layout_.evalOnBox(fluxes.template expose_centering<direction>(), nonIdeal);
+            }
         });
     }
 
@@ -146,27 +163,35 @@ private:
         if constexpr (direction == Direction::X)
             return std::make_pair(
                 PerIndexVector<double>{
-                    nan, GridLayout::template project<Scalar::Ey, Scalar::Bx>(Ey, idx),
-                    GridLayout::template project<Scalar::Ez, Scalar::Bx>(Ez, idx)},
+                    nan,
+                    GridLayout::template project<Scalar::Ey, Scalar::Bx, projectionOrder>(Ey, idx),
+                    GridLayout::template project<Scalar::Ez, Scalar::Bx, projectionOrder>(Ez, idx)},
                 PerIndexVector<double>{
-                    nan, GridLayout::template project<Scalar::By, Scalar::Bx>(By, idx),
-                    GridLayout::template project<Scalar::Bz, Scalar::Bx>(Bz, idx)});
+                    nan,
+                    GridLayout::template project<Scalar::By, Scalar::Bx, projectionOrder>(By, idx),
+                    GridLayout::template project<Scalar::Bz, Scalar::Bx, projectionOrder>(Bz,
+                                                                                          idx)});
         else if constexpr (direction == Direction::Y)
             return std::make_pair(
                 PerIndexVector<double>{
-                    GridLayout::template project<Scalar::Ex, Scalar::By>(Ex, idx), nan,
-                    GridLayout::template project<Scalar::Ez, Scalar::By>(Ez, idx)},
+                    GridLayout::template project<Scalar::Ex, Scalar::By, projectionOrder>(Ex, idx),
+                    nan,
+                    GridLayout::template project<Scalar::Ez, Scalar::By, projectionOrder>(Ez, idx)},
                 PerIndexVector<double>{
-                    GridLayout::template project<Scalar::Bx, Scalar::By>(Bx, idx), nan,
-                    GridLayout::template project<Scalar::Bz, Scalar::By>(Bz, idx)});
+                    GridLayout::template project<Scalar::Bx, Scalar::By, projectionOrder>(Bx, idx),
+                    nan,
+                    GridLayout::template project<Scalar::Bz, Scalar::By, projectionOrder>(Bz,
+                                                                                          idx)});
         else
             return std::make_pair(
                 PerIndexVector<double>{
-                    GridLayout::template project<Scalar::Ex, Scalar::Bz>(Ex, idx),
-                    GridLayout::template project<Scalar::Ey, Scalar::Bz>(Ey, idx), nan},
+                    GridLayout::template project<Scalar::Ex, Scalar::Bz, projectionOrder>(Ex, idx),
+                    GridLayout::template project<Scalar::Ey, Scalar::Bz, projectionOrder>(Ey, idx),
+                    nan},
                 PerIndexVector<double>{
-                    GridLayout::template project<Scalar::Bx, Scalar::Bz>(Bx, idx),
-                    GridLayout::template project<Scalar::By, Scalar::Bz>(By, idx), nan});
+                    GridLayout::template project<Scalar::Bx, Scalar::Bz, projectionOrder>(Bx, idx),
+                    GridLayout::template project<Scalar::By, Scalar::Bz, projectionOrder>(By, idx),
+                    nan});
     }
 
     GridLayout layout_;
