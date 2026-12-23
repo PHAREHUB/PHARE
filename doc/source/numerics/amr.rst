@@ -54,7 +54,7 @@ Recursive time integration
 
 The hybrid equations carry whistler waves, whose stable time step scales like
 :math:`\Delta x^2`. A level twice finer therefore uses a time step four times
-smaller, and takes 4 sub-steps for each step of the level below with a fixed time step, the only one in hybrid. With an adaptive step (MHD only) each finer level takes as many equal sub-steps as its own stable step requires (:doc:`/dev/subcycling`).
+smaller, and takes 4 sub-steps for each step of the level below with a fixed time step, the only one in hybrid. MHD without Hall has no whistler: 2 sub-steps are enough. With an adaptive step (MHD only) each finer level takes as many equal sub-steps as its own stable step requires (:doc:`/dev/subcycling`).
 
 Levels are advanced coarsest first, recursively: a level makes one step, then
 every finer level makes its sub-steps to reach the same time, then the levels

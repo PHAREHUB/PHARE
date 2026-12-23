@@ -21,6 +21,7 @@
 #include "amr/tagging/tag_cells.hpp"
 #include "amr/utilities/scoped_cell_variable.hpp"
 
+#include <SAMRAI/algs/TimeRefinementLevelStrategy.h>
 #include <SAMRAI/hier/BoxContainer.h>
 #include <SAMRAI/hier/PatchHierarchy.h>
 #include <SAMRAI/hier/PatchLevel.h>
@@ -97,10 +98,12 @@ class RegridCadenceGridding : public SAMRAI::mesh::GriddingAlgorithmStrategy
 public:
     RegridCadenceGridding(std::shared_ptr<SAMRAI::mesh::GriddingAlgorithm> gridding,
                           std::shared_ptr<SAMRAI::hier::PatchHierarchy> hierarchy,
-                          SAMRAI::mesh::StandardTagAndInitStrategy* tagger, int tagBuffer)
+                          SAMRAI::mesh::StandardTagAndInitStrategy* tagger,
+                          SAMRAI::algs::TimeRefinementLevelStrategy* levelStrategy, int tagBuffer)
         : gridding_{gridding}
         , hierarchy_{hierarchy}
         , tagger_{tagger}
+        , levelStrategy_{levelStrategy}
         , tagBuffer_{tagBuffer}
         , freshRatio_(hierarchy->getMaxNumberOfLevels())
         , finerRebuiltSinceProbe_(hierarchy->getMaxNumberOfLevels(), 1)
@@ -305,19 +308,14 @@ private:
         return cells;
     }
 
-    // substeps of level ilvl per level-0 step, with the ratio the integrator's getMaxFinerLevelDt
-    // uses: dt_finer = dt_coarser / r^2 (whistler waves, dt ~ dx^2) for every model, MHD without
-    // Hall included (#1274). Exact in constant time stepping; in adaptive time stepping SAMRAI
-    // applies that ratio only when it creates a level, then each level takes its own stable dt,
-    // so this is an estimate (an ideal MHD level may take fewer substeps)
+    // substeps of level ilvl per level-0 step, from the integrator's getMaxFinerLevelDt. Exact in
+    // constant time stepping; in adaptive time stepping SAMRAI applies that ratio only when it
+    // creates a level, then each level takes its own stable dt, so this is an estimate
     NO_DISCARD double substeps_(int const ilvl) const
     {
         double s = 1;
         for (int i = 1; i <= ilvl; ++i)
-        {
-            auto const r = hierarchy_->getRatioToCoarserLevel(i)[0];
-            s *= r * r;
-        }
+            s /= levelStrategy_->getMaxFinerLevelDt(i, 1., hierarchy_->getRatioToCoarserLevel(i));
         return s;
     }
 
@@ -589,6 +587,7 @@ private:
     std::shared_ptr<SAMRAI::mesh::GriddingAlgorithm> gridding_;
     std::shared_ptr<SAMRAI::hier::PatchHierarchy> hierarchy_;
     SAMRAI::mesh::StandardTagAndInitStrategy* tagger_;
+    SAMRAI::algs::TimeRefinementLevelStrategy* levelStrategy_; // gives the dt ratio between levels
     int const tagBuffer_;
     std::vector<std::optional<double>> freshRatio_; // see setFreshRatio_
     std::vector<char> finerRebuiltSinceProbe_;      // level ilvl+1 rebuilt since ilvl's last probe

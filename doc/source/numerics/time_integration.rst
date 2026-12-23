@@ -67,7 +67,10 @@ Time steps on refined levels
 A refined level has cells half as large (refinement ratio 2). With a fixed time step PHARE
 divides the time step by the *square* of the ratio, so each finer level takes four steps for
 one step of the level above (:src:`src/amr/multiphysics_integrator.hpp#L524-L531`).
-The reason is the whistler limit above, :math:`\Delta t \propto \Delta x^2`. With an
+The reason is the whistler limit above, :math:`\Delta t \propto \Delta x^2`. MHD without Hall
+(``hall=False``) has no whistler: PHARE divides by the ratio, two steps. The resistivity is not
+considered: :math:`\eta \Delta t / \Delta x^2` then doubles at each finer level, so a large ``eta``
+can limit the fixed time step on the finest level; the adaptive one accounts for it. With an
 adaptive time step each finer level splits the step of the level above into equal
 sub-steps no longer than its own stable step: about two in ideal MHD (limit
 :math:`\propto \Delta x`), up to four with Hall. How the levels are stepped and kept in sync

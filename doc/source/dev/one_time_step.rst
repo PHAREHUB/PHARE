@@ -90,7 +90,8 @@ level-2 steps.
 * With a fixed time step, the only one in hybrid, a level twice finer takes 4
   sub-steps: ``getMaxFinerLevelDt`` asks for
   :math:`\Delta t / \text{ratio}^2` (:src:`src/amr/multiphysics_integrator.hpp#L524-L531`,
-  ratio fixed at 2, :src:`src/amr/amr_constants.hpp#L9`). With an adaptive
+  ratio fixed at 2, :src:`src/amr/amr_constants.hpp#L9`), or
+  :math:`\Delta t / \text{ratio}`, 2 sub-steps, in MHD without Hall. With an adaptive
   time step (MHD) each finer level sizes its sub-steps from its own stable
   step: see :doc:`/dev/subcycling`.
 * So when a fine level steps, its coarser level is **already at its new

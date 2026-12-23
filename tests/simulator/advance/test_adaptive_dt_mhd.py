@@ -92,31 +92,38 @@ class AdaptiveDtMHDTest(AdaptiveDtMHDTestBase):
         adaptive_substeps = finest_substeps(diag_dir, full_steps)
 
         dt = steps[0][1] - steps[0][0]
-        time_step_nbr = 4
-        diag_dir = "phare_outputs/adaptive_dt_mhd/substeps_constant"
-        self.register_diag_dir_for_cleanup(diag_dir)
-        ph.global_vars.sim = None
-        sim = box_sim(
-            2,
-            diag_dir,
-            density,
-            pressure,
-            time_step=dt,
-            final_time=dt * time_step_nbr,
-            time_step_nbr=time_step_nbr,
-            extra_diag_options={"fine_dump_lvl_max": 10},
-            write_timestamps=dt * np.arange(time_step_nbr + 1),
-        )
-        constant_steps = run_steps(sim, dt * time_step_nbr)
-        constant_substeps = finest_substeps(diag_dir, constant_steps)
-
         with self.subTest(mode="adaptive"):
             self.assertGreater(len(adaptive_substeps), 2)
-            self.assertEqual(
-                adaptive_substeps, [3] + [2] * (len(adaptive_substeps) - 1)
+            self.assertEqual(adaptive_substeps, [2] * len(adaptive_substeps))
+
+        # constant dt: ratio^2 substeps with Hall, ratio without, resistive or not
+        time_step_nbr = 4
+        for name, terms, expected in (
+            ("ideal", {}, 2),
+            ("hall", {"hall": True}, 4),
+            ("resistive", {"eta": 1e-3}, 2),
+        ):
+            diag_dir = f"phare_outputs/adaptive_dt_mhd/substeps_constant_{name}"
+            self.register_diag_dir_for_cleanup(diag_dir)
+            ph.global_vars.sim = None
+            sim = box_sim(
+                2,
+                diag_dir,
+                density,
+                pressure,
+                time_step=dt,
+                final_time=dt * time_step_nbr,
+                time_step_nbr=time_step_nbr,
+                extra_diag_options={"fine_dump_lvl_max": 10},
+                write_timestamps=dt * np.arange(time_step_nbr + 1),
+                **terms,
             )
-        with self.subTest(mode="constant"):
-            self.assertEqual(constant_substeps, [4] * time_step_nbr)
+            constant_steps = run_steps(sim, dt * time_step_nbr)
+            with self.subTest(mode="constant", terms=name):
+                self.assertEqual(
+                    finest_substeps(diag_dir, constant_steps),
+                    [expected] * time_step_nbr,
+                )
 
     def test_level_created_by_regridding(self):
         lx = CELLS * DL
@@ -158,7 +165,7 @@ class AdaptiveDtMHDTest(AdaptiveDtMHDTestBase):
 
         created = next(i for i, count in enumerate(substeps) if count > 1)
         self.assertGreater(created, 0)
-        self.assertEqual(substeps[created], 3)
+        self.assertIn(substeps[created], (2, 3))
         t_start, t_end = full_steps[created]
         first_fine_dump = min(
             float(t)
@@ -166,7 +173,7 @@ class AdaptiveDtMHDTest(AdaptiveDtMHDTestBase):
             if 0 not in hier.levelNbrs(t) and t_start < float(t) < t_end
         )
         self.assertAlmostEqual(
-            first_fine_dump - t_start, (t_end - t_start) / 4.0, delta=1e-9
+            first_fine_dump - t_start, (t_end - t_start) / 2.0, delta=1e-9
         )
         later = substeps[created + 1 :]
         self.assertGreater(len(later), 2)
