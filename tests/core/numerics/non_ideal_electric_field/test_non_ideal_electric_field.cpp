@@ -24,6 +24,7 @@ struct MHDParam
     static constexpr SimOpts opts{dim,
                                   0,
                                   0,
+                                  MHDOpts::MHDOrder::O2,
                                   MHDOpts::ReconstructionType::Constant,
                                   MHDOpts::SlopeLimiterType::None,
                                   MHDOpts::RiemannSolverType::Rusanov};

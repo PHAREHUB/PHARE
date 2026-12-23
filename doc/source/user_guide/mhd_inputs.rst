@@ -110,13 +110,16 @@ consequences: :doc:`/numerics/mhd_finite_volume`):
 * ``riemann``: ``"Rusanov"``, ``"HLL"`` or ``"HLLD"`` (:doc:`/numerics/mhd_riemann_solvers`);
 * ``mhd_timestepper``: ``"Euler"``, ``"TVDRK2"``, ``"TVDRK3"`` or ``"SSPRK4_5"``, mandatory
   (:doc:`/numerics/mhd_time_integration`);
+* ``mhd_order``: ``2`` (default) or ``4``; fourth order needs ``"WENOZ"`` or ``"MP5"`` and
+  ``"TVDRK3"`` or ``"SSPRK4_5"``, and the error message names any other option it does not
+  support;
 * ``hall``: ``True`` or ``False`` (default ``False``);
 * ``gamma``: adiabatic index, greater than 1 (default 5/3);
 * ``eta``, ``nu``: resistivity and hyper-resistivity (default 0; ``nu`` needs ``hall=True``),
   with ``hyper_mode``: ``"constant"`` (default) or ``"spatial"``.
 
-``reconstruction``, ``limiter``, ``riemann`` and the dimension are fixed when PHARE is
-compiled: not every combination is built by default (:doc:`/numerics/mhd_finite_volume`).
+``mhd_order``, ``reconstruction``, ``limiter``, ``riemann`` and the dimension are fixed when
+PHARE is compiled: not every combination is built by default (:doc:`/numerics/mhd_finite_volume`).
 ``hall`` is chosen at run time: every build runs with or without the Hall term.
 
 What it does
@@ -232,7 +235,7 @@ More on the scheme options
   dimension are built by default: :ref:`which-combinations`. To see what
   your own build contains, run
   ``python3 -c "from pyphare import cpp; print(cpp.built_simulator_ids())"``
-  (MHD entries read ``<dim>_<reconstruction>_<limiter>_<riemann>``).
+  (MHD entries read ``<dim>_O<order>_<reconstruction>_<limiter>_<riemann>``).
 
 
 Domain boundaries
@@ -266,9 +269,9 @@ Common mistakes
 
   .. code-block:: text
 
-     ModuleNotFoundError: No module named 'pybindlibs.cpp_1_linear_VanLeer_Rusanov'.
+     ModuleNotFoundError: No module named 'pybindlibs.cpp_1_O2_linear_VanLeer_Rusanov'.
      This run needs the build permutation
-         1,linear,VanLeer,Rusanov
+         1,O2,linear,VanLeer,Rusanov
      Add it to a res/sim permutation file (res/sim/all.txt) and rebuild.
      Permutations currently built:
          ...
@@ -277,7 +280,7 @@ Common mistakes
   side does not check the names, so the same message appears for
   ``riemann="rusanov"``, or for a limiter with a non-Linear reconstruction such
   as ``reconstruction="WENOZ", limiter="VanLeer"``
-  (``1,WENOZ,VanLeer,Rusanov``). Leaving ``limiter`` out gives the same
+  (``1,O2,WENOZ,VanLeer,Rusanov``). Leaving ``limiter`` out gives the same
   message with an empty name: write ``limiter="None"`` for the schemes that
   take no limiter.
 
@@ -345,7 +348,7 @@ Common mistakes
 
 * **Hybrid options in an MHD run.** ``interp_order`` is accepted by Python, but
   it asks for a hybrid+MHD module that is not built: the run stops with
-  ``No module named 'pybindlibs.cpp_1_1_2_Linear_VanLeer_Rusanov'``.
+  ``No module named 'pybindlibs.cpp_1_1_2_O2_Linear_VanLeer_Rusanov'``.
   ``refined_particle_nbr`` alone is rejected at once: ``Error:
   refined_particle_nbr is meaningless without a hybrid model (no interp_order
   given), it should be omitted``. Leave both out.

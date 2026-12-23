@@ -81,6 +81,46 @@ class MHDOnlyAPITest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mhd_simulation(refined_particle_nbr=nbr)
 
+    def test_conversion_limiter_options(self):
+        def fourth_order(**kwargs):
+            ph.global_vars.sim = None
+            return ph.Simulation(
+                time_step=0.001,
+                time_step_nbr=1,
+                cells=cells,
+                dl=dl,
+                model_options=["MHDModel"],
+                reconstruction="WENOZ",
+                limiter="None",
+                riemann="Rusanov",
+                mhd_timestepper="SSPRK4_5",
+                mhd_order=4,
+                **kwargs,
+            )
+
+        # on by default at fourth order, the only order with a conversion to limit
+        self.assertEqual(mhd_simulation().conversion_limiter, "none")
+        ratio = fourth_order()
+        self.assertEqual(ratio.conversion_limiter, "derivative_ratio")
+        self.assertEqual(ratio.conversion_limiter_threshold, 0.7)
+        self.assertEqual(
+            fourth_order(conversion_limiter="none").conversion_limiter, "none"
+        )
+
+        chosen = fourth_order(conversion_limiter_threshold=0.5)
+        self.assertEqual(chosen.conversion_limiter_threshold, 0.5)
+
+        for invalid in (
+            dict(conversion_limiter="minmod"),
+            dict(conversion_limiter_threshold=-1.0),
+            dict(conversion_limiter_threshold=True),
+        ):
+            with self.assertRaises(ValueError):
+                fourth_order(**invalid)
+
+        with self.assertRaises(ValueError):
+            mhd_simulation(conversion_limiter="derivative_ratio")
+
     def test_single_patch_for_LO(self):
         """regression: this used to build a GridLayout with no ghosts_nbr, which an
         MHD-only run cannot derive from its (absent) interp_order"""
@@ -127,7 +167,7 @@ class MHDOnlyThroughTestHelperTest(SimulatorTest):
         sim = self.mhd_simulation()
         self.assertEqual(sim.interp_order, 0)  # internal, C++-facing value
         self.assertEqual(sim.refined_particle_nbr, 0)
-        self.assertEqual(simulator_id(sim), "1_Linear_VanLeer_Rusanov")
+        self.assertEqual(simulator_id(sim), "1_O2_Linear_VanLeer_Rusanov")
 
     def test_hall_is_not_in_the_permutation_line(self):
         self.assertEqual(
@@ -135,7 +175,7 @@ class MHDOnlyThroughTestHelperTest(SimulatorTest):
             permutation_line(self.mhd_simulation(hall=False)),
         )
         self.assertEqual(
-            permutation_line(self.mhd_simulation()), "1,Linear,VanLeer,Rusanov"
+            permutation_line(self.mhd_simulation()), "1,O2,Linear,VanLeer,Rusanov"
         )
 
     def test_hyper_resistivity_without_hall_is_rejected(self):
