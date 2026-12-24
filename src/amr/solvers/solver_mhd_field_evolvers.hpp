@@ -6,6 +6,7 @@
 #include "core/numerics/finite_volume_euler/finite_volume_euler.hpp"
 #include "core/numerics/constrained_transport/non_ideal_electric_field.hpp"
 #include "core/numerics/constrained_transport/upwind_constrained_transport.hpp"
+#include "core/numerics/pressure_term/pressure_term_mhd.hpp"
 #include "core/numerics/primite_conservative_converter/to_primitive_converter.hpp"
 #include "core/numerics/primite_conservative_converter/to_conservative_converter.hpp"
 
@@ -31,13 +32,14 @@ public:
     {
     }
 
-    void operator()(auto& state, double const gamma)
+    void operator()(auto& state, double const gamma, double const te)
     {
         auto& rm = *model.resourcesManager;
         for (auto& patch : rm.enumerate(level, state))
         {
             auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
-            core_type{layout, gamma}(state.rho, state.V, state.B, state.P, state.rhoV, state.Etot);
+            core_type{layout, gamma, te}(state.rho, state.V, state.B, state.P, state.rhoV,
+                                         state.Etot);
         }
     }
 
@@ -64,13 +66,14 @@ public:
     {
     }
 
-    void operator()(auto& state, double const gamma)
+    void operator()(auto& state, double const gamma, double const te)
     {
         auto& rm = *model.resourcesManager;
         for (auto& patch : rm.enumerate(level, state))
         {
             auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
-            core_type{layout}(gamma, state.rho, state.rhoV, state.B, state.Etot, state.V, state.P);
+            core_type{layout}(gamma, te, state.rho, state.rhoV, state.B, state.Etot, state.V,
+                              state.P);
         }
     }
 
@@ -195,6 +198,42 @@ public:
 
 
 
+template<typename Model>
+class IsothermalMHDPressureTermTransformer
+{
+    using GridLayout = Model::gridlayout_type;
+    using level_t    = Model::amr_types::level_t;
+    using core_type  = core::IsothermalMHDPressureTerm<GridLayout>;
+
+public:
+    explicit IsothermalMHDPressureTermTransformer(level_t& level, Model& model, double const te)
+        : level{level}
+        , model{model}
+        , te{te}
+    {
+    }
+
+    void operator()(auto& non_ideal_electric_state, auto& mhd_state)
+    {
+        if (!non_ideal_electric_state.hasPressureTerm())
+            return;
+
+        auto& rm = *model.resourcesManager;
+        for (auto& patch : rm.enumerate(level, non_ideal_electric_state, mhd_state))
+        {
+            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+            core_type{te}(layout, mhd_state.rho, non_ideal_electric_state.E_pressure());
+        }
+    }
+
+    level_t& level;
+    Model& model;
+    double const te;
+};
+
+
+
+
 template<typename GridLayout, typename Model, template<typename> typename Reconstruction>
 class ConstrainedTransportTransformer
 {
@@ -271,6 +310,8 @@ struct Dispatchers : FieldEvolverDispatchers<Model>
     using FiniteVolumeEuler_t = FiniteVolumeEulerTransformer<Model>;
 
     using NonIdealElectricField_t = NonIdealElectricFieldTransformer<Model>;
+
+    using IsothermalMHDPressureTerm_t = IsothermalMHDPressureTermTransformer<Model>;
 
     template<template<typename> typename Reconstruction>
     using ConstrainedTransport_t

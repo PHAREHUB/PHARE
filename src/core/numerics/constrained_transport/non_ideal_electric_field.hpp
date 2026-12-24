@@ -22,19 +22,27 @@ class NonIdealElectricFieldState
 {
 public:
     NonIdealElectricFieldState() = default;
-    explicit NonIdealElectricFieldState(bool const isNonIdeal)
+    explicit NonIdealElectricFieldState(bool const isNonIdeal, double const te)
     {
         if (isNonIdeal)
+        {
             E_.emplace_back("E_nonideal", MHDQuantity::Vector::E);
+            // the isothermal electron pressure term, a Hall-order term present only for te > 0
+            if (te > 0)
+                E_.emplace_back("E_pressure", MHDQuantity::Vector::E);
+        }
     }
 
     NO_DISCARD std::vector<VecField>& getRunTimeResourcesViewList() { return E_; }
     NO_DISCARD std::vector<VecField> const& getRunTimeResourcesViewList() const { return E_; }
 
     NO_DISCARD bool active() const { return !E_.empty(); }
+    NO_DISCARD bool hasPressureTerm() const { return E_.size() > 1; }
 
     NO_DISCARD auto& E() { return E_[0]; }
     NO_DISCARD auto const& E() const { return E_[0]; }
+    NO_DISCARD auto& E_pressure() { return E_[1]; }
+    NO_DISCARD auto const& E_pressure() const { return E_[1]; }
 
 private:
     std::vector<VecField> E_;

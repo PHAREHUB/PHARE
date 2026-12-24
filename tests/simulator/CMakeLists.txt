@@ -57,6 +57,8 @@ if(HighFive)
   phare_python3_exec(9       fromsim         test_fromsim.py          ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2
   phare_python3_exec(9       hall_null_mode test_hall_null_mode.py ${CMAKE_CURRENT_BINARY_DIR})
   phare_test_labels(hall_null_mode physics)
+  phare_python3_exec(9       mhd_electron_pressure test_mhd_electron_pressure.py ${CMAKE_CURRENT_BINARY_DIR})
+  phare_test_labels(mhd_electron_pressure physics)
   # phare_python3_exec(9       tagging     test_tagging.py      ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2
   add_no_mpi_python3_test(tagging_quantities test_tagging_quantities.py ${CMAKE_CURRENT_BINARY_DIR})
   add_no_mpi_python3_test(regrid_cadence test_regrid_cadence.py ${CMAKE_CURRENT_BINARY_DIR})

@@ -80,10 +80,10 @@ struct PerIndex
 
     auto as_tuple() const { return std::make_tuple(rho, V.x, V.y, V.z, B.x, B.y, B.z, P); }
 
-    void to_conservative(auto const& gamma)
+    void to_conservative(auto const& gamma, auto const& te)
     {
         auto const [rhoVx, rhoVy, rhoVz] = vToRhoV(rho, V.x, V.y, V.z);
-        Float Etot                       = eosPToEtot(gamma, rho, V.x, V.y, V.z, B.x, B.y, B.z, P);
+        Float Etot = eosPToEtot(gamma, te, rho, V.x, V.y, V.z, B.x, B.y, B.z, P);
 
         V.x = rhoVx;
         V.y = rhoVy;

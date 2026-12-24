@@ -7,14 +7,16 @@
 
 namespace PHARE::core
 {
-auto compute_fast_magnetosonic_(auto gamma, auto const& rho, auto const& B, auto const& BdotB,
-                                auto const& P)
+auto compute_fast_magnetosonic_(auto gamma, auto const& te, auto const& rho, auto const& B,
+                                auto const& BdotB, auto const& P)
 {
     auto const Sound     = std::sqrt((gamma * P) / rho);
     auto const AlfvenDir = std::sqrt(B * B / rho); // directionnal alfven
     auto const Alfven    = std::sqrt(BdotB / rho);
 
-    auto const c02    = Sound * Sound;
+    // the isothermal electrons stiffen the sound speed, c0^2 = (gamma P + te rho)/rho. For
+    // te = 0 the original sqrt-square form of the cold-ion sound speed is kept.
+    auto const c02    = te > 0 ? (gamma * P + te * rho) / rho : Sound * Sound;
     auto const cA2    = Alfven * Alfven;
     auto const cAdir2 = AlfvenDir * AlfvenDir;
 

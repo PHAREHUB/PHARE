@@ -90,6 +90,7 @@ namespace core
             , Pinit_{dict["pressure"]["initializer"]
                          .template to<initializer::InitFunction<dimension>>()}
             , gamma_{dict["to_conservative_init"]["heat_capacity_ratio"].template to<double>()}
+            , te_{dict["to_conservative_init"]["electron_temperature"].template to<double>()}
         {
         }
 
@@ -108,6 +109,7 @@ namespace core
             , J{name + "_" + "J", MHDQuantity::Vector::J}
 
             , gamma_{}
+            , te_{}
         {
         }
 
@@ -119,7 +121,7 @@ namespace core
             Binit_.initialize(B, layout);
             FieldUserFunctionInitializer::initialize(P, layout, Pinit_);
 
-            ToConservativeConverter{layout, gamma_}(
+            ToConservativeConverter{layout, gamma_, te_}(
                 rho, V, B, P, rhoV, Etot); // initial to conservative conversion because we
                                            // store conservative quantities on the grid
         }
@@ -142,6 +144,7 @@ namespace core
         initializer::InitFunction<dimension> Pinit_;
 
         double const gamma_;
+        double const te_; // isothermal electron temperature
     };
 } // namespace core
 } // namespace PHARE

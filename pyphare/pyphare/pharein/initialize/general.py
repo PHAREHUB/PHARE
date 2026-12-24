@@ -127,7 +127,7 @@ def populate_diagnostics(dp, sim, serialized_sim):
         dp.add_size_t(name_path + "n_attributes", len(diag.attributes))
         for attr_idx, attr_key in enumerate(diag.attributes):
             dp.add_string(name_path + f"attribute_{attr_idx}_key", attr_key)
-            if attr_key == "heat_capacity_ratio":
+            if attr_key in ("heat_capacity_ratio", "electron_temperature"):
                 dp.add_double(
                     name_path + f"attribute_{attr_idx}_value",
                     diag.attributes[attr_key],

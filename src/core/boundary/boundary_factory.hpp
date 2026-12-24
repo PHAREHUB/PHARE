@@ -58,13 +58,14 @@ public:
      * @param vectors Vector quantities for which it is necessary to register a field boundary
      *                condition.
      * @param gamma Heat capacity ratio, used to compute the inflow total energy.
+     * @param te Isothermal electron temperature, used to compute the inflow total energy.
      *
      * @return A unique pointer to the created @c Boundary object.
      */
     static boundary_ptr_type create(BoundaryLocation location, initializer::PHAREDict const& dict,
                                     scalar_quantity_list_type const& scalars,
                                     vector_quantity_list_type const& vectors,
-                                    double const gamma = 0.0)
+                                    double const gamma = 0.0, double const te = 0.0)
     {
         BoundaryType const type = cppdict::get_value(dict, "type", BoundaryType::None);
         _model_menu_type const quantities{scalars, vectors};
@@ -80,7 +81,7 @@ public:
                 register_reflective_conditions_(boundary, quantities);
                 break;
             case BoundaryType::SuperMagnetofastInflow:
-                register_inflow_conditions_(boundary, dict, quantities, gamma);
+                register_inflow_conditions_(boundary, dict, quantities, gamma, te);
                 break;
             case BoundaryType::Open: register_open_conditions_(boundary, quantities); break;
             default: throw std::runtime_error("Boundary type not implemented.");
@@ -203,7 +204,8 @@ private:
      */
     static void register_inflow_conditions_(boundary_ptr_type& boundary,
                                             initializer::PHAREDict const& data,
-                                            _model_menu_type const& quantities, double const gamma)
+                                            _model_menu_type const& quantities, double const gamma,
+                                            double const te)
     {
         if constexpr (!IsMHDQuantity<physical_quantity_type>)
             throw std::runtime_error(
@@ -224,7 +226,7 @@ private:
             auto const P    = data["pressure"].template to<double>();
             auto const v    = initializer::parseDimXYZType<double, 3>(data, "velocity");
             auto const B    = initializer::parseDimXYZType<double, 3>(data, "B");
-            auto const Etot = eosPToEtot(gamma, rho, v[0], v[1], v[2], B[0], B[1], B[2], P);
+            auto const Etot = eosPToEtot(gamma, te, rho, v[0], v[1], v[2], B[0], B[1], B[2], P);
 
             for (auto const quantity : quantities.scalars)
             {

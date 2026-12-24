@@ -356,8 +356,10 @@ void FluidDiagnosticWriter<H5Writer>::MhdFluidComputer::operator()()
                 auto const gamma = diagnostic.fileAttributes["heat_capacity_ratio"]
                                        .template to<double>(); // or FloatType if we want to expose
                                                                // that to DiagnosticProperties
+                auto const te
+                    = diagnostic.fileAttributes["electron_temperature"].template to<double>();
                 core::ToPrimitiveConverter<GridLayout> toPrim{layout};
-                toPrim.eosEtotToPOnGhostBox(gamma, rho, rhoV, B, Etot, P);
+                toPrim.eosEtotToPOnGhostBox(gamma, te, rho, rhoV, B, Etot, P);
             },
             minLvl, maxLvl);
     }

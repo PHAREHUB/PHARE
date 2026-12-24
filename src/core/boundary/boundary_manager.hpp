@@ -98,14 +98,16 @@ public:
      * @param scalar_quantities List of scalar quantities to manage.
      * @param vector_quantities List of vector quantities to manage.
      * @param gamma Heat capacity ratio, required to compute the inflow total energy
+     * @param te Isothermal electron temperature, required to compute the inflow total energy.
      */
     BoundaryManager(PHARE::initializer::PHAREDict const& dict,
                     std::vector<typename physical_quantity_type::Scalar> const& scalarQuantities,
                     std::vector<typename physical_quantity_type::Vector> const& vectorQuantities,
-                    double const gamma            = 0.0,
+                    double const gamma = 0.0, double const te = 0.0,
                     PriorityPolicy priorityPolicy = PriorityPolicy::ByDirection)
 
         : gamma_{gamma}
+        , te_{te}
         , priority_policy_{priorityPolicy}
     {
         if (!dict.isNode())
@@ -115,7 +117,7 @@ public:
         {
             auto const location   = getBoundaryLocationFromString(key);
             boundaries_[location] = boundary_factory_type::create(
-                location, *subdict, scalarQuantities, vectorQuantities, gamma_);
+                location, *subdict, scalarQuantities, vectorQuantities, gamma_, te_);
         }
     }
 
@@ -167,6 +169,7 @@ private:
 
     boundary_map_type boundaries_;   //!< List of boundaries mapped by their location.
     double gamma_;                   //!< heat capacity ratio
+    double te_;                      //!< isothermal electron temperature
     PriorityPolicy priority_policy_; //!< How the master boundary is chosen at corners and edges.
 
     /**
