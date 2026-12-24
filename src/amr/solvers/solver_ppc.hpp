@@ -263,9 +263,8 @@ void SolverPPC<HybridModel, AMR_Types>::registerResources(IPhysicalModel_t& mode
     hmodel.resourcesManager->registerResources(Bold_);
     hmodel.resourcesManager->registerResources(fluxSumE_);
 
-    // the friction resources are registered only where they are allocated: a restart requires
-    // every registered resource to be restored
-    // (MultiPhysicsIntegrator::checkRestartRestoredAllData_)
+    // the friction resources are registered only where they are allocated: a restart reads back
+    // every registered resource
     if (pushesWithFriction_())
     {
         hmodel.resourcesManager->registerResources(electromagIons_);

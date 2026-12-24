@@ -680,6 +680,86 @@ TYPED_TEST(IonFrictionTest, CounterstreamsDecayAtSecondOrderInTime)
 
 
 
+// yeeField takes back exactly what Ohm's law added: Ohm's E with eta J + eta Q, minus them, is
+// Ohm's E without resistivity, at each E point. J and Q are noisy: Q read from the moment nodes
+// with any other projection than Ohm's would not cancel
+TYPED_TEST(IonFrictionTest, YeeFieldTakesBackWhatOhmAdded)
+{
+    using Ohm_t = Ohm<typename TestFixture::GridLayout_t>;
+
+    auto const ions = this->ions({1., 2., 1.});
+    IonDrift::drift(*ions, this->Q);
+
+    auto const Ve           = this->vector("Ve", HybridQuantity::Vector::V);
+    auto const pressureTerm = this->vector("pressureTerm", HybridQuantity::Vector::E);
+    auto const B            = this->vector("B", HybridQuantity::Vector::B);
+    auto ideal              = this->vector("ideal", HybridQuantity::Vector::E);
+    for (auto const c : {Component::X, Component::Y, Component::Z})
+    {
+        this->fill(Ve(c), -1., 2., 60 + static_cast<int>(c));
+        this->fill(pressureTerm(c), -1., 2., 70 + static_cast<int>(c));
+        this->fill(B(c), -1., 2., 80 + static_cast<int>(c));
+    }
+    auto const ohm = [&](double const eta, auto& Enew) {
+        Ohm_t{OhmInfo{eta, 0., HyperMode::constant}, this->layout}(ions->ne, Ve, pressureTerm, B,
+                                                                   this->J, &this->Q, Enew);
+    };
+    ohm(0., ideal);
+    ohm(TestFixture::eta, this->E);
+
+    this->friction.yeeField(this->J, this->Q, this->E, this->Es);
+    for (auto const c : {Component::X, Component::Y, Component::Z})
+        this->layout.evalOnBox(this->Es(c), [&](auto const&... ijk) {
+            EXPECT_NEAR(this->Es(c)(ijk...), ideal(c)(ijk...), 1e-13);
+        });
+}
+
+
+
+// K reads J on its own moment node. J is linear in space, so its projection is exact; the ions are
+// at rest, so only the J part is left: K_s = eta (1 - q_s w) J
+TYPED_TEST(IonFrictionTest, PopulationFieldReadsJOnTheMomentNodes)
+{
+    auto const& layout = this->layout;
+    auto const Jof     = [&](Component const c, auto const& field, auto const&... ijk) {
+        auto const x
+            = layout.fieldNodeCoordinates(field, layout.localToAMR(Point{ijk...}.as_signed()));
+        auto value = 0.3 + 0.1 * static_cast<double>(c);
+        for (std::size_t d = 0; d < TestFixture::dim; ++d)
+            value += 0.2 * static_cast<double>(d + 1) * x[d];
+        return value;
+    };
+
+    auto const ions = this->ions({1., 2.});
+    for (auto& pop : ions->pops)
+        for (auto const c : {Component::X, Component::Y, Component::Z})
+            this->fill(pop.F(c), 0.);
+    this->sumMoments(*ions);
+    for (auto const c : {Component::X, Component::Y, Component::Z})
+        layout.evalOnGhostBox(this->J(c), [&](auto const&... ijk) {
+            this->J(c)(ijk...) = Jof(c, this->J(c), ijk...);
+        });
+
+    auto const& n1 = ions->pops[0].n;
+    auto const& n2 = ions->pops[1].n;
+    for (auto const& pop : ions->pops)
+    {
+        this->friction.populationField(pop, *ions, this->J, this->K, FrictionPush::trial);
+        for (auto const c : {Component::X, Component::Y, Component::Z})
+            EXPECT_LT(this->maxAbsInner(this->K(c),
+                                        [&](auto... ijk) {
+                                            auto const w = (n1(ijk...) + 2. * n2(ijk...))
+                                                           / (n1(ijk...) + 4. * n2(ijk...));
+                                            return this->K(c)(ijk...)
+                                                   - TestFixture::eta * (1. - pop.q * w)
+                                                         * Jof(c, this->K(c), ijk...);
+                                        }),
+                      1e-13);
+    }
+}
+
+
+
 // the reductions above must fail on NaN: maxOrNaN keeps it, std::max would drop it
 TEST(IonFrictionTestHelpers, MaxOrNaNKeepsNaN)
 {
