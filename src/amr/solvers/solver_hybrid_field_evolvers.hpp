@@ -34,7 +34,7 @@ public:
             auto layout = amr::layoutFromPatch<GridLayout>(*patch);
             auto& n     = electrons.density();
             auto& Ve    = electrons.velocity();
-            (*this)(layout, n, Ve, electrons.pressureTerm(), B, J, E);
+            (*this)(layout, n, Ve, electrons.pressureTerm(), B, J, electrons.driftTerm(), E);
         }
     }
 
