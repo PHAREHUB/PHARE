@@ -312,7 +312,7 @@ Most of them do not matter: where the fine level is, the fine solution
 replaces the coarse one. The coarse ions near the *border* of the fine level do
 matter, because they soon move out of it and become the plasma of the coarse
 region. So at the end of each coarse step PHARE *redraws* them: it removes the
-coarse ions in a band of 4 or 5 coarse cells inside the border, and puts there
+coarse ions in a band of 5 to 7 coarse cells inside the border, and puts there
 a sample of the fine ions of the same cells. What comes out of the fine region
 is then the plasma that was computed with fine cells.
 

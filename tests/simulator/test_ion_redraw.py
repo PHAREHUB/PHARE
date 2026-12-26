@@ -24,7 +24,7 @@ from tests.simulator import SimulatorTest
 
 ph.NO_GUI()
 
-border_width = {1: 4, 2: 5, 3: 5}  # by interpolation order, IonRedraw::borderWidth
+border_width = {1: 5, 2: 6, 3: 7}  # by interpolation order, IonRedraw::borderWidth
 cells = {1: 80, 2: 40, 3: 24}
 ppc = {1: 50, 2: 20, 3: 10}
 box_type = {1: Box1D, 2: Box2D, 3: Box3D}

@@ -37,11 +37,11 @@ namespace PHARE::amr
  * split into its level ghosts, and are deposited on the nodes around it. Behind a shock contained
  * in the fine level, for instance, the plasma coming out would have crossed a coarse shock.
  *
- * - nearBorder(): at each synchronization, only the coarse cells close enough to the border for
- *   their ions to act on something before the next one. Others are hidden: fields and moments
- *   under the fine level are coarsened from it.
- * - everywhere(): before the fine level is replaced or removed, because hidden ions are about to be
- *   split, or to be alone where they are.
+ * - redrawNearBorder(): at each synchronization, only in the coarse cells from which ions can act
+ *   on something before the next one. Deeper ions are hidden: fields and moments under the fine
+ *   level are coarsened from it.
+ * - redrawEverywhere(): before the fine level is replaced or removed, because hidden ions are about
+ *   to be split, or to be alone where they are.
  */
 template<typename HybridModel>
 class IonRedraw
@@ -58,14 +58,16 @@ class IonRedraw
     static constexpr auto dim          = GridLayout::dimension;
     static constexpr auto interp_order = GridLayout::options.interp_order;
 
-    // How far under the fine level coarse ions can act on the rest during a coarse step: they cross
-    // one cell at most, are then deposited up to reachOfDeposit cells away, and Ohm's and Faraday's
-    // laws each carry what they changed one cell further. The corrector step of PPC carries it
-    // deeper, but nothing outside changed by more than 1e-6 after 3000 steps of a shock
-    static constexpr int cellsCrossed   = 1;
-    static constexpr int reachOfDeposit = interp_order / 2 + 1;
-    static constexpr int reachOfFields  = 2;
-    static constexpr int borderWidth    = cellsCrossed + reachOfDeposit + reachOfFields;
+    // How far under the fine level a coarse ion can act on the rest during a coarse step.
+    // Predictor: it crosses one cell at most, is deposited as far as its shape function reaches,
+    // (interp_order + 1) / 2 cells, and Ohm's pressure gradient carries that one cell further.
+    // Corrector: other ions read this E from as far as their shape function reaches, then cross
+    // one cell at most
+    static constexpr int cellsCrossed            = 1 + 1;
+    static constexpr int reachOfDepositAndGather = interp_order + 1;
+    static constexpr int reachOfPressureGradient = 1;
+    static constexpr int borderWidth
+        = cellsCrossed + reachOfDepositAndGather + reachOfPressureGradient;
 
     struct RedrawnCells
     {
@@ -112,9 +114,9 @@ public:
     }
 
 
-    void nearBorder(Ions& ions, level_t& coarse)
+    void redrawNearBorder(Ions& ions, level_t& coarse)
     {
-        PHARE_LOG_SCOPE(1, "IonRedraw::nearBorder");
+        PHARE_LOG_SCOPE(1, "IonRedraw::redrawNearBorder");
 
         auto const fineNumber = coarse.getLevelNumber() + 1;
         redraw_(ions, coarse, nearBorder_.at(fineNumber), [&] { synchronizers_.sync(fineNumber); });
@@ -122,9 +124,9 @@ public:
 
 
     // fine is not in the hierarchy anymore if it is being replaced
-    void everywhere(Ions& ions, hierarchy_t const& hierarchy, level_ptr const& fine)
+    void redrawEverywhere(Ions& ions, hierarchy_t const& hierarchy, level_ptr const& fine)
     {
-        PHARE_LOG_SCOPE(1, "IonRedraw::everywhere");
+        PHARE_LOG_SCOPE(1, "IonRedraw::redrawEverywhere");
 
         auto const coarse = hierarchy.getPatchLevel(fine->getLevelNumber() - 1);
         auto const cover  = coverOf_(hierarchy, *fine);

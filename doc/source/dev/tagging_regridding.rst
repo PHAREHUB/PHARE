@@ -648,7 +648,7 @@ Schematic: the blue part is copied from the old level, the orange part refined f
 (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L271-L313`), in this order:
 
 * **Coarse ions**: all those under the old level are redrawn from it
-  (``IonRedraw::everywhere``, :ref:`dev-coarsening-ions`). They were hidden and wrong; now the
+  (``IonRedraw::redrawEverywhere``, :ref:`dev-coarsening-ions`). They were hidden and wrong; now the
   new level is split from some of them, and others are alone where the old level is gone. A level
   removed without a replacement does the same in ``beforeLevelRemoval``.
 * **B**: one schedule from new, old and coarser level; a NaN check keeps copied faces

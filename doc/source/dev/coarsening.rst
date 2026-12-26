@@ -174,23 +174,23 @@ that comes out behind the level, averaged over :math:`t = 10` to 20:
      - density
      - temperature
    * - fine cells everywhere (2 runs)
-     - 2.51
-     - 3.20
-   * - with the redraw (5 runs)
-     - 2.54
-     - 3.35
-   * - without it (2 runs)
-     - 3.20
-     - 2.02
+     - 2.46
+     - 2.99
+   * - with the redraw (3 runs)
+     - 2.45
+     - 3.02
+   * - without it (3 runs)
+     - 2.96
+     - 1.86
 
 Without the redraw, this plasma has crossed the coarse shock.
 
 When they are replaced
 ^^^^^^^^^^^^^^^^^^^^^^
 
-* ``IonRedraw::nearBorder``, at the end of ``postSynchronize``, so at each coarse
+* ``IonRedraw::redrawNearBorder``, at the end of ``postSynchronize``, so at each coarse
   step: those under the fine level and near its border.
-* ``IonRedraw::everywhere``, at the start of ``regrid`` and in
+* ``IonRedraw::redrawEverywhere``, at the start of ``regrid`` and in
   ``beforeLevelRemoval``: all those under the old fine level. The hidden ones are
   about to be split into a new level, or to be alone where the old one was.
 
@@ -200,32 +200,47 @@ Which cells
 ^^^^^^^^^^^
 
 Those from which a coarse ion can act out of the fine level before the next
-redraw (``borderWidth``), in coarse cells:
+redraw. The count follows the two passes of the time integration
+(:doc:`/numerics/hybrid_time_integration`), in coarse cells:
 
 .. list-table::
    :header-rows: 1
-   :widths: 60 20 20
+   :widths: 55 15 15 15
 
    * -
      - order 1
-     - orders 2, 3
-   * - the ion crosses at most one cell in a coarse step
+     - order 2
+     - order 3
+   * - predictor: the ion crosses at most one cell
      - 1
      - 1
-   * - its shape function reaches
      - 1
+   * - it is deposited around, as far as its shape function reaches
+     - 1
+     - 1.5
      - 2
-   * - Ohm's law, then Faraday's law
+   * - Ohm's law takes the gradient of the pressure
+     - 1
+     - 1
+     - 1
+   * - corrector: other ions read this E, as far as their shape function reaches
+     - 1
+     - 1.5
      - 2
-     - 2
-   * - width of the border
-     - **4**
+   * - they cross at most one cell
+     - 1
+     - 1
+     - 1
+   * - width of the border (``borderWidth``)
      - **5**
+     - **6**
+     - **7**
 
-A deeper ion stays hidden until it reaches these cells, and is then replaced. The
-corrector step of the time integration carries its effect a little deeper than
-this count, but a much wider border changes nothing outside by more than
-:math:`10^{-6}` after 3000 steps of the shock above.
+A deeper ion stays hidden until it reaches these cells, and is then replaced.
+This was checked in 1D by redrawing all the coarse ions instead. After 20 steps, the
+fine ions and the coarse ones out of the fine level are the same to rounding errors,
+and they are not with a border one cell narrower. After 3000 steps of the shock above,
+the fields and moments are still the same in the dumps, which are in single precision.
 
 With three levels or more, the coarse level can itself be the fine level of
 another one. The cells where that one takes ions are redrawn too, so that ions
@@ -296,15 +311,16 @@ Same ions whatever the patches and the ranks
 Cost
 ^^^^
 
-On one core, a hybrid step takes 2 to 3 % more time in 2D (a square of 50 x 50 coarse
-cells refined in a domain of 100 x 100, 50 ions per cell), and less than 1 % in 1D.
+On one core, a hybrid step takes 3 to 4 % more time in 2D (a square of 50 x 50 coarse
+cells refined in a domain of 100 x 100, 50 ions per cell), and about 1 % or less in 1D.
 
 Most of it is the sort. A single ``std::sort`` took 55 ns per fine ion. The ions are
 now first distributed in 512 buckets, given by the first bits of their place in the
 Morton order, then each bucket, which has few ions, is sorted: 30 ns, for the same result.
 
-Redrawing only near the border matters more: redrawing all the coarse ions at each step
-cost 5 to 7 % in 1D and 2D shocks, for the same plasma out of the fine level within the noise.
+Redrawing only near the border matters too: redrawing all the coarse ions at each step
+cost 5 to 7 % in 1D and 2D shocks, in an earlier version, for the same plasma out of the
+fine level.
 
 What is not conserved
 ^^^^^^^^^^^^^^^^^^^^^

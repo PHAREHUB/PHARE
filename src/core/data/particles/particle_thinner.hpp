@@ -72,40 +72,63 @@ public:
 
         sortByVelocity_(particles);
 
-        // summed in sorted order, for the last digits not to depend on the order in memory
-        double totalWeight = 0;
-        for (auto const& [_, index] : sorted_)
-            totalWeight += particles[index].weight;
-
-        double const spacing = totalWeight / static_cast<double>(nbrKept);
+        double const spacing = totalWeight_(particles) / static_cast<double>(nbrKept);
         double const shift   = std::uniform_real_distribution<double>{0, 1}(generator);
 
         // tooth k is at (k + shift) * spacing
-        auto const teethBefore = [&](double const x) {
-            return std::min(nbrKept, static_cast<std::size_t>(std::ceil(x / spacing - shift)));
+        auto const nbrTeethBefore = [&](double const position) {
+            auto const nbrTeeth = static_cast<std::size_t>(std::ceil(position / spacing - shift));
+            return std::min(nbrTeeth, nbrKept);
         };
 
-        double end              = 0;
-        std::size_t teethPassed = 0;
-        for (auto const& [_, index] : sorted_)
+        double particleEnd         = 0;
+        std::size_t nbrTeethPassed = 0;
+        for (auto const& ranked : sorted_)
         {
-            end += particles[index].weight;
-            bool const isLast    = index == sorted_.back().index; // its end is not exact
-            auto const teeth     = isLast ? nbrKept : teethBefore(end);
-            auto const teethOnIt = teeth - teethPassed;
-            if (teethOnIt > 0)
+            auto particle = particles[ranked.index];
+            particleEnd += particle.weight;
+
+            // rounding must not leave the last tooth out
+            bool const isLast       = &ranked == &sorted_.back();
+            auto const nbrTeeth     = isLast ? nbrKept : nbrTeethBefore(particleEnd);
+            auto const nbrTeethOnIt = nbrTeeth - nbrTeethPassed;
+            nbrTeethPassed          = nbrTeeth;
+
+            if (nbrTeethOnIt > 0)
             {
-                auto kept   = particles[index];
-                kept.weight = static_cast<double>(teethOnIt) * spacing;
-                keep(kept);
+                particle.weight = static_cast<double>(nbrTeethOnIt) * spacing;
+                keep(particle);
             }
-            teethPassed = teeth;
         }
     }
 
 
 private:
     void sortByVelocity_(std::span<Particle_t const> const particles)
+    {
+        auto const [lowest, width]    = velocityRange_(particles);
+        double const slotsPerVelocity = width > 0 ? nbrSlots / width : 0;
+
+        ranked_.clear();
+        for (std::uint32_t index = 0; index < particles.size(); ++index)
+            ranked_.push_back({rank_(particles[index], lowest, slotsPerVelocity), index});
+
+        // Same result as one std::sort, in half the time for 100 to 1000 particles, which are few
+        // per bucket: the thinning is the main cost of a redraw
+        auto const bucketStart = distributeInBuckets_();
+        for (std::size_t bucket = 0; bucket < nbrBuckets; ++bucket)
+            std::sort(sorted_.data() + bucketStart[bucket],
+                      sorted_.data() + bucketStart[bucket + 1], RankOrder{particles});
+    }
+
+
+    struct VelocityRange
+    {
+        std::array<double, 3> lowest;
+        double width; // the largest of the three components, used for all of them
+    };
+
+    static VelocityRange velocityRange_(std::span<Particle_t const> const particles)
     {
         auto lowest  = particles[0].v;
         auto highest = lowest;
@@ -116,24 +139,17 @@ private:
                 highest[i] = std::max(highest[i], particle.v[i]);
             }
 
-        double width = 0; // the same in the three directions
+        double width = 0;
         for (std::size_t i = 0; i < lowest.size(); ++i)
             width = std::max(width, highest[i] - lowest[i]);
-
-        double const slotsPerVelocity = width > 0 ? nbrSlots / width : 0;
-
-        ranked_.clear();
-        for (std::uint32_t index = 0; index < particles.size(); ++index)
-            ranked_.push_back({rank_(particles[index], lowest, slotsPerVelocity), index});
-        sortRanks_(particles);
+        return {lowest, width};
     }
 
 
-    // Same result as one std::sort, in half the time for 100 to 1000 particles, which are few per
-    // bucket: the thinning is the main cost of a redraw
-    void sortRanks_(std::span<Particle_t const> const particles)
+    // copies ranked_ to sorted_, bucket after bucket, and returns where each bucket starts
+    auto distributeInBuckets_()
     {
-        auto const bucketOf = [](auto const& ranked) {
+        auto const bucketOf = [](RankedParticle const& ranked) {
             return static_cast<std::size_t>(ranked.rank >> (rankBits - bucketBits));
         };
 
@@ -144,21 +160,38 @@ private:
             bucketStart[bucket + 1] += bucketStart[bucket];
 
         sorted_.resize(ranked_.size());
-        auto next = bucketStart;
+        auto nextInBucket = bucketStart;
         for (auto const& ranked : ranked_)
-            sorted_[next[bucketOf(ranked)]++] = ranked;
+            sorted_[nextInBucket[bucketOf(ranked)]++] = ranked;
+        return bucketStart;
+    }
 
-        // Equal ranks: particles split from the same one may still be very close to each other
-        auto const before = [&](auto const& left, auto const& right) {
+
+    struct RankOrder
+    {
+        std::span<Particle_t const> particles;
+
+        bool operator()(RankedParticle const& left, RankedParticle const& right) const
+        {
             if (left.rank != right.rank)
                 return left.rank < right.rank;
-            auto const& l = particles[left.index];
-            auto const& r = particles[right.index];
-            return std::tie(l.v, l.delta) < std::tie(r.v, r.delta);
-        };
-        for (std::size_t bucket = 0; bucket < nbrBuckets; ++bucket)
-            std::sort(sorted_.data() + bucketStart[bucket],
-                      sorted_.data() + bucketStart[bucket + 1], before);
+
+            // particles split from the same one may still be very close to each other
+            auto const& leftParticle  = particles[left.index];
+            auto const& rightParticle = particles[right.index];
+            return std::tie(leftParticle.v, leftParticle.delta)
+                   < std::tie(rightParticle.v, rightParticle.delta);
+        }
+    };
+
+
+    // summed in sorted order, for the last digits not to depend on the order in memory
+    double totalWeight_(std::span<Particle_t const> const particles) const
+    {
+        double total = 0;
+        for (auto const& ranked : sorted_)
+            total += particles[ranked.index].weight;
+        return total;
     }
 
 
