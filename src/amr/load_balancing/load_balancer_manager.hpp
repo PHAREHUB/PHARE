@@ -9,6 +9,7 @@
 #include <SAMRAI/hier/PatchLevel.h>
 #include <SAMRAI/pdat/CellVariable.h>
 
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -41,7 +42,14 @@ public:
     void setLoadBalancer(std::shared_ptr<SAMRAI::mesh::CascadePartitioner> loadBalancer)
     {
         loadBalancer_ = loadBalancer;
-        loadBalancer_->setWorkloadPatchDataIndex(id_);
+
+        // Without a workload SAMRAI balances the number of cells. With one it balances twice at
+        // each regrid, first the cells then the workload: when all cells weigh the same, the
+        // second pass only cuts slivers off patches that were balanced within the tolerance.
+        // The workload is for all levels or none: SAMRAI cannot exempt the coarse levels.
+        if (std::ranges::any_of(loadBalancerEstimators_,
+                                [](auto const& lbe) { return lbe && !lbe->isUniform(); }))
+            loadBalancer_->setWorkloadPatchDataIndex(id_);
     }
 
     void allocate(SAMRAI::hier::Patch& patch, double const allocateTime);
