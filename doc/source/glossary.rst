@@ -160,8 +160,9 @@ Mesh and adaptive mesh refinement
    sub-cycling
       A finer level advancing with several smaller time steps for one step of
       the level below. PHARE asks SAMRAI for fine steps no larger than the
-      coarse step divided by 4 (refinement ratio 2, squared); with a fixed
-      coarse step, always the case in hybrid, this gives exactly 4 sub-steps.
+      coarse step divided by 4 (refinement ratio 2, squared), or by 2 in MHD
+      without Hall; with a fixed coarse step, always the case in hybrid, this
+      gives exactly 4 sub-steps (2 in MHD without Hall).
       See :doc:`/dev/subcycling`.
 
    time interpolation

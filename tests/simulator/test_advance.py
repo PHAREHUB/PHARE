@@ -19,7 +19,7 @@ from pyphare.pharesee.geometry import hierarchy_overlaps, level_ghost_boxes
 from pyphare.pharesee.hierarchy.hierarchy import format_timestamp
 from tests.simulator import SimulatorTest, diff_boxes
 
-# hard coded in C++ MultiPhysicsIntegrator::getMaxFinerLevelDt
+# ratio^2 for hybrid levels, set in C++ MultiPhysicsIntegrator::getMaxFinerLevelDt
 N_SUBCYCLES = 4
 
 

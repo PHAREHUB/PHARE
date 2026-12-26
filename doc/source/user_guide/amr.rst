@@ -27,7 +27,8 @@ cover the refined region.
 
 Finer cells also need shorter time steps. A finer level takes time steps 4
 times smaller than the level just below it (the ratio squared), so it does 4
-small steps while the coarser level does one.
+small steps while the coarser level does one. In :term:`MHD` without the Hall
+term it does 2 steps, each 2 times smaller.
 
 You choose where the fine levels go in one of two ways:
 

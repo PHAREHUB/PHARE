@@ -146,6 +146,21 @@ TYPED_TEST(SimulatorTest, knowsWhichModelIsSolvedAtAGivenLevel)
 
 
 
+TYPED_TEST(SimulatorTest, hybridLevelsDivideTheCoarserDtByRatioSquared)
+{
+    TypeParam sim;
+    auto& multiphysInteg = *sim.getMultiPhysicsIntegrator();
+
+    for (int iLevel = 1; iLevel < sim.hierarchy->getNumberOfLevels(); ++iLevel)
+    {
+        auto const& ratio = sim.hierarchy->getRatioToCoarserLevel(iLevel);
+        EXPECT_DOUBLE_EQ(0.25, multiphysInteg.getMaxFinerLevelDt(iLevel, 1., ratio));
+    }
+}
+
+
+
+
 TYPED_TEST(SimulatorTest, returnsCorrectMessengerForEachLevel)
 {
     TypeParam sim;

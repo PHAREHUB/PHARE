@@ -19,16 +19,18 @@ Why
 
 A fine mesh needs a small time step. Hybrid whistler waves need
 :math:`\Delta t \propto \Delta x^2`: halve the cell size and :math:`\Delta t`
-must be divided by 4. With a fixed time step PHARE asks for exactly that bound;
-with an adaptive one (MHD) each level asks for its own stable step. The
-integrator (SAMRAI) then fills the coarse step with equal sub-steps.
+must be divided by 4. MHD without Hall has no whistler, its wave limit scales
+like :math:`\Delta x`: divided by 2 is enough. With a fixed time step PHARE asks
+for exactly that bound; with an adaptive one (MHD) each level asks for its own
+stable step. The integrator (SAMRAI) then fills the coarse step with equal
+sub-steps.
 
 .. claim C-sc-02
 
-* ``getMaxFinerLevelDt`` returns the coarse step divided by ``ratio²``; the
-  comment in the code gives the whistler reason
-  (:src:`src/amr/multiphysics_integrator.hpp#L527-L530`). The ratio is 2
-  (:src:`src/amr/amr_constants.hpp#L9`).
+* ``MultiPhysicsIntegrator::getMaxFinerLevelDt`` returns the coarse step divided
+  by ``ratio`` between two MHD levels without Hall, whatever the resistivity,
+  and by ``ratio²`` otherwise: whistler waves (hybrid, Hall) need it. The ratio
+  is 2 (:src:`src/amr/amr_constants.hpp#L9`).
 
 How many sub-steps?
 -------------------
@@ -54,7 +56,8 @@ number of sub-steps :math:`n`.
 
 * **Fixed time step (hybrid and MHD):** the bound is the level's fixed step,
   the coarse step divided by :math:`\text{ratio}^2`, so :math:`n = 4` at every
-  level, sub-step :math:`\Delta t/4`. Hybrid only has a fixed step (the hybrid
+  level, sub-step :math:`\Delta t/4`; in MHD without Hall, divided by the
+  ratio, so :math:`n = 2`. Hybrid only has a fixed step (the hybrid
   solver refuses an adaptive one, :src:`src/amr/solvers/solver_ppc.hpp#L330`).
 
 .. claim C-sc-04
@@ -69,9 +72,8 @@ number of sub-steps :math:`n`.
   limit tends to :math:`\Delta x^2` on fine grids; faster waves on the fine
   level give more.
 * The first sub-step of a level, after start-up or after the regrid that
-  created it, has no stable step yet and uses the fixed-step bound, coarse
-  step / :math:`\text{ratio}^2`. A uniform ideal-MHD state therefore takes 3
-  sub-steps in the first coarse step (¼, then two of ⅜), then 2.
+  created it, has no stable step yet and uses the fixed-step bound: ½ of the
+  coarse step without Hall, ¼ with Hall.
 * Level 0 takes its own stable step (``computeStableDt``); the finer levels do
   not shorten it.
 * The run stops with an error when a level's stable step is more than
@@ -123,7 +125,7 @@ Order of the advances
 
 Look at the numbers, then at the green marks. Level 0 steps once; then each
 level-1 step is followed by its four level-2 steps. With :math:`n = 4`
-everywhere that is :math:`1 + 4 + 16 = 21` level steps.
+everywhere (hybrid) that is :math:`1 + 4 + 16 = 21` level steps.
 
 .. claim C-sc-05
 

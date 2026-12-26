@@ -109,6 +109,8 @@ namespace solver
             , isAdaptive_{cppdict::get_value(dict, "time_step/mode", core::TimeStepType::constant)
                           == core::TimeStepType::adaptive}
             , constantDt_{cppdict::get_value(dict, "time_step/value", 0.)}
+            , nbrMHDLevels_{cppdict::get_value(dict, "AMR/max_mhd_level", 0)}
+            , isHallMHD_{cppdict::get_value(dict, "algo/fv_method/hall", false)}
             , levelDts_(nbrOfLevels_, std::numeric_limits<double>::quiet_NaN())
             , cfl_{isAdaptive_
                        ? CFLNumbers{dict["time_step"]["cfl_wave"].template to<double>(),
@@ -486,7 +488,12 @@ namespace solver
 
         /**
          * @brief Return the dt bound of a finer level from the dt of its coarser level:
-         * coarseDt / r^2.
+         * - coarseDt / r between two MHD levels without Hall: dt ~ dx,
+         * - coarseDt / r^2 otherwise: whistler waves (hybrid, Hall MHD) need dt ~ dx^2.
+         *
+         * The resistivity is not considered: in constant time-stepping mode without Hall, the
+         * diffusive number eta dt / dx^2 doubles at each finer level, so a large eta can limit dt
+         * on the finest level. The adaptive mode accounts for it.
          *
          * Only place that implements the time ratio logic between levels. It mostly applies to
          * constant time-stepping mode, but also has some effect in adaptive time-stepping (see
@@ -510,24 +517,22 @@ namespace solver
          *   here, but as only the level number is passed, the MultiPhysicsIntegrator would need
          *   the hierarchy as a member.
          *
-         * In the future, the current hardcoded rule dt_finer = dt_coarser / r^2 could be
-         * replaced by a call to the finer level's solver, responsible for deciding, from its own
-         * model and from the coarser level's model and solver, how the finer level's dt is
-         * bounded by the coarser one. Both are needed because the Hall term is a solver option,
-         * not a model property: e.g. ideal MHD over ideal MHD could use r, Hall MHD over Hall MHD
-         * needs r^2, and a hybrid level should only sit below Hall MHD.
+         * In the future, this rule could be replaced by a call to the finer level's solver,
+         * responsible for deciding, from its own model and from the coarser level's model and
+         * solver, how the finer level's dt is bounded by the coarser one.
          *
+         * @param finerLevelNumber the number of the finer level
          * @param coarseDt the dt of the coarser level
          * @param ratio the refinement ratio between the two levels
          * @return the maximum dt allowed on the finer level
          */
-        double getMaxFinerLevelDt(int const /*finerLevelNumber*/, double const coarseDt,
+        double getMaxFinerLevelDt(int const finerLevelNumber, double const coarseDt,
                                   SAMRAI::hier::IntVector const& ratio) override
         {
-            // whistler waves require the dt ~ dx^2
-            // so dividing the mesh size by ratio means dt
-            // needs to be divided by ratio^2.
-            return coarseDt / (ratio.max() * ratio.max());
+            // MHD levels are the coarsest ones: a finer MHD level has an MHD coarser level
+            bool const hasWhistlers = isHallMHD_ or finerLevelNumber >= nbrMHDLevels_;
+            int const r             = ratio.max();
+            return coarseDt / (hasWhistlers ? r * r : r);
         }
 
 
@@ -783,6 +788,8 @@ namespace solver
         std::unique_ptr<amr::LoadBalancerManager<dimension>> load_balancer_manager_;
         bool const isAdaptive_;
         double const constantDt_;
+        int const nbrMHDLevels_; //!< levels below this number are MHD, the others hybrid
+        bool const isHallMHD_;
         /**
          * @brief The dt of each level.
          *
