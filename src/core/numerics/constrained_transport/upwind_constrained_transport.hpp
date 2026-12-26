@@ -34,14 +34,15 @@ public:
     {
         auto& E       = mhd_state.E;
         auto const& B = mhd_state.B;
+        auto const& V = mhd_state.V;
 
         auto& Ex = E(Component::X);
         auto& Ey = E(Component::Y);
         auto& Ez = E(Component::Z);
 
-        layout_.evalOnBox(Ex, [&](auto&... args) { ExEq_(ct_state, Ex, B, {args...}); });
-        layout_.evalOnBox(Ey, [&](auto&... args) { EyEq_(ct_state, Ey, B, {args...}); });
-        layout_.evalOnBox(Ez, [&](auto&... args) { EzEq_(ct_state, Ez, B, {args...}); });
+        layout_.evalOnBox(Ex, [&](auto&... args) { ExEq_(ct_state, Ex, B, V, {args...}); });
+        layout_.evalOnBox(Ey, [&](auto&... args) { EyEq_(ct_state, Ey, B, V, {args...}); });
+        layout_.evalOnBox(Ez, [&](auto&... args) { EzEq_(ct_state, Ez, B, V, {args...}); });
 
         if (non_ideal_electric_state.active())
         {
@@ -53,7 +54,12 @@ public:
     }
 
 private:
-    void ExEq_(auto& ct_state, auto& Ex, auto const& B, MeshIndex<dimension> idx) const
+    // Along an invariant direction the edge coincides with a face (2D: Ex and Ey, 1D: Ey and Ez).
+    // Each side takes its own normal velocity, reconstructed from the cell centers as in the
+    // Godunov flux: with Rusanov and HLL the electric field is then the Riemann flux of the
+    // transverse magnetic field.
+    void ExEq_(auto& ct_state, auto& Ex, auto const& B, auto const& V,
+               MeshIndex<dimension> idx) const
     {
         if constexpr (dimension == 1)
             Ex(idx) = 0.;
@@ -61,11 +67,11 @@ private:
         {
             auto [BzL, BzR]
                 = Reconstruction_t::template reconstruct<Direction::Y>(B(Component::Z), idx);
+            auto [vyL, vyR]
+                = Reconstruction_t::template reconstruct<Direction::Y>(V(Component::Y), idx);
 
-            auto FL = BzL * ct_state.vt_y(Component::Y)(idx)
-                      - B(Component::Y)(idx) * ct_state.vt_y(Component::Z)(idx);
-            auto FR = BzR * ct_state.vt_y(Component::Y)(idx)
-                      - B(Component::Y)(idx) * ct_state.vt_y(Component::Z)(idx);
+            auto FL = BzL * vyL - B(Component::Y)(idx) * ct_state.vt_y(Component::Z)(idx);
+            auto FR = BzR * vyR - B(Component::Y)(idx) * ct_state.vt_y(Component::Z)(idx);
 
             Ex(idx) = -(ct_state.aL_y(idx) * FL + ct_state.aR_y(idx) * FR)
                       + (ct_state.dR_y(idx) * BzR - ct_state.dL_y(idx) * BzL);
@@ -112,17 +118,18 @@ private:
         }
     }
 
-    void EyEq_(auto& ct_state, auto& Ey, auto const& B, MeshIndex<dimension> idx) const
+    void EyEq_(auto& ct_state, auto& Ey, auto const& B, auto const& V,
+               MeshIndex<dimension> idx) const
     {
         if constexpr (dimension <= 2)
         {
             auto [BzL, BzR]
                 = Reconstruction_t::template reconstruct<Direction::X>(B(Component::Z), idx);
+            auto [vxL, vxR]
+                = Reconstruction_t::template reconstruct<Direction::X>(V(Component::X), idx);
 
-            auto FL = BzL * ct_state.vt_x(Component::X)(idx)
-                      - B(Component::X)(idx) * ct_state.vt_x(Component::Z)(idx);
-            auto FR = BzR * ct_state.vt_x(Component::X)(idx)
-                      - B(Component::X)(idx) * ct_state.vt_x(Component::Z)(idx);
+            auto FL = BzL * vxL - B(Component::X)(idx) * ct_state.vt_x(Component::Z)(idx);
+            auto FR = BzR * vxR - B(Component::X)(idx) * ct_state.vt_x(Component::Z)(idx);
 
             Ey(idx) = (ct_state.aL_x(idx) * FL + ct_state.aR_x(idx) * FR)
                       - (ct_state.dR_x(idx) * BzR - ct_state.dL_x(idx) * BzL);
@@ -168,17 +175,18 @@ private:
         }
     }
 
-    void EzEq_(auto& ct_state, auto& Ez, auto const& B, MeshIndex<dimension> idx) const
+    void EzEq_(auto& ct_state, auto& Ez, auto const& B, auto const& V,
+               MeshIndex<dimension> idx) const
     {
         if constexpr (dimension == 1)
         {
             auto [ByL, ByR]
                 = Reconstruction_t::template reconstruct<Direction::X>(B(Component::Y), idx);
+            auto [vxL, vxR]
+                = Reconstruction_t::template reconstruct<Direction::X>(V(Component::X), idx);
 
-            auto FL = ByL * ct_state.vt_x(Component::X)(idx)
-                      - B(Component::X)(idx) * ct_state.vt_x(Component::Y)(idx);
-            auto FR = ByR * ct_state.vt_x(Component::X)(idx)
-                      - B(Component::X)(idx) * ct_state.vt_x(Component::Y)(idx);
+            auto FL = ByL * vxL - B(Component::X)(idx) * ct_state.vt_x(Component::Y)(idx);
+            auto FR = ByR * vxR - B(Component::X)(idx) * ct_state.vt_x(Component::Y)(idx);
 
             Ez(idx) = -(ct_state.aL_x(idx) * FL + ct_state.aR_x(idx) * FR)
                       + (ct_state.dR_x(idx) * ByR - ct_state.dL_x(idx) * ByL);

@@ -31,9 +31,6 @@ public:
         return PerIndex{Frho, {FrhoVx, FrhoVy, FrhoVz}, {FBx, FBy, FBz}, FEtot};
     }
 
-    // the normal component is actually needed for the 1D riemann solver for E in 1D and 2D. We
-    // could have an if constexpr on the dimension there, and have an extra template on the
-    // direction.
     static auto vector_riemann_averaging(auto const& L, auto const& R)
     {
         return PerIndexVector<double>{0.5 * (L.x + R.x), 0.5 * (L.y + R.y), 0.5 * (L.z + R.z)};
