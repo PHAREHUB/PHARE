@@ -66,6 +66,11 @@ namespace amr
 
         void removeLevel(int const /*levelNumber*/) override {}
 
+        void beforeLevelRemoval(hierarchy_ptr const& /*hierarchy*/, int const /*levelNumber*/,
+                                IPhysicalModel& /*model*/) override
+        {
+        }
+
         std::unique_ptr<IMessengerInfo> emptyInfoFromCoarser() override
         {
             return std::make_unique<MHDMessengerInfo>();
@@ -121,6 +126,14 @@ namespace amr
         }
         void fillDensityBorders(IonsT& /*ions*/, level_t& /*level*/,
                                 double const /*fillTime*/) override
+        {
+        }
+        void fillIonMomentGhosts(IonsT& /*ions*/, level_t& /*level*/,
+                                 double const /*fillTime*/) override
+        {
+        }
+        void fillIonMomentGhosts(hierarchy_ptr const& /*hierarchy*/, IonsT& /*ions*/,
+                                 level_t& /*level*/, double const /*fillTime*/) override
         {
         }
 

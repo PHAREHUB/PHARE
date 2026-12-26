@@ -52,8 +52,8 @@ Tests that check something
   test that measures the order of the scheme in more than one dimension.
 * **Shock tube with boundaries** (``py3_mhd_shock_with_boundaries_mpi_n_10``, level 11,
   10 ranks). The density is finite and the first interior cell stays within 5 % of the
-  left state (:src:`tests/functional/mhd_shock/shock_with_boundaries.py#L66`,
-  :src:`tests/functional/mhd_shock/shock_with_boundaries.py#L76`).
+  left state (:src:`tests/functional/mhd_shock/shock_with_boundaries.py#L66-L68`,
+  :src:`tests/functional/mhd_shock/shock_with_boundaries.py#L76-L79`).
 * **Harris sheet with boundaries** (``py3_mhd_harris_with_boundaries_mpi_n_10``, level 11).
   No NaN in B, and :math:`|B_y|` at the walls below :math:`10^{-6}`
   (:src:`tests/functional/mhd_harris/harris_with_boundaries.py#L54-L73`).

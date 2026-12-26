@@ -40,6 +40,7 @@ namespace amr
         std::string modelMagnetic;
         std::string modelElectric;
         std::string modelIonChargeFlux;
+        std::string modelIonChargeFluxE; // ion current on the E nodes, read by Ohm (#1577)
         std::string modelIonDensity;
 
         // store names of vector fields that need to be initialized by refinement

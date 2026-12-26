@@ -9,6 +9,7 @@ import pyphare.pharein as ph
 from pyphare import cpp
 from pyphare.pharesee.run import Run
 from pyphare.simulator.simulator import Simulator
+from tests.simulator import composite_mass
 from tests.simulator.advance.test_advance_hybrid import HybridAdvanceTest
 
 mpl.use("Agg")
@@ -284,16 +285,8 @@ def check_refined_particles(diagdir):
 
 
 def check_invariants(diagdir):
-    """exact on the periodic L0: particle count, mean By (= 0) and mean Bz (= 0.5)"""
+    """exact on the periodic L0: mean By (= 0) and mean Bz (= 0.5)"""
     run = Run(diagdir)
-
-    cells = simulation_params(diagdir)["cells"]
-    n_L0 = sum(
-        patch.patch_datas["protons_domain"].size()
-        for patch in run.GetParticles(final_time, "protons").level(0).patches
-    )
-    if n_L0 != cells * nppc:
-        raise RuntimeError(f"L0 particle count {n_L0} != {cells * nppc}")
 
     B = run.GetB(final_time, all_primal=False)  # native grid, no duplicated nodes
     for qty, expected in (("By", 0.0), ("Bz", 0.5)):
@@ -310,6 +303,28 @@ def check_invariants(diagdir):
             raise RuntimeError(f"L0 mean {qty} = {mean} != {expected}")
 
 
+def check_nbr_of_particles(diagdir):
+    """exact on a periodic L0 with no finer level to take ions from"""
+    cells = simulation_params(diagdir)["cells"]
+    n_L0 = sum(
+        patch.patch_datas["protons_domain"].size()
+        for patch in Run(diagdir).GetParticles(final_time, "protons").level(0).patches
+    )
+    if n_L0 != cells * nppc:
+        raise RuntimeError(f"L0 particle count {n_L0} != {cells * nppc}")
+
+
+def check_same_mass(diagdir, reference):
+    """the ions that cross the borders of the levels neither create nor lose plasma on average.
+    The deck has no seed: 0.04 to 0.54 % measured over 4 runs"""
+    mass, expected = (
+        composite_mass(Run(d).GetParticles(final_time, "protons"), final_time)
+        for d in (diagdir, reference)
+    )
+    if not np.abs(mass / expected - 1) < 2e-2:
+        raise RuntimeError(f"mass {mass} of {diagdir} != {expected} of {reference}")
+
+
 def main():
     sim = noRefinement(diagdir="noRefinement")
     Simulator(sim).run().reset()
@@ -323,6 +338,8 @@ def main():
         check_refined_particles("withTagging")
         for diagdir in ("noRefinement", "withTagging"):
             check_invariants(diagdir)
+        check_nbr_of_particles("noRefinement")
+        check_same_mass("withTagging", reference="noRefinement")
 
 
 if __name__ == "__main__":

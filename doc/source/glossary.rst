@@ -149,8 +149,9 @@ Mesh and adaptive mesh refinement
    coarsening
       Replacing coarse-level values by values taken from the finer level, where
       a finer level exists. In the hybrid solver the electric field is averaged
-      along each edge from the fine edges, the ion moments are copied from the
-      fine node that sits on the coarse node, and the magnetic field is not
+      along each edge from the fine edges, and so is the ion current on the E
+      edges; the charge density is copied from the fine node that sits on the
+      coarse node, and the magnetic field is not
       coarsened: it is recomputed by :term:`reflux`. See :doc:`/dev/coarsening`.
 
    tagging
@@ -172,8 +173,9 @@ Mesh and adaptive mesh refinement
 
    synchronization
       The moment a finer level has caught up in time with the level below,
-      which then takes the finer level's result. Hybrid coarsens E and the ion
-      moments and recomputes B by :term:`reflux`; MHD redoes its coarse step
+      which then takes the finer level's result. Hybrid coarsens E, the ion
+      moments and the ions near the border of the finer level, and recomputes B by
+      :term:`reflux`; MHD redoes its coarse step
       with the fine fluxes. See :doc:`/dev/refluxing` and :doc:`/dev/coarsening`.
 
    regridding

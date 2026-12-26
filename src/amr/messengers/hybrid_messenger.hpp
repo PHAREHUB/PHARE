@@ -130,6 +130,15 @@ namespace amr
          */
         void removeLevel(int const levelNumber) override { strat_->removeLevel(levelNumber); }
 
+        /**
+         * @brief see IMessenger::beforeLevelRemoval
+         */
+        void beforeLevelRemoval(hierarchy_ptr const& hierarchy, int const levelNumber,
+                                IPhysicalModel& model) override
+        {
+            strat_->beforeLevelRemoval(hierarchy, levelNumber, model);
+        }
+
 
 
         /**
@@ -350,6 +359,17 @@ namespace amr
         void fillDensityBorders(IonsT& ions, level_t& level, double const fillTime)
         {
             strat_->fillDensityBorders(ions, level, fillTime);
+        }
+
+        void fillIonMomentGhosts(IonsT& ions, level_t& level, double const fillTime)
+        {
+            strat_->fillIonMomentGhosts(ions, level, fillTime);
+        }
+
+        void fillIonMomentGhosts(std::shared_ptr<SAMRAI::hier::PatchHierarchy> const& hierarchy,
+                                 IonsT& ions, level_t& level, double const fillTime)
+        {
+            strat_->fillIonMomentGhosts(hierarchy, ions, level, fillTime);
         }
 
         /* -------------------------------------------------------------------------

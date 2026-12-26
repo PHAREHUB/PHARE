@@ -135,6 +135,15 @@ namespace amr
          */
         virtual void removeLevel(int const levelNumber) = 0;
 
+        /**
+         * @brief beforeLevelRemoval is called when SAMRAI is about to remove levelNumber without
+         * replacing it, while it is still in the hierarchy: last chance for the next coarser level
+         * to take from it what synchronize() does not give.
+         */
+        virtual void beforeLevelRemoval(hierarchy_ptr const& hierarchy, int const levelNumber,
+                                        IPhysicalModel& model)
+            = 0;
+
 
 
         /**

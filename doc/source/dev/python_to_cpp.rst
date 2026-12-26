@@ -30,7 +30,7 @@ The picture
    initialize(), advance() in a loop | | /dev/one_time_step
 
 Steps 1 to 4 happen in that order inside ``Simulator.setup()``
-(:src:`pyphare/pyphare/simulator/simulator.py#L104-L128`).
+(:src:`pyphare/pyphare/simulator/simulator.py#L104-L122`).
 
 
 How it works

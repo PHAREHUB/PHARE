@@ -300,6 +300,43 @@ To see what was tagged, write the ``"tags"`` quantity with the diagnostics
 For the theory, see :doc:`/numerics/amr`.
 
 
+Hybrid runs: the ions under a fine level
+----------------------------------------
+
+Where there is a fine level, the coarser level below still has its own ions.
+Both sets describe the same plasma, but the coarse ones move in coarse fields,
+so with time they become a less good version of it. Across a shock for
+instance, they are heated by a shock spread over coarse cells.
+
+Most of them do not matter: where the fine level is, the fine solution
+replaces the coarse one. The coarse ions near the *border* of the fine level do
+matter, because they soon move out of it and become the plasma of the coarse
+region. So at the end of each coarse step PHARE *redraws* them: it removes the
+coarse ions in a band of 5 to 7 coarse cells inside the border, and puts there
+a sample of the fine ions of the same cells. What comes out of the fine region
+is then the plasma that was computed with fine cells.
+
+* There is nothing to set, it is always done, with ``"boxes"`` and with
+  ``"tagging"``. When a fine region moves or disappears, all the coarse ions
+  that were under it are redrawn first.
+* Ions are copied, never merged or averaged: beams and other
+  non-Maxwellian distributions are kept.
+* The mass in each redrawn cell is exact. Momentum and energy are right on
+  average, with the noise you expect from the number of particles per cell.
+
+What it changes when you look at your results:
+
+* **Use the finest level available at each place.** The coarse ions far inside
+  a fine region are not redrawn: do not use them for a distribution function
+  or a mean.
+* **The number of ions on level 0 changes with time**, by a few percent or
+  less, even in a periodic box. So does the total mass of level 0, because it
+  includes those hidden ions. To check that mass is conserved, count each
+  region once, on its finest level.
+
+How it is done: :ref:`dev-coarsening-ions`.
+
+
 Common mistakes
 ---------------
 

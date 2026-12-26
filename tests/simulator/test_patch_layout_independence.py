@@ -15,7 +15,8 @@ must agree on every level, to round-off.
 - on every run, the nodes shared by the domains of several patches (patch borders, periodic
   images included) hold the same bits on all of them; ghost nodes may differ.
 - a run with tagging and regrids, overlapping patches included: shared domain nodes as above,
-  and the number of level 0 particles is constant (periodic domain).
+  and the mass of the plasma is constant (periodic domain): that of each cell is held by the
+  particles of the finest level there, as those of level 0 are redrawn from level 1 under it.
 """
 
 import unittest
@@ -26,8 +27,9 @@ from ddt import data, ddt, unpack
 
 import pyphare.pharein as ph
 from pyphare.core.box import Box1D, Box2D
+from pyphare.pharesee.run import Run
 from pyphare.simulator.simulator import Simulator
-from tests.simulator import SimulatorTest
+from tests.simulator import SimulatorTest, composite_mass
 
 ph.NO_GUI()
 
@@ -35,6 +37,7 @@ dl = 0.125
 time_step = 0.00125
 time_step_nbr = 5
 small_patch_size = 8
+composite_mass_rtol = 1e-3  # measured: 2.3e-4, from the ions that cross the level borders
 field_ghost_width = {1: 2, 2: 4, 3: 4}  # hybrid_options.hpp
 
 two_level_cells = {1: 64, 2: 32}
@@ -309,8 +312,9 @@ class PatchLayoutIndependenceTest(SimulatorTest):
 
         counts = self.particle_counts(diag_dir, times)
         self.assertGreater(max(ilvl for _, ilvl in counts), 0, "no refined level")
-        level0 = {counts[(time, 0)] for time in times}
-        self.assertEqual(len(level0), 1, f"level 0 particles {level0}")
+        ions = Run(diag_dir)
+        masses = [composite_mass(ions.GetParticles(t, "protons"), t) for t in times]
+        np.testing.assert_allclose(masses, masses[0], rtol=composite_mass_rtol)
         self.check_shared_domain_nodes(diag_dir, ndim, cells, times)
 
 
