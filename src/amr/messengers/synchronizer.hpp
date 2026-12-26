@@ -11,12 +11,13 @@ class Synchronizer : private Communicator<SynchronizerTypes, ResourcesManager::d
 {
 public:
     Synchronizer(std::string const& name, std::shared_ptr<ResourcesManager> const& rm,
-                 std::shared_ptr<SAMRAI::hier::CoarsenOperator> coarsenOp)
+                 std::shared_ptr<SAMRAI::hier::CoarsenOperator> coarsenOp,
+                 std::shared_ptr<SAMRAI::xfer::VariableFillPattern> fillPattern = nullptr)
     {
         auto id = rm->getID(name);
         if (id)
         {
-            this->add_algorithm()->registerCoarsen(*id, *id, coarsenOp);
+            this->add_algorithm()->registerCoarsen(*id, *id, coarsenOp, fillPattern);
         }
     }
 
@@ -46,6 +47,15 @@ public:
 
         for (auto const& algo : this->algos)
             this->findSchedule(algo, levelNumber)->coarsenData();
+    }
+
+
+    /** @brief builds the schedules from a level to the other, uses them once, discards them. */
+    void syncTransient(std::shared_ptr<SAMRAI::hier::PatchLevel> const& coarse,
+                       std::shared_ptr<SAMRAI::hier::PatchLevel> const& fine)
+    {
+        for (auto const& algo : this->algos)
+            algo->createSchedule(coarse, fine)->coarsenData();
     }
 };
 } // namespace PHARE::amr
