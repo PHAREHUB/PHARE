@@ -83,8 +83,8 @@ private:
                   auto [SL, SR] = compute_hll_speeds(rhoL, rhoR, PL, PR, BdotBL, BdotBR, VcompL,
                                                      VcompR, BcompL, BcompR);
 
-                  auto PtL = PL + 0.5 * BdotBL;
-                  auto PtR = PR + 0.5 * BdotBR;
+                  auto PtL = PL + te_ * rhoL + 0.5 * BdotBL;
+                  auto PtR = PR + te_ * rhoR + 0.5 * BdotBR;
 
                   auto const Bn = BcompL; // is the same on both sides
                   // auto const Bn = (SR * BcompR - SL * BcompL) / (SR - SL);

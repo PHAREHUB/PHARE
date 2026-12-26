@@ -1,5 +1,7 @@
 #include "core/numerics/primite_conservative_converter/to_conservative_converter.hpp"
 #include "core/numerics/primite_conservative_converter/to_primitive_converter.hpp"
+#include "core/numerics/MHD_equations/MHD_equations.hpp"
+#include "core/numerics/riemann_solvers/hlld.hpp"
 
 #include "gtest/gtest.h"
 
@@ -97,6 +99,27 @@ TEST(Eos, EtotToPSubtractsTheIsothermalElectronTerm)
 
         EXPECT_DOUBLE_EQ(coldP - (gamma - 1.0) * te * rho * std::log(rho), hotP);
     }
+}
+
+// a density jump at rest, ions and electrons in balance, across a uniform normal B: a contact,
+// which HLLD resolves exactly. The electron pressure must be in the speed of the contact too
+TEST(Riemann, HLLDKeepsAContactAtRestWithWarmElectrons)
+{
+    using State        = PerIndex<double>;
+    double const gamma = 5.0 / 3.0, te = 0.2, Ptot = 1.0;
+    auto const side = [&](double const rho) {
+        return State{rho, {0., 0., 0.}, {0.5, 0., 0.}, Ptot - te * rho};
+    };
+    auto uL = side(1.), uR = side(3.);
+    MHDEquations const equations{gamma, te};
+    auto const fL = equations.compute<Direction::X>(uL);
+    auto const fR = equations.compute<Direction::X>(uR);
+
+    HLLD hlld{gamma, te};
+    auto const f = hlld.solve<Direction::X>(uL, uR, fL, fR);
+    EXPECT_NEAR(f.rho, 0., 1e-15);
+    EXPECT_NEAR(f.P, 0., 1e-15); // the energy flux
+    EXPECT_NEAR(f.V.x, Ptot + 0.5 * 0.25 - 0.25, 1e-14);
 }
 
 int main(int argc, char** argv)
