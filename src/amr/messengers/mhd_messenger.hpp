@@ -278,6 +278,13 @@ namespace amr
         }
 
 
+        // the coarse state under the level comes from the reflux
+        void beforeLevelRemoval(hierarchy_ptr const& /*hierarchy*/, int const /*levelNumber*/,
+                                IPhysicalModel& /*model*/) override
+        {
+        }
+
+
         void regrid(hierarchy_ptr const& hierarchy, int const levelNumber,
                     level_ptr const& oldLevel, IPhysicalModel& model,
                     double const initDataTime) override

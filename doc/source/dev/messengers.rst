@@ -148,7 +148,7 @@ When schedules are built
      - when level L is created; rebuilt if L was replaced
        (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L714-L753`)
    * - inter-level
-     - B, E and ion moment ghosts, level ghost particles (New), coarsening, reflux
+     - B, E and ion moment ghosts, level ghost particles (New), coarsening, ion redraw, reflux
      - in ``onHierarchyChanged``; rebuilt if any level 0..L was replaced
        (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L757-L775`)
    * - one fill only

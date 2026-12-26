@@ -229,6 +229,11 @@ coarsens:
   of the fine node on top of it;
 * the ion current on the electric-field positions, which Ohm's law reads
   (:doc:`hybrid_ohm`): like the electric field;
+* some ions: in the coarse cells near the border of the fine level, the coarse
+  ions are replaced by a sample of the fine ones, of the same mass. Coarse ions
+  that leave the fine level, or that are split into its
+  :term:`level ghost particles <level ghost particle>`, then come from the fine
+  solution too (see :doc:`/user_guide/amr`, and :ref:`dev-coarsening-ions` for the algorithm);
 * the magnetic field is not averaged. The coarse level redoes its Faraday
   update over the coarse step with the fine electric field, averaged in time
   over the fine sub-steps, where the fine level exists (this is called

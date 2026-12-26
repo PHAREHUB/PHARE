@@ -122,6 +122,59 @@ private:
     }
 };
 
+
+
+/**
+ * \brief VariableFillPattern used to send coarsened domain particles to the domain of the coarse
+ * patches.
+ *
+ * The default overlap also covers the ghost cells of the destination, and ParticlesData puts all
+ * it receives in its domain array: the particles near a patch border would be held twice.
+ */
+template<std::size_t dim>
+class ParticleDomainFillPattern : public SAMRAI::xfer::VariableFillPattern
+{
+public:
+    std::shared_ptr<SAMRAI::hier::BoxOverlap>
+    calculateOverlap(SAMRAI::hier::BoxGeometry const& dst_geometry,
+                     SAMRAI::hier::BoxGeometry const& src_geometry,
+                     SAMRAI::hier::Box const& /*dst_patch_box*/,
+                     SAMRAI::hier::Box const& /*src_mask*/, SAMRAI::hier::Box const& /*fill_box*/,
+                     bool const /*overwrite_interior*/,
+                     SAMRAI::hier::Transformation const& transformation) const override
+    {
+        auto const dst_box = dynamic_cast<SAMRAI::pdat::CellGeometry const&>(dst_geometry).getBox();
+        auto src_box       = dynamic_cast<SAMRAI::pdat::CellGeometry const&>(src_geometry).getBox();
+        transformation.transform(src_box);
+
+        SAMRAI::hier::BoxContainer boxes;
+        if (auto const overlap = src_box * dst_box; !overlap.empty())
+            boxes.pushBack(overlap);
+
+        return std::make_shared<SAMRAI::pdat::CellOverlap>(boxes, transformation);
+    }
+
+    std::string const& getPatternName() const override { return s_name_id; }
+
+private:
+    static inline std::string const s_name_id = "PARTICLE_DOMAIN_FILL_PATTERN";
+
+    SAMRAI::hier::IntVector const& getStencilWidth() override
+    {
+        return SAMRAI::hier::IntVector::getZero(SAMRAI::tbox::Dimension{dim});
+    }
+
+    std::shared_ptr<SAMRAI::hier::BoxOverlap>
+    computeFillBoxesOverlap(SAMRAI::hier::BoxContainer const& /*fill_boxes*/,
+                            SAMRAI::hier::BoxContainer const& /*node_fill_boxes*/,
+                            SAMRAI::hier::Box const& /*patch_box*/,
+                            SAMRAI::hier::Box const& /*data_box*/,
+                            SAMRAI::hier::PatchDataFactory const& /*pdf*/) const override
+    {
+        throw std::runtime_error("ParticleDomainFillPattern is not for refinement");
+    }
+};
+
 } // namespace PHARE::amr
 
 #endif /* PHARE_SRC_AMR_PARTICLES_PARTICLES_VARIABLE_FILL_PATTERN_H */

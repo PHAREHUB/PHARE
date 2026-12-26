@@ -12,6 +12,7 @@
 
 #include "refiner_pool.hpp"
 #include "synchronizer_pool.hpp"
+#include "ion_redraw.hpp"
 
 #include "amr/data/field/coarsening/moments_coarsener.hpp"
 #include "amr/types/amr_types.hpp"
@@ -264,6 +265,15 @@ namespace amr
 
 
 
+        void beforeLevelRemoval(hierarchy_ptr const& hierarchy, int const levelNumber,
+                                IPhysicalModel& model) override
+        {
+            auto& ions = dynamic_cast<HybridModel&>(model).state.ions;
+            ionRedraw_.everywhere(ions, *hierarchy, hierarchy->getPatchLevel(levelNumber));
+        }
+
+
+
         /**
          * @brief regrid performs the regriding communications for Hybrid to Hybrid messengers
          , all quantities that are in initialization refiners need to be regridded
@@ -276,6 +286,11 @@ namespace amr
             auto level        = hierarchy->getPatchLevel(levelNumber);
 
             bool const isRegriddingL0 = levelNumber == 0 and oldLevel;
+
+            // before anything reads the coarse ions: the new level is split from them where the
+            // old one was not, and they are alone where the old level was and the new one is not
+            if (levelNumber != rootLevelNumber)
+                ionRedraw_.everywhere(hybridModel.state.ions, *hierarchy, oldLevel);
 
             magneticRegriding_(hierarchy, level, oldLevel, hybridModel, initDataTime);
             electricInitRefiners_.regrid(hierarchy, levelNumber, oldLevel, initDataTime);
@@ -708,6 +723,8 @@ namespace amr
 
             chargeDensityPatchGhostsRefiners_.fill(levelNumber, time);
             chargeFluxEPatchGhostsRefiners_.fill(levelNumber, time);
+
+            ionRedraw_.nearBorder(hybridModel.state.ions, level);
         }
 
     private:
@@ -772,6 +789,7 @@ namespace amr
             electroSynchronizers_.registerLevel(hierarchy, level);
             chargeDensitySynchronizers_.registerLevel(hierarchy, level);
             ionChargeFluxSynchronizers_.registerLevel(hierarchy, level);
+            ionRedraw_.registerLevel(hierarchy, level);
         }
 
 
@@ -807,6 +825,7 @@ namespace amr
             electroSynchronizers_.removeLevel(levelNumber);
             chargeDensitySynchronizers_.removeLevel(levelNumber);
             ionChargeFluxSynchronizers_.removeLevel(levelNumber);
+            ionRedraw_.removeLevel(levelNumber);
             refluxSchedules.erase(levelNumber);
         }
 
@@ -1008,6 +1027,8 @@ namespace amr
 
             chargeDensitySynchronizers_.add(info->modelIonDensity, fieldMomentsCoarseningOp_,
                                             info->modelIonDensity);
+
+            ionRedraw_.registerPopulations(info->interiorParticles);
         }
 
 
@@ -1252,6 +1273,8 @@ namespace amr
         SynchronizerPool<rm_t> chargeDensitySynchronizers_{resourcesManager_};
         SynchronizerPool<rm_t> ionChargeFluxSynchronizers_{resourcesManager_};
         SynchronizerPool<rm_t> electroSynchronizers_{resourcesManager_};
+        IonRedraw<HybridModel> ionRedraw_{resourcesManager_,
+                                          InteriorParticleRefineOp::nbRefinedPart};
 
 
         // built in the ctor body (makeRefineOperators_) from the composite runtime kernels.

@@ -8,7 +8,7 @@ Coarsening
 
    You are here: :doc:`/dev/index` › :doc:`/dev/refluxing` › Coarsening
 
-**Applies to:** hybrid ✓ (E, charge density, charge flux on the nodes and on the E edges) | MHD ✓ (only the fine flux sums, inside the reflux; its state is never coarsened)
+**Applies to:** hybrid ✓ (E, charge density, charge flux on the nodes and on the E edges, ions near the fine level's border) | MHD ✓ (only the fine flux sums, inside the reflux; its state is never coarsened)
 
 **In one sentence:** :term:`coarsening` hands some fine quantities, averaged or
 copied, to the coarse level underneath when the two meet in time
@@ -133,7 +133,8 @@ What is coarsened
   charge flux on the E edges (``chargeFluxE``, the one Ohm reads), coarsened like E. Then :term:`reflux`
   (:doc:`refluxing`): the time-averaged fine E replaces the coarse
   :math:`E_\text{avg}` and coarse B is recomputed. After the coarsening, the
-  patch ghost cells of E, of the charge density and of ``chargeFluxE`` are refilled.
+  patch ghost cells of E, of the charge density and of ``chargeFluxE`` are refilled, and
+  the coarse ions near the border of the fine level are redrawn (:ref:`dev-coarsening-ions`).
 
 .. claim C-co-06 C-rx-08
 
@@ -142,6 +143,176 @@ What is coarsened
   (:src:`src/amr/messengers/mhd_messenger.hpp#L365-L372`,
   :src:`src/amr/messengers/mhd_messenger.hpp#L608-L620`,
   :src:`src/amr/solvers/solver_mhd.hpp#L347-L359`).
+
+
+.. _dev-coarsening-ions:
+
+The redraw of the coarse ions
+-----------------------------
+
+Why coarse ions are replaced
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Under a fine level, both levels push their own ions, in fields of different
+resolutions, so the coarse ions drift away from the fine ones. Most are
+*hidden*: the coarsened E and moments replace what they would give. Those near
+the border are not hidden:
+
+* they leave the fine level and become the plasma around it;
+* they are split into its level ghost particles
+  (:doc:`/dev/level_ghost_particles`), so they also enter it;
+* they are deposited on the nodes next to it.
+
+A 1D shock of Mach number 5 kept inside a fine level shows it. This is the plasma
+that comes out behind the level, averaged over :math:`t = 10` to 20:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 50 25 25
+
+   * -
+     - density
+     - temperature
+   * - fine cells everywhere (2 runs)
+     - 2.51
+     - 3.20
+   * - with the redraw (5 runs)
+     - 2.54
+     - 3.35
+   * - without it (2 runs)
+     - 3.20
+     - 2.02
+
+Without the redraw, this plasma has crossed the coarse shock.
+
+When they are replaced
+^^^^^^^^^^^^^^^^^^^^^^
+
+* ``IonRedraw::nearBorder``, at the end of ``postSynchronize``, so at each coarse
+  step: those under the fine level and near its border.
+* ``IonRedraw::everywhere``, at the start of ``regrid`` and in
+  ``beforeLevelRemoval``: all those under the old fine level. The hidden ones are
+  about to be split into a new level, or to be alone where the old one was.
+
+The class is in ``src/amr/messengers/ion_redraw.hpp``. The hybrid messenger owns it.
+
+Which cells
+^^^^^^^^^^^
+
+Those from which a coarse ion can act out of the fine level before the next
+redraw (``borderWidth``), in coarse cells:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 60 20 20
+
+   * -
+     - order 1
+     - orders 2, 3
+   * - the ion crosses at most one cell in a coarse step
+     - 1
+     - 1
+   * - its shape function reaches
+     - 1
+     - 2
+   * - Ohm's law, then Faraday's law
+     - 2
+     - 2
+   * - width of the border
+     - **4**
+     - **5**
+
+A deeper ion stays hidden until it reaches these cells, and is then replaced. The
+corrector step of the time integration carries its effect a little deeper than
+this count, but a much wider border changes nothing outside by more than
+:math:`10^{-6}` after 3000 steps of the shock above.
+
+With three levels or more, the coarse level can itself be the fine level of
+another one. The cells where that one takes ions are redrawn too, so that ions
+handed down two levels in the same synchronization are right.
+
+The cells are found once per change of the hierarchy, by subtracting SAMRAI
+boxes. The boxes of the whole level are used, periodic images included, so the
+result does not depend on how the level is cut in patches.
+
+The algorithm
+^^^^^^^^^^^^^
+
+``IonRedraw::redraw_`` does, on each level pair:
+
+#. erase the coarse ions in these cells;
+#. on the rank that has the fine patch, make the new ones in a temporary coarse
+   patch (``ParticlesCoarsenOperator``, called by a SAMRAI ``CoarsenSchedule``);
+#. SAMRAI sends them to the coarse patches, on any rank;
+   ``ParticleDomainFillPattern`` keeps them out of the ghost cells;
+#. where coarse patches overlap, all of them have received the ions: erase those
+   of the patches that do not own the cells.
+
+For each coarse cell, the operator takes the :math:`N` ions of its
+:math:`2^{dim}` fine cells, and ``ParticleThinner``
+(``src/core/data/particles/particle_thinner.hpp``) keeps
+:math:`K=\lceil N/n\rceil` of them, where :math:`n` is ``refined_particle_nbr``, the
+number of ions a coarse ion is split into. An ion that enters the fine level and
+leaves it is one ion again. Keeping one ion in :math:`2^{dim}`, to have as many per
+cell as the fine level, would change their number at each round trip when
+:math:`n \neq 2^{dim}`: by 6/8 in 3D by default.
+
+#. Sort the ions so that neighbours in the list have close velocities: velocity
+   space is cut in :math:`32^3` slots, taken in Morton order.
+#. Put them side by side on a line, each as long as its weight. The total length
+   is :math:`W`.
+#. Lay a comb of :math:`K` teeth on the line, one every :math:`W/K`, shifted by
+   one random number. The ions under the teeth are kept, each with the weight
+   :math:`W/K`.
+
+.. code-block:: text
+
+   ions    |  a  | b |   c   |  d  |  e  | f |  g  |   h   |
+   teeth       ^           ^           ^           ^
+   kept        a           c           e           g
+
+This is known as systematic sampling. It gives:
+
+* **an exact mass** in each cell: :math:`K` weights of :math:`W/K`;
+* **the other moments right on average** over the shift, because an ion is kept
+  with a probability proportional to its weight;
+* **little noise**: each region of velocity space keeps its share of the ions, so
+  the moments are 1.5 to 7 times less noisy than with an independent pick of each ion;
+* **no change of the distribution**: positions and velocities are those of real
+  fine ions. Merging ions would cool the plasma, and drawing new ones from a
+  Maxwellian would lose beams and anisotropies.
+
+Same ions whatever the patches and the ranks
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+* The random number of a cell is a hash of the time, the population, the level
+  and the cell. Nothing is stored for restarts.
+* The order of the ions in memory changes with the patches. Ties in the sort are
+  resolved with the exact velocities and positions, and weights are
+  summed in sorted order.
+* The last digits of the velocities change too. The highest velocity of a cell is
+  on the edge of the last slot, and is put in it explicitly.
+
+Cost
+^^^^
+
+On one core, a hybrid step takes 2 to 3 % more time in 2D (a square of 50 x 50 coarse
+cells refined in a domain of 100 x 100, 50 ions per cell), and less than 1 % in 1D.
+
+Most of it is the sort. A single ``std::sort`` took 55 ns per fine ion. The ions are
+now first distributed in 512 buckets, given by the first bits of their place in the
+Morton order, then each bucket, which has few ions, is sorted: 30 ns, for the same result.
+
+Redrawing only near the border matters more: redrawing all the coarse ions at each step
+cost 5 to 7 % in 1D and 2D shocks, for the same plasma out of the fine level within the noise.
+
+What is not conserved
+^^^^^^^^^^^^^^^^^^^^^
+
+The number of ions of a coarse level is not constant, even in a periodic domain,
+and neither is its total mass, which includes hidden ions. The mass of the plasma
+is that of the fine ions where there is a fine level, and of the coarse ions
+elsewhere: tests use ``composite_mass`` (``tests/simulator/__init__.py``).
 
 
 The tricks
@@ -182,6 +353,15 @@ domain nodes are not touched. The charge flux on the nodes is not refilled: only
 outputs read it, on the domain
 (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1004-L1007`,
 :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L698-L711`).
+
+
+Coarse ions near the border are redrawn from the fine ones
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+**Problem.** Coarsened fields and moments do not correct the coarse ions
+themselves, and those near the border of the fine level leave it.
+
+**Fix.** They are replaced by fine ions: :ref:`dev-coarsening-ions`.
 
 
 This is the last page of the chain: back to :doc:`subcycling`.

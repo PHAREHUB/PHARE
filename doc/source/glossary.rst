@@ -173,8 +173,9 @@ Mesh and adaptive mesh refinement
 
    synchronization
       The moment a finer level has caught up in time with the level below,
-      which then takes the finer level's result. Hybrid coarsens E and the ion
-      moments and recomputes B by :term:`reflux`; MHD redoes its coarse step
+      which then takes the finer level's result. Hybrid coarsens E, the ion
+      moments and the ions near the border of the finer level, and recomputes B by
+      :term:`reflux`; MHD redoes its coarse step
       with the fine fluxes. See :doc:`/dev/refluxing` and :doc:`/dev/coarsening`.
 
    regridding

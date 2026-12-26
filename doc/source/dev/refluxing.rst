@@ -65,7 +65,7 @@ When it runs
    then
    accumulate | for the next level up, if the coarse level is not level 0
    then
-   postSynchronize | refill patch ghosts (hybrid)
+   postSynchronize | refill patch ghosts, redraw the coarse ions near the fine level's border (hybrid)
 
 This is one pass of ``standardLevelSynchronization``, finest pair first
 (:src:`src/amr/multiphysics_integrator.hpp#L752-L783`); when the levels meet is
@@ -139,7 +139,8 @@ field redone with it.
 .. claim C-rf-08
 
 * The coarse B is never coarsened from the fine B: B is not in any
-  synchronizer, only E, charge density and the charge flux (on the nodes and on the E edges) are
+  synchronizer, only E, charge density, the charge flux (on the nodes and on the E edges) and
+  some ions are
   (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L994-L1011`).
   The coarse edge E is an average of fine edges or a copy, so the change of the
   flux through a coarse face is the sum of the changes of its fine faces
