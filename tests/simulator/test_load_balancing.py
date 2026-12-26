@@ -330,6 +330,75 @@ class LoadBalancingTest(SimulatorTest):
         )
         Simulator(drifting_load_config(sim)).run()
 
+    def test_mhd_regrid_keeps_patches_of_unchanged_region(self):
+        # the cells of an MHD level weigh the same: regridding a refined region that does not
+        # move must not cut its patches into smaller ones
+        if cpp.mpi_size() == 1:  # doesn't make sense
+            return
+
+        import h5py
+
+        n, dl = 64, 0.2
+        L = n * dl
+        steps = 4
+        sim = self.simulation(
+            time_step_nbr=steps,
+            time_step=0.005,
+            cells=(n, n),
+            dl=(dl, dl),
+            refinement="tagging",
+            regrid="always",
+            max_nbr_levels=2,
+            max_mhd_level=2,
+            nesting_buffer=1,
+            tag_buffer=2,
+            clustering="tile",
+            eta=0.0,
+            nu=0.0,
+            gamma=5.0 / 3.0,
+            reconstruction="Linear",
+            limiter="VanLeer",
+            riemann="Rusanov",
+            mhd_timestepper="TVDRK2",
+            hall=False,
+            model_options=["MHDModel"],
+            diag_options={
+                "format": "phareh5",
+                "options": {"dir": f"{diag_outputs}/mhd_patches", "mode": "overwrite"},
+            },
+        )
+
+        def constant(value):
+            return lambda x, y: value + 0.0 * x
+
+        ph.MHDModel(  # a current sheet at rest, across the domain
+            density=constant(1.0),
+            vx=constant(0.0),
+            vy=constant(0.0),
+            vz=constant(0.0),
+            bx=lambda x, y: np.tanh((y - L / 2) / 0.5),
+            by=lambda x, y: 0.1 * np.sin(2 * np.pi * x / L),
+            bz=constant(0.0),
+            p=lambda x, y: 1.5 - 0.5 * np.tanh((y - L / 2) / 0.5) ** 2,
+        )
+        ph.ElectromagDiagnostics(
+            quantity="B", write_timestamps=0.005 * np.arange(steps + 1)
+        )
+        Simulator(sim).run().reset()
+
+        # every rank compares (reads only): no rank waits on another
+        with h5py.File(f"{sim.diag_options['options']['dir']}/EM_B.h5", "r") as f:
+            boxes = [
+                sorted(
+                    (*map(int, p.attrs["lower"]), *map(int, p.attrs["upper"]))
+                    for p in f["t"][time]["pl1"].values()
+                )
+                for time in sorted(f["t"], key=float)
+            ]
+        self.assertEqual(len(boxes), steps + 1)
+        for after_regrids in boxes[1:]:
+            self.assertEqual(after_regrids, boxes[0])
+
     def test_rebalance_does_not_change_results(self):
         # imbalanced on init and not rebalanced then: rebalanced after the first step in one run,
         # never in the other. A rebalance moves data: it may change the order of some sums at
