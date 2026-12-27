@@ -69,6 +69,8 @@ void inline declare_etc_hybrid(py::module& m)
         .def(py::init<std::shared_ptr<Sim> const&, std::shared_ptr<amr::Hierarchy> const&>())
         .def("sync_merge", &DW::sync_merge)
         .def("getPatchLevel", &DW::getPatchLevel)
+        .def("getMHDState", &DW::getMHDState)
+        .def("getCouplingMirrorE", &DW::getCouplingMirrorE)
         .def("getNumberOfLevels", &DW::getNumberOfLevels);
 
     using PL = PatchLevel<opts>;

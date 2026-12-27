@@ -64,6 +64,13 @@ namespace amr
         static constexpr std::size_t rootLevelNumber = 0;
         static inline std::string const stratName    = "MHDModel-MHDModel";
 
+        // the state of each MHD level at the start of its step, which the ghosts of the next
+        // finer level are interpolated from in time, whatever the model of that level
+        static inline std::string const rhoOldName  = "MHDModel-MHDModelrhoOld";
+        static inline std::string const rhoVOldName = "MHDModel-MHDModelrhoVold";
+        static inline std::string const EtotOldName = "MHDModel-MHDModelEtotOld";
+        static inline std::string const BOldName    = "MHDModel-MHDModelBold";
+
         MHDMessenger(std::shared_ptr<typename MHDModel::resources_manager_type> resourcesManager,
                      std::shared_ptr<BoundaryManagerT> boundaryManager, int const firstLevel,
                      RefinementConfig const& refinementConfig = {})
@@ -368,7 +375,24 @@ namespace amr
                     double const syncTime) override
         {
             refluxSchedules_.at(fineLevelNumber)->coarsenData();
-            patchGhostRefluxedSchedules_.at(coarserLevelNumber)->fillData(syncTime);
+            refillRefluxedPatchGhosts(coarserLevelNumber, syncTime);
+        }
+
+        /**
+         * @brief A schedule coarsening, from `fineLevel` onto the fluxes and E of the MHD
+         * `coarseLevel` its time step is redone with, the flux sums and E sum `fineLevel` holds
+         * under the names of the MHD solver's flux sums, as the reflux between two MHD levels.
+         * For a finer level of another model that hands its fluxes back in this form.
+         */
+        auto makeRefluxSchedule(level_ptr const& coarseLevel, level_ptr const& fineLevel)
+        {
+            return refluxAlgo_.createSchedule(coarseLevel, fineLevel);
+        }
+
+        //! the patch ghosts of the fluxes and E of `levelNumber` after a reflux onto it
+        void refillRefluxedPatchGhosts(int const levelNumber, double const time)
+        {
+            patchGhostRefluxedSchedules_.at(levelNumber)->fillData(time);
         }
 
         void postSynchronize(IPhysicalModel& model, level_t& level, double const time) override
@@ -713,12 +737,12 @@ namespace amr
         }
 
 
-        FieldT rhoOld_{stratName + "rhoOld", core::MHDQuantity::Scalar::rho};
+        FieldT rhoOld_{rhoOldName, core::MHDQuantity::Scalar::rho};
 
-        VecFieldT rhoVold_{stratName + "rhoVold", core::MHDQuantity::Vector::rhoV};
-        FieldT EtotOld_{stratName + "EtotOld", core::MHDQuantity::Scalar::Etot};
+        VecFieldT rhoVold_{rhoVOldName, core::MHDQuantity::Vector::rhoV};
+        FieldT EtotOld_{EtotOldName, core::MHDQuantity::Scalar::Etot};
 
-        VecFieldT Bold_{stratName + "Bold", core::MHDQuantity::Vector::B};
+        VecFieldT Bold_{BOldName, core::MHDQuantity::Vector::B};
 
 
         using rm_t = MHDModel::resources_manager_type;

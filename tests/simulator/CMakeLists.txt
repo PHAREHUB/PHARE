@@ -19,6 +19,13 @@ add_no_mpi_python3_test(mhd_only_api test_mhd_only_api.py ${CMAKE_CURRENT_BINARY
 add_no_mpi_python3_test(time_step test_time_step.py ${CMAKE_CURRENT_BINARY_DIR})
 add_no_mpi_python3_test(patch_overlap test_patch_overlap.py ${CMAKE_CURRENT_BINARY_DIR})
 add_no_mpi_python3_test(multi_species_momentum test_multi_species_momentum.py ${CMAKE_CURRENT_BINARY_DIR})
+add_no_mpi_python3_test(coupled_lifecycle test_coupled_lifecycle.py ${CMAKE_CURRENT_BINARY_DIR})
+add_no_mpi_python3_test(coupled_spawn test_coupled_spawn.py ${CMAKE_CURRENT_BINARY_DIR})
+add_no_mpi_python3_test(coupled_spawn_errors test_coupled_spawn_errors.py ${CMAKE_CURRENT_BINARY_DIR})
+add_no_mpi_python3_test(coupled_electric test_coupled_electric.py ${CMAKE_CURRENT_BINARY_DIR})
+add_no_mpi_python3_test(coupled_three_levels test_coupled_three_levels.py ${CMAKE_CURRENT_BINARY_DIR})
+add_no_mpi_python3_test(coupled_diagnostics test_coupled_diagnostics.py ${CMAKE_CURRENT_BINARY_DIR})
+add_no_mpi_python3_test(coupled_restarts test_coupled_restarts.py ${CMAKE_CURRENT_BINARY_DIR})
 
 if (useExceptionsInsteadOfMPIAbort)
   add_no_mpi_python3_test(exceptions test_exceptions.py ${CMAKE_CURRENT_BINARY_DIR})

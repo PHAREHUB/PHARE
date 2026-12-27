@@ -680,6 +680,226 @@ class TestSimulation(unittest.TestCase):
             self.tagging_simulation(regrid="never")
 
 
+class TestCoupledSimulation(unittest.TestCase):
+    """Deck checks of a run with MHD on level 0 and hybrid on level 1."""
+
+    def setUp(self):
+        global_vars.sim = None
+
+    def tearDown(self):
+        global_vars.sim = None
+
+    @staticmethod
+    def kwargs(**overrides):
+        from pyphare.core.box import Box2D
+
+        kwargs = dict(
+            time_step=0.001,
+            time_step_nbr=10,
+            cells=(40, 40),
+            dl=(0.5, 0.5),
+            refinement_boxes={"L0": {"B0": Box2D(10, 29)}},
+            max_mhd_level=1,
+            model_options=["MHDModel", "HybridModel"],
+            interp_order=1,
+            smallest_patch_size=6,
+            reconstruction="WENOZ",
+            limiter="None",
+            riemann="Rusanov",
+            mhd_timestepper="TVDRK3",
+            hall=True,
+        )
+        kwargs.update(overrides)
+        return kwargs
+
+    def simulation(self, **overrides):
+        global_vars.sim = None
+        return simulation.Simulation(**self.kwargs(**overrides))
+
+    def test_valid_deck(self):
+        sim = self.simulation()
+        self.assertEqual(sim.model_options, ["MHDModel", "HybridModel"])
+        self.assertEqual(sim.max_mhd_level, 1)
+
+    def test_model_order(self):
+        with self.assertRaisesRegex(ValueError, "model_options"):
+            self.simulation(model_options=["HybridModel", "MHDModel"])
+        with self.assertRaisesRegex(ValueError, "model_options"):
+            self.simulation(model_options=["MHDModel", "MHDModel"])
+
+    def test_max_mhd_level_range(self):
+        for max_mhd_level in (0, 2):
+            with self.assertRaisesRegex(ValueError, "max_mhd_level"):
+                self.simulation(max_mhd_level=max_mhd_level)
+        with self.assertRaisesRegex(ValueError, "max_mhd_level"):
+            self.simulation(max_mhd_level=3)
+
+    def test_gamma_must_match_particles(self):
+        from pyphare.pharein.maxwellian_fluid_model import PARTICLE_ADIABATIC_INDEX
+
+        self.simulation(gamma=PARTICLE_ADIABATIC_INDEX)
+        for gamma in (1.4, 2.0, 1.6667):
+            with self.assertRaisesRegex(ValueError, "gamma"):
+                self.simulation(gamma=gamma)
+
+    def test_smallest_patch_larger_than_widest_ghost_layer(self):
+        # WENOZ needs 4 MHD ghosts, interp 1 two hybrid ghosts
+        with self.assertRaisesRegex(ValueError, "smallest_patch_size"):
+            self.simulation(smallest_patch_size=3)
+        # interp 2 has 4 hybrid ghosts, Constant 2 MHD ghosts
+        with self.assertRaisesRegex(ValueError, "smallest_patch_size"):
+            self.simulation(
+                interp_order=2, reconstruction="Constant", smallest_patch_size=4
+            )
+        self.simulation(
+            interp_order=2, reconstruction="Constant", smallest_patch_size=5
+        )
+
+    def test_fixed_time_step(self):
+        with self.assertRaisesRegex(ValueError, "fixed time_step"):
+            self.simulation(
+                time_step={"mode": "adaptive", "cfl_wave": 0.8},
+                time_step_nbr=None,
+                final_time=1.0,
+            )
+
+    def test_restart_options(self):
+        sim = self.simulation(
+            restart_options={
+                "dir": "coupled_restarts",
+                "mode": "overwrite",
+                "timestamps": [0.005],
+            }
+        )
+        self.assertEqual(sim.restart_options["mode"], "overwrite")
+        self.assertEqual(list(sim.restart_options["timestamps"]), [0.005])
+
+    def test_restart_keeps_the_models_on_their_levels(self):
+        """the data of a level in a restart file is that of its model"""
+        from pyphare.core.box import Box2D
+
+        boxes = {"L0": {"B0": Box2D(10, 29)}, "L1": {"B0": Box2D(26, 53)}}
+        wrote = self.simulation(refinement_boxes=boxes, max_mhd_level=1)
+        self.assertTrue(
+            self.simulation(refinement_boxes=boxes).is_restartable_compared_to(wrote)
+        )
+        self.assertFalse(
+            self.simulation(
+                refinement_boxes=boxes, max_mhd_level=2
+            ).is_restartable_compared_to(wrote)
+        )
+        mhd_only = self.simulation(
+            refinement_boxes=boxes, max_mhd_level=3, model_options=["MHDModel"]
+        )
+        self.assertFalse(mhd_only.is_restartable_compared_to(wrote))
+
+    def test_diagnostics_format(self):
+        self.simulation(diag_options={"format": "phareh5", "options": {"dir": "."}})
+        with self.assertRaisesRegex(ValueError, "phareh5 diagnostics only"):
+            self.simulation(
+                diag_options={"format": "pharevtkhdf", "options": {"dir": "."}}
+            )
+
+    def test_populations(self):
+        self.simulation()
+        model = ph.MHDModel(protons={"charge": 1, "nbr_part_per_cell": 50})
+        self.assertEqual(model.populations, ["protons"])
+        self.assertEqual(model.model_dict["protons"]["fraction"], 1.0)
+
+        self.simulation()
+        model = ph.MHDModel(
+            protons={"fraction": 0.75},
+            heavy={"charge": 4, "mass": 4, "fraction": 0.25},
+        )
+        self.assertEqual(model.nbr_populations(), 2)
+
+    def test_population_fractions_rejected(self):
+        bad = [
+            {"protons": {}, "alphas": {}},
+            {"protons": {"fraction": 0.5}, "alphas": {}},
+            {"protons": {"fraction": 0.5}, "alphas": {"fraction": 0.4}},
+            {"protons": {"fraction": 0.0}, "alphas": {"fraction": 1.0}},
+            {"protons": {"fraction": 1.5}},
+        ]
+        for populations in bad:
+            self.simulation()
+            with self.assertRaisesRegex(ValueError, "fraction"):
+                ph.MHDModel(**populations)
+
+        self.simulation()
+        with self.assertRaisesRegex(ValueError, "population"):
+            ph.MHDModel()
+
+    def test_ideal_mhd_rejected(self):
+        with self.assertRaisesRegex(ValueError, "needs the Hall term in MHD"):
+            self.simulation(hall=False)
+        kwargs = self.kwargs()
+        del kwargs["hall"]  # the default: no Hall term
+        with self.assertRaisesRegex(ValueError, "needs the Hall term in MHD"):
+            simulation.Simulation(**kwargs)
+
+    def test_one_charge_per_unit_mass(self):
+        # sum_s f_s q_s / sum_s f_s m_s = (0.75 + 0.25 * 2) / (0.75 + 0.25 * 4) != 1
+        alphas = {"charge": 2, "mass": 4, "fraction": 0.25}
+        self.simulation()
+        with self.assertRaisesRegex(ValueError, "charge per unit mass"):
+            ph.MHDModel(protons={"fraction": 0.75}, alphas=alphas)
+
+        # = 1: one charge per unit mass
+        self.simulation()
+        ph.MHDModel(protons={"fraction": 0.75}, alphas={**alphas, "charge": 4})
+        self.simulation()
+        ph.MHDModel(protons={})
+
+    def test_boundary_flux(self):
+        from pyphare.pharein.initialize import mhd
+
+        def in_dict(sim):
+            dp = FakeDictPopulator()
+            mhd._populate_algo(dp, sim)
+            return dp.calls["simulation/algo/coupling/boundary_flux"]
+
+        sim = self.simulation()
+        self.assertEqual(sim.coupled_boundary_flux, "crossings")
+        self.assertEqual(in_dict(sim), "crossings")
+        for boundary_flux in ("moments", "crossings_mass", "crossings"):
+            sim = self.simulation(coupled_boundary_flux=boundary_flux)
+            self.assertEqual(in_dict(sim), boundary_flux)
+
+        with self.assertRaisesRegex(ValueError, "coupled_boundary_flux"):
+            self.simulation(coupled_boundary_flux="particles")
+        with self.assertRaisesRegex(ValueError, "both models"):
+            self.simulation(
+                model_options=["MHDModel"],
+                max_mhd_level=2,
+                coupled_boundary_flux="crossings",
+            )
+
+    def test_mhd_only_rejects_populations(self):
+        self.simulation(model_options=["MHDModel"], max_mhd_level=2)
+        with self.assertRaisesRegex(ValueError, "population"):
+            ph.MHDModel(protons={})
+
+    def test_populations_reach_the_dict(self):
+        self.simulation()
+        ph.MHDModel(
+            protons={"fraction": 0.75, "nbr_part_per_cell": 50, "init": {"seed": 3}},
+            heavy={"charge": 4, "mass": 4, "fraction": 0.25},
+        )
+        dp = FakeDictPopulator()
+        hybrid._populate_populations(dp, global_vars.sim)
+
+        pop0 = "simulation/ions/pop0/"
+        pop1 = "simulation/ions/pop1/"
+        self.assertEqual(dp.calls[pop0 + "name"], "protons")
+        self.assertEqual(dp.calls[pop0 + "particle_initializer/fraction"], 0.75)
+        self.assertEqual(dp.calls[pop0 + "particle_initializer/nbr_part_per_cell"], 50)
+        self.assertEqual(dp.calls[pop1 + "name"], "heavy")
+        self.assertEqual(dp.calls[pop1 + "mass"], 4)
+        self.assertEqual(dp.calls[pop1 + "particle_initializer/charge"], 4)
+        self.assertEqual(dp.calls[pop1 + "particle_initializer/fraction"], 0.25)
+
+
 class FakeDictPopulator:
     def __init__(self):
         self.calls = {}

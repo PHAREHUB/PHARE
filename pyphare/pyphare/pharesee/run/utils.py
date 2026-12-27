@@ -391,6 +391,22 @@ def _compute_to_primal(patchdatas, patch_id, **kwargs):
     return tuple(pd_attrs)
 
 
+def _compute_nodes(patchdatas, patch_id, **kwargs):
+    """as _compute_to_primal, on the nodes of the patch only: no ghost"""
+    pd_attrs = []
+    for attrs in _compute_to_primal(patchdatas, patch_id, **kwargs):
+        nodes = tuple(slice(g, -g if g else None) for g in attrs["ghosts_nbr"])
+        pd_attrs.append(
+            {
+                "name": attrs["name"],
+                "data": attrs["data"][nodes],
+                "centering": attrs["centering"],
+                "ghosts_nbr": [0] * len(nodes),
+            }
+        )
+    return tuple(pd_attrs)
+
+
 def _inner_slices(nb_ghosts):
     inner = slice(nb_ghosts, -nb_ghosts)
     inner_shift_left = slice(nb_ghosts - 1 or None, -nb_ghosts)

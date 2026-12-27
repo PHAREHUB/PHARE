@@ -335,6 +335,10 @@ namespace amr
         }
 
 
+        //! see HybridMessengerStrategy::boundaryCrossings
+        auto* boundaryCrossings(patch_t const& patch) { return strat_->boundaryCrossings(patch); }
+
+
         // synchronization/coarsening methods
 
         void syncMagnetic(VecFieldT& B) { strat_->syncMagnetic(B); }
@@ -359,6 +363,9 @@ namespace amr
 
 
         virtual ~HybridMessenger() = default;
+
+        //! the strategy, for tests that call it directly
+        stratT& strategy() { return *strat_; }
 
 
     private:

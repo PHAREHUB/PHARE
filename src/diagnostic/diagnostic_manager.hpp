@@ -55,8 +55,17 @@ void registerDiagnostics(DiagManager& dMan, initializer::PHAREDict const& diagsP
                && diagsParams[diagType].contains(diagType + std::to_string(diagBlockID)))
         {
             std::string const diagName = diagType + std::to_string(diagBlockID);
-            dMan.addDiagDict(diagsParams[diagType][diagName]);
             ++diagBlockID;
+
+            // MHD has no E to write: in a run with both models, where each manager is bound to
+            // the levels of its model, E is written on the hybrid levels only
+            if constexpr (solver::is_mhd_model_v<typename DiagManager::Model_t>)
+                if (diagsParams.contains("min_level")
+                    and diagsParams[diagType][diagName]["quantity"].template to<std::string>()
+                            == "/EM_E")
+                    continue;
+
+            dMan.addDiagDict(diagsParams[diagType][diagName]);
         }
     }
 }
@@ -109,9 +118,11 @@ public:
 
     template<typename Hierarchy, typename Model>
     NO_DISCARD static std::unique_ptr<DiagnosticsManager>
-    make_unique(Hierarchy& hier, Model& model, initializer::PHAREDict const& dict)
+    make_unique(Hierarchy& hier, Model& model, initializer::PHAREDict const& dict,
+                auto const&... writerArgs)
     {
-        auto dMan = std::make_unique<DiagnosticsManager>(Writer::make_unique(hier, model, dict));
+        auto dMan = std::make_unique<DiagnosticsManager>(
+            Writer::make_unique(hier, model, dict, writerArgs...));
         registerDiagnostics(*dMan, dict);
         return dMan;
     }

@@ -1,3 +1,4 @@
+from ..simulation import is_coupled
 from .dict_populator import DictPopulator
 
 
@@ -30,6 +31,10 @@ def _populate_algo(dp, sim):
         sim.mhd_timestepper,
     )
     dp.add_bool("simulation/algo/fv_method/hall", sim.hall)
+    if is_coupled(sim.model_options):
+        dp.add_string(
+            "simulation/algo/coupling/boundary_flux", sim.coupled_boundary_flux
+        )
     dp.add_double("simulation/algo/to_primitive/heat_capacity_ratio", sim.gamma)
     dp.add_double("simulation/algo/to_conservative/heat_capacity_ratio", sim.gamma)
     dp.add_double("simulation/algo/constrained_transport/resistivity", sim.eta)

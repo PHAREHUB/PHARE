@@ -228,10 +228,14 @@ def check_hybrid_ghosts_or_interp(context, ghosts_nbr, interp_order):
         )
 
 
+def hybridFieldGhostNbr(interp_order):
+    """ghost width of the hybrid fields, as HybridFieldOptions::field_ghost_width in C++"""
+    return [2, 4, 4][interp_order - 1]
+
+
 def HybridGridLayoutFor(
     box, origin, dl, interp_order, ghosts_nbr=None, is_particle_layout=False
 ):
-    field_ghosts = [2, 4, 4]
     particle_ghosts = [1, 2, 2]
 
     check_hybrid_ghosts_or_interp("HybridGridLayoutFor", ghosts_nbr, interp_order)
@@ -240,7 +244,7 @@ def HybridGridLayoutFor(
         ghosts_nbr = (
             particle_ghosts[interp_order - 1]
             if is_particle_layout
-            else field_ghosts[interp_order - 1]
+            else hybridFieldGhostNbr(interp_order)
         )
         ghosts_nbr = [ghosts_nbr] * box.ndim
 

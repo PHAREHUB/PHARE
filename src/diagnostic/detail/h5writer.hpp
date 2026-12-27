@@ -21,6 +21,8 @@
 #include "diagnostic/detail/types/electromag.hpp"
 #include "diagnostic/detail/types/mhd.hpp"
 
+#include <unordered_set>
+
 
 #if !defined(PHARE_DIAG_DOUBLES)
 #error // PHARE_DIAG_DOUBLES not defined
@@ -82,14 +84,37 @@ public:
 
     ~H5Writer() {}
 
+    // files of the output directory already created by a writer of the run
+    using FilesOfTheRun = std::unordered_set<std::string>;
+
     template<typename Hierarchy, typename Model>
-    static auto make_unique(Hierarchy& hier, Model& model, initializer::PHAREDict const& dict)
+    static auto make_unique(Hierarchy& hier, Model& model, initializer::PHAREDict const& dict,
+                            std::shared_ptr<FilesOfTheRun> const& filesOfTheRun = nullptr)
     {
         std::string filePath     = dict["filePath"].template to<std::string>();
         HiFile::AccessMode flags = READ_WRITE;
         if (dict.contains("mode") and dict["mode"].template to<std::string>() == "overwrite")
             flags |= HiFile::Truncate;
-        return std::make_unique<This>(hier, model, filePath, flags);
+        auto writer = std::make_unique<This>(hier, model, filePath, flags);
+
+        // In a run with several models the writer of a model is bound to the levels of that
+        // model, the only ones holding its data.
+        if (dict.contains("min_level"))
+            writer->minLevel = static_cast<std::size_t>(dict["min_level"].template to<int>());
+        if (dict.contains("max_level"))
+            writer->maxLevel = static_cast<std::size_t>(dict["max_level"].template to<int>());
+
+        // Quantities another writer of the run writes too, each writer its levels of the same
+        // file. HDF5 does not open a file twice through MPI-IO: such a file is closed at the end
+        // of every dump, whatever flush_every. The writer that opens it first in the run creates
+        // it, the others add to it: filesOfTheRun, common to the writers, says which one that is.
+        if (dict.contains("shared_quantities"))
+            for (auto const& quantity :
+                 dict["shared_quantities"].template to<std::vector<std::string>>())
+                writer->sharedQuantities_.insert(quantity);
+        writer->filesOfTheRun_ = filesOfTheRun;
+
+        return writer;
     }
 
 
@@ -207,6 +232,18 @@ private:
     Attributes fileAttributes_;
 
     std::unordered_map<std::string, HiFile::AccessMode> file_flags;
+    std::unordered_set<std::string> sharedQuantities_;
+    std::shared_ptr<FilesOfTheRun> filesOfTheRun_;
+
+    // how the file of a diagnostic is opened by its first dump: as the run asks (`flags`), but
+    // for a file another writer of the run has already created
+    HiFile::AccessMode firstOpening_(DiagnosticProperties const& diagnostic)
+    {
+        if (filesOfTheRun_ and sharedQuantities_.count(diagnostic.quantity))
+            if (!filesOfTheRun_->insert(fileString(diagnostic.quantity)).second)
+                return READ_WRITE;
+        return this->flags;
+    }
 
     std::unordered_map<std::string, std::shared_ptr<H5TypeWriter<This>>> typeWriters_;
 
@@ -267,7 +304,7 @@ void H5Writer<ModelView>::dump(std::vector<DiagnosticProperties*> const& diagnos
 
     for (auto* diagnostic : diagnostics)
         if (!file_flags.count(diagnostic->type + diagnostic->quantity))
-            file_flags[diagnostic->type + diagnostic->quantity] = this->flags;
+            file_flags[diagnostic->type + diagnostic->quantity] = firstOpening_(*diagnostic);
 
     initializeDatasets_(diagnostics);
     writeDatasets_(diagnostics);
@@ -275,6 +312,8 @@ void H5Writer<ModelView>::dump(std::vector<DiagnosticProperties*> const& diagnos
     for (auto* diagnostic : diagnostics)
     {
         typeWriters_.at(diagnostic->type)->finalize(*diagnostic);
+        if (sharedQuantities_.count(diagnostic->quantity))
+            typeWriters_.at(diagnostic->type)->close(*diagnostic);
         // don't truncate past first dump
         file_flags[diagnostic->type + diagnostic->quantity] = READ_WRITE;
     }
@@ -285,6 +324,10 @@ void H5Writer<ModelView>::dump_level(std::size_t level,
                                      std::vector<DiagnosticProperties*> const& diagnostics,
                                      double timestamp)
 {
+    // the model has no data outside its levels
+    if (level < this->minLevel or level > this->maxLevel)
+        return;
+
     std::size_t _minLevel = this->minLevel;
     std::size_t _maxLevel = this->maxLevel;
 

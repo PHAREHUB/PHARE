@@ -21,12 +21,16 @@ namespace solver
          * solver, to fill MessengerInfo structures. Two structures are filled, one for the finer
          * and one for the coarser level. Once filled, these two structures are given to the
          * IMessenger which now knows quantities that will need messages.
+         * Between two levels of different models, the solver of the coarser level also fills the
+         * structure for the coarser level: the finer level hands back to it what its solver
+         * redoes its step with (the reflux).
          */
         template<typename AMR_Types>
         static void registerQuantities(amr::IMessenger<IPhysicalModel<AMR_Types>>& messenger,
                                        IPhysicalModel<AMR_Types> const& coarseModel,
                                        IPhysicalModel<AMR_Types> const& fineModel,
-                                       ISolver<AMR_Types> const& solver)
+                                       ISolver<AMR_Types> const& solver,
+                                       ISolver<AMR_Types> const* coarseSolver = nullptr)
         {
             if (messenger.fineModelName() == fineModel.name()
                 && messenger.coarseModelName() == coarseModel.name())
@@ -40,6 +44,8 @@ namespace solver
                 // solver only fills fromFinerInfo since
                 // that's on this level it is solving equations
                 solver.fillMessengerInfo(fromFinerInfo);
+                if (coarseSolver and coarseModel.name() != fineModel.name())
+                    coarseSolver->fillMessengerInfo(fromCoarserInfo);
 
                 messenger.registerQuantities(std::move(fromCoarserInfo), std::move(fromFinerInfo));
             }

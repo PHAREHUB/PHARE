@@ -20,6 +20,16 @@ class DataWrangler:
     def getPatchLevel(self, lvl):
         return self.cpp.getPatchLevel(lvl)
 
+    def getMHDState(self, lvl):
+        """the MHD conserved state of the MHD levels and of the first hybrid level of a run with
+        both models, which holds the state refined from the MHD level below it (for tests)"""
+        return self.cpp.getMHDState(lvl)
+
+    def getCouplingMirrorE(self, lvl):
+        """the E the last MHD level of a run with both models holds in the hybrid form, at the
+        start and at the end of its last step (for tests)"""
+        return self.cpp.getCouplingMirrorE(lvl)
+
     def _lvl0FullContiguous(self, input, is_primal=True):
         return self.cpp.sync_merge(input, is_primal)
 
