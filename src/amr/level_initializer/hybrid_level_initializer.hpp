@@ -92,6 +92,7 @@ namespace solver
             messenger.fillRootGhosts(model, level, time);
             keepOwnedParticles_(hierarchy, 0, level, model);
             depositMoments_(0, level, model, messenger, time);
+            fillIonMomentGhosts_(hierarchy, level, model, messenger, time);
             computeJ_(level, model, time);
             computeE_(level, model, messenger, time);
             messenger.prepareStep(model, level, time);
@@ -109,6 +110,7 @@ namespace solver
                                          "its old level");
             auto& level = amr_types::getLevel(*hierarchy, 0);
             messenger.regrid(hierarchy, 0, oldLevel, model, time);
+            fillIonMomentGhosts_(hierarchy, level, model, messenger, time);
             keepOwnedParticles_(hierarchy, 0, level, model);
             computeJ_(level, model, time);
             messenger.prepareStep(model, level, time);
@@ -150,8 +152,9 @@ namespace solver
         }
 
         // the level ghost particles complete the domain nodes, border included, but not the
-        // node beyond the level that Ohm reads: the total density and E-node flux ghosts are
-        // refined from the coarser level in space and time, like E and B
+        // node beyond the level that Ohm reads: the total density and charge flux ghosts are
+        // refined from the coarser level in space and time, like E and B. On every level, the
+        // charge flux is then averaged to the E nodes
         void fillIonMomentGhosts_(hierarchy_ptr const& hierarchy, auto& level, HybridModel& model,
                                   HybridMessenger& messenger, double const time)
         {
@@ -201,8 +204,8 @@ namespace solver
 
             // every domain node complete, the totals. The ghost node beyond a refined level
             // that Ohm reads is not: fillIonMomentGhosts_
-            for (auto& patch : rm.enumerate(level, ions))
-                ions.computeDensitiesAndFluxes(amr::layoutFromPatch<GridLayoutT>(*patch));
+            for ([[maybe_unused]] auto& patch : rm.enumerate(level, ions))
+                ions.computeDensitiesAndFluxes();
         }
 
         // J is never communicated: Ampere on physical+1 (the layer Ohm reads) on every level and

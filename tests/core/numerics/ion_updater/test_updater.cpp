@@ -783,7 +783,7 @@ TYPED_TEST(IonUpdaterTest, particlesUntouchedInMomentOnlyMode)
 
     this->fillIonsMomentsGhosts();
 
-    ionUpdater.updateIons(this->ions, this->layout);
+    ionUpdater.updateIons(this->ions);
 
 
     auto& populations = this->ions.getRunTimeResourcesViewList();
@@ -829,7 +829,7 @@ TYPED_TEST(IonUpdaterTest, particlesUntouchedInMomentOnlyMode)
 //
 //    this->fillIonsMomentsGhosts();
 //
-//    ionUpdater.updateIons(this->ions, this->layout);
+//    ionUpdater.updateIons(this->ions);
 //
 //    auto& populations = this->ions.getRunTimeResourcesViewList();
 //
@@ -853,7 +853,7 @@ TYPED_TEST(IonUpdaterTest, momentsAreChangedInParticlesAndMomentsMode)
 
     this->fillIonsMomentsGhosts();
 
-    ionUpdater.updateIons(this->ions, this->layout);
+    ionUpdater.updateIons(this->ions);
 
     this->checkMomentsHaveEvolved(ionsBufferCpy);
     this->checkDensityIsAsPrescribed();
@@ -874,7 +874,7 @@ TYPED_TEST(IonUpdaterTest, momentsAreChangedInMomentsOnlyMode)
 
     this->fillIonsMomentsGhosts();
 
-    ionUpdater.updateIons(this->ions, this->layout);
+    ionUpdater.updateIons(this->ions);
 
     this->checkMomentsHaveEvolved(ionsBufferCpy);
     this->checkDensityIsAsPrescribed();
@@ -892,7 +892,7 @@ TYPED_TEST(IonUpdaterTest, thatNoNaNsExistOnPhysicalNodesMoments)
 
     this->fillIonsMomentsGhosts();
 
-    ionUpdater.updateIons(this->ions, this->layout);
+    ionUpdater.updateIons(this->ions);
 
     auto ix0 = this->layout.physicalStartIndex(QtyCentering::primal, Direction::X);
     auto ix1 = this->layout.physicalEndIndex(QtyCentering::primal, Direction::X);

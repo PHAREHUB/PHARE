@@ -782,7 +782,8 @@ TYPED_TEST(TwoPopulationElectronsTest, ThatElectronVelocityIsChargeWeighted)
     auto& electrons = this->electrons;
     auto& layout    = this->layout;
 
-    ions.computeDensitiesAndFluxes(layout);
+    ions.computeDensitiesAndFluxes();
+    ions.computeChargeFluxOnENodes(layout);
     electrons.update(layout);
     electrons.computeVelocity(layout, this->Ve);
 

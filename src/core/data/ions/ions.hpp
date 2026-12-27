@@ -164,15 +164,15 @@ namespace core
         }
 
 
-        // the totals the time loop keeps up to date: the charge density and the ion current on
-        // the E nodes, which Ohm reads, and the moments outputs write. Only the momentum tensors
-        // wait for an output (HybridLazyMoments)
-        void computeDensitiesAndFluxes(GridLayout const& layout)
+        // the totals the time loop keeps up to date: the charge density and the charge flux, which
+        // Ohm needs, and the moments outputs write. The flux is averaged to the E nodes once its
+        // ghosts are filled (computeChargeFluxOnENodes). Only the momentum tensors wait for an
+        // output (HybridLazyMoments)
+        void computeDensitiesAndFluxes()
         {
             computeChargeDensity();
             computeBulkVelocity();
             computeChargeFlux();
-            computeChargeFluxOnENodes(layout);
         }
 
         // sum_s q_s F_s, the charge flux on the moment nodes
@@ -198,8 +198,8 @@ namespace core
         // the charge flux averaged from the moment nodes to the E nodes: the ion current Ohm's
         // law reads. The particles gather E with the transpose of this average (Interpolator), so
         // the work of E on the ions is exactly the grid sum of chargeFluxE.E (#1577). Computed one
-        // node beyond the domain, where Ohm reads it: the charge flux is complete there after the
-        // border sums, and the messenger refills the level ghosts of refined levels afterwards
+        // node beyond the domain, where Ohm reads it: the ghosts of the charge flux must be filled
+        // (HybridMessenger::fillIonMomentGhosts, which calls this)
         void computeChargeFluxOnENodes(GridLayout const& layout)
         {
             using enum HybridQuantity::Scalar;
