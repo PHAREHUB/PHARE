@@ -11,6 +11,7 @@
 #include "amr/resources_manager/amr_utils.hpp"
 #include "amr/solvers/solver_field_evolvers.hpp"
 #include "amr/solvers/solver_hybrid_field_evolvers.hpp"
+#include "amr/physical_models/models.hpp"
 #include "amr/physical_models/physical_model.hpp"
 #include "amr/level_initializer/level_initializer.hpp"
 
@@ -153,11 +154,12 @@ namespace solver
         void keepOwnedParticles_(hierarchy_ptr const& hierarchy, int const levelNumber, auto& level,
                                  HybridModel& model)
         {
-            auto& ions           = model.state.ions;
             auto const neighbors = amr::makeSameLevelNeighbors(*hierarchy, levelNumber);
-            for (auto& patch : model.resourcesManager->enumerate(level, ions))
-                ions.eraseDomainParticlesIn(
-                    amr::makeNonOwnedBoxesFor<GridLayoutT::dimension>(*patch, neighbors));
+            amr::onLevel(amr::make_model_level_accessor(level, model, model.state.ions),
+                         [&](auto& view) {
+                             auto& [ions] = view.args;
+                             ions.eraseDomainParticlesIn(view.nonOwnedBoxes(neighbors));
+                         });
         }
 
         // the moments from the particles: the domain ones, the level ghost ones (held by every
@@ -168,14 +170,12 @@ namespace solver
                              HybridMessenger& messenger, double const time)
         {
             core::Interpolator<dimension, interp_order> interpolate;
-            auto& ions = model.state.ions;
-            auto& rm   = *model.resourcesManager;
-            for (auto& patch : rm.enumerate(level, ions))
-            {
-                auto const layout = amr::layoutFromPatch<GridLayoutT>(*patch);
+            auto& ions         = model.state.ions;
+            auto ions_accessor = amr::make_model_level_accessor(level, model, ions);
+            amr::onLevel(ions_accessor, [&](auto& view) {
                 core::resetMoments(ions);
-                core::depositParticles(ions, layout, interpolate, core::DomainDeposit{});
-            }
+                core::depositParticles(ions, view.layout, interpolate, core::DomainDeposit{});
+            });
             if (!isRootLevel(levelNumber))
                 messenger.depositLevelGhostParticlesOld(ions, level);
 
@@ -184,12 +184,11 @@ namespace solver
             messenger.fillDensityBorders(ions, level, time);
 
             // every domain node complete, the totals
-            for (auto& patch : rm.enumerate(level, ions))
-            {
+            amr::onLevel(ions_accessor, [&](auto&) {
                 ions.computeChargeDensity();
                 ions.computeBulkVelocity();
                 ions.computeChargeFlux();
-            }
+            });
         }
 
         // J is never communicated: Ampere on physical+1 (the layer Ohm reads) on every level and
@@ -209,8 +208,8 @@ namespace solver
             TimeSetter setTime{level, model, time};
             auto& E         = model.state.electromag.E;
             auto& electrons = model.state.electrons;
-            for (auto& patch : model.resourcesManager->enumerate(level, electrons))
-                electrons.update(amr::layoutFromPatch<GridLayoutT>(*patch));
+            amr::onLevel(amr::make_model_level_accessor(level, model, electrons),
+                         [&](auto& view) { electrons.update(view.layout); });
             Ohm_t{ohm_info, level, model}(model.state.electromag.B, model.state.J, E, electrons);
             setTime(E);
             messenger.fillElectricGhosts(E, level, 0.);

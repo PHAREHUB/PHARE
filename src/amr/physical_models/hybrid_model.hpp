@@ -4,6 +4,7 @@
 
 #include "amr/messengers/hybrid_messenger_info.hpp"
 #include "amr/physical_models/external_field_manager.hpp"
+#include "amr/physical_models/models.hpp"
 #include "amr/physical_models/physical_model.hpp"
 #include "amr/resources_manager/resources_manager.hpp"
 
@@ -158,14 +159,12 @@ template<typename GridLayoutT, typename Electromag, typename Ions, typename Elec
 void HybridModel<GridLayoutT, Electromag, Ions, Electrons, AMR_Types, Grid_t>::initialize(
     level_t& level)
 {
-    auto& rm = *(this->resourcesManager);
-    for (auto& patch : rm.enumerate(level, *this))
-    {
-        // first initialize the ions
-        auto layout = amr::layoutFromPatch<gridlayout_type>(*patch);
-        auto& ions  = state.ions;
+    // the whole model is set on each patch: state and external fields
+    amr::onLevel(amr::make_model_level_accessor(level, *this, *this), [&](auto& view) {
+        auto& layout = view.layout;
 
-        for (auto& pop : ions)
+        // first initialize the ions
+        for (auto& pop : state.ions)
         {
             auto const& info         = pop.particleInitializerInfo();
             auto particleInitializer = ParticleInitializerFactory::create(info, pop.name());
@@ -173,7 +172,7 @@ void HybridModel<GridLayoutT, Electromag, Ions, Electrons, AMR_Types, Grid_t>::i
         }
 
         state.electromag.initialize(layout);
-    }
+    });
 }
 
 
