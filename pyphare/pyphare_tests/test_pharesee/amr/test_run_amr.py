@@ -16,10 +16,17 @@ Tolerances (measured on these files):
     Node B and the other averaged quantities: _common.assert_matches_master (each reader vs
     the exact mean of the cells, within its own rounding bound; also on float64 copies).
     GetPe: equal, master's float64 Ni * Te rounded to the file's dtype.
-  * magnetic flux new vs master: 5 % of max|Az|. Both integrate the finest data on the
+  * Az new vs master: 5 % of max|Az|. Both integrate the finest data on the
     finest level's nodes; master interpolates (nearest) its Yee-staggered merged data, the
     new reader paints node-averaged data with finest() (coarse-fine gaps filled
     differently); measured 1.1-2.2 %.
+  * Az of the plume (2d_plume) vs its exact Az, ``<Az> = 0`` (max over the domain, the jump
+    of Az across the ring being 1): dominated by the data, not the method (FFT on the exact
+    B of the same grid: 2.2e-5). Where the ring is on level 0 only (dl = 0.4), the
+    node-averaged B is off by up to 0.16. Measured, max / rms of |Az - exact|, at t = 0:
+    new reader (h5 = vtk) FFT 4.7e-2 / 6.6e-3, trapezoid 5.6e-2 / 1.0e-2; master FFT
+    5.4e-2 / 1.9e-2, trapezoid 2.2e-1 / 4.7e-2. Bounds: twice the measured FFT values,
+    and FFT strictly better than trapezoid.
 """
 
 import os
@@ -43,6 +50,7 @@ from pyphare_tests.test_pharesee.amr._common import (
     float64_copy,
     tmp_dir,
 )
+from pyphare_tests.test_pharesee.amr.gen_sample_data import plume_az, plume_funcs
 from pyphare_tests.test_pharesee.amr.sample_data import SAMPLES, require
 
 os.environ.setdefault("PHARESEE_CACHE", "0")  # never write the index cache under ~/.cache
@@ -816,15 +824,15 @@ class DivergenceFormatsTest(LegacyEnv, unittest.TestCase):
                                          for ld in full.levels_data()))
 
 
-# ============================================================================ flux function
+# ===================================================================== vector potential Az
 
 
-class MagneticFluxTest(LegacyEnv, unittest.TestCase):
+class VectorPotentialZRunTest(LegacyEnv, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         require(cases=("2d_static", "2d_tagged"))
 
-    def test_flux_new_vs_master(self):
+    def test_az_new_vs_master(self):
         for case in ("2d_static", "2d_tagged"):
             h5, vtk = _dirs(case)
             rl, rn, rv = Run(h5, legacy=True), Run(h5, legacy=False), Run(vtk)
@@ -837,11 +845,11 @@ class MagneticFluxTest(LegacyEnv, unittest.TestCase):
             np.testing.assert_allclose(yl, yn)
             self.assertEqual(Al.shape, An.shape)
             scale = np.abs(Al).max()
-            print(case, "flux max|new-master|/max|Az| =", np.abs(Al - An).max() / scale)
+            print(case, "Az max|new-master|/max|Az| =", np.abs(Al - An).max() / scale)
             self.assertLess(np.abs(Al - An).max(), 0.05 * scale, case)
             self.assertLess(np.abs(Av - An).max(), 1e-6 * scale, case)
 
-    def test_flux_interp(self):
+    def test_az_interp(self):
         """interp samples given xn/yn grids ("nearest" or "linear"/"bilinear", others raise
         as on master); on the default grid (the finest nodes) there is nothing to sample and
         the result is the same for every interp (measured against master's "bilinear":
@@ -1111,6 +1119,96 @@ class TestRoutingEdges(LegacyEnv, unittest.TestCase):
                     back = pickle.loads(pickle.dumps(f))
                     self.assertIsNotNone(back.sim)
                     self.assertEqual(tuple(back.sim.dl), dl)
+
+
+
+def _zero_mean(a, xn, yn):
+    from scipy.integrate import trapezoid
+
+    return a - trapezoid(trapezoid(a, yn, axis=1), xn) / ((xn[-1] - xn[0]) * (yn[-1] - yn[0]))
+
+
+# (max, rms) of |Az - exact| of the plume with FFT: twice the measured values (module doc)
+PLUME_FFT_BOUNDS = {"legacy": (0.11, 0.04), "h5": (0.1, 0.014), "vtk": (0.1, 0.014)}
+
+
+class VectorPotentialPlumeTest(LegacyEnv, unittest.TestCase):
+    """Az of the plume (2d_plume, periodic, 3 levels, 16 patches each) against its exact
+    Az (gen_sample_data.plume_az), both methods, the three readers."""
+
+    @classmethod
+    def setUpClass(cls):
+        require(cases=("2d_plume",))
+
+    def _runs(self):
+        h5, vtk = _dirs("2d_plume")
+        return {"legacy": Run(h5, legacy=True), "h5": Run(h5, legacy=False), "vtk": Run(vtk)}
+
+    @staticmethod
+    def _errors(Az, xn, yn):
+        X, Y = np.meshgrid(xn, yn, indexing="ij")
+        e = np.abs(Az - _zero_mean(plume_az(X, Y), xn, yn))
+        return e.max(), np.sqrt((e**2).mean())
+
+    def test_fft_alone_on_exact_b(self):
+        """The method, without the data: FFT of the exact B on the finest grid (measured
+        2.2e-5, the profile being C2 only)."""
+        from pyphare.pharesee.amr.recipes import vector_potential_z
+
+        _, bx, by, _, _ = plume_funcs()
+        xn = yn = np.linspace(0, 20, 201)
+        X, Y = np.meshgrid(xn, yn, indexing="ij")
+        Az = vector_potential_z(bx(X, Y), by(X, Y), xn, yn, "FFT")
+        self.assertLess(self._errors(Az, xn, yn)[0], 1e-4)
+
+    def test_fft_close_to_exact_and_better_than_trapezoid(self):
+        for name, r in self._runs().items():
+            for t in (0.0, 0.005):
+                fft, (xn, yn) = r.GetMagneticFlux(t, method="fft")
+                trap, (tx, ty) = r.GetMagneticFlux(t)  # default: trapezoid
+                np.testing.assert_allclose(tx, xn)
+                np.testing.assert_allclose(ty, yn)
+                self.assertEqual(fft.shape, (201, 201))
+                (fmax, frms), (tmax, trms) = self._errors(fft, xn, yn), self._errors(trap, xn, yn)
+                print(f"plume {name} t={t}: FFT {fmax:.2e} / {frms:.2e}, trapezoid "
+                      f"{tmax:.2e} / {trms:.2e}")
+                bmax, brms = PLUME_FFT_BOUNDS[name]
+                self.assertLess(fmax, bmax, name)
+                self.assertLess(frms, brms, name)
+                self.assertLess(fmax, tmax, name)
+                self.assertLess(frms, trms, name)
+                # y = 0 and y = Ly are the same nodes: only the mean field (here the AMR
+                # rounding of a null one) separates them with FFT
+                gap = (np.abs(fft[:, -1] - fft[:, 0]).max(), np.abs(trap[:, -1] - trap[:, 0]).max())
+                self.assertLess(gap[0], gap[1], name)
+
+    def test_fft_on_given_grid_is_the_whole_domain_az(self):
+        """Given xn, yn (finest nodes of the lower-left quarter): Az is the whole-domain one
+        there, gauge included (FFT is solved on the whole domain, then sampled). Xn, Yn are
+        given too: master uses a given grid only with all four."""
+        for name, r in self._runs().items():
+            full, (xn, yn) = r.GetMagneticFlux(0.0, method="FFT")
+            sub = (slice(0, 101, 4), slice(0, 101, 4))
+            Xn, Yn = np.meshgrid(xn[sub[0]], yn[sub[1]], indexing="ij")
+            Az, (ox, oy) = r.GetMagneticFlux(0.0, xn=xn[sub[0]], yn=yn[sub[1]], Xn=Xn, Yn=Yn,
+                                             method="FFT")
+            np.testing.assert_array_equal(ox, xn[sub[0]])
+            np.testing.assert_array_equal(oy, yn[sub[1]])
+            np.testing.assert_allclose(Az, full[sub], rtol=0, atol=1e-12, err_msg=name)
+
+    def test_reconnection_rate_passes_the_method(self):
+        times = np.array([0.0, 0.005])
+        for name, r in self._runs().items():
+            _, rates, flux, _ = r.GetReconnectionRate(times, method="FFT")
+            for i, t in enumerate(times):
+                Az, (xn, yn) = r.GetMagneticFlux(float(t), method="FFT")
+                self.assertEqual(flux[i], Az[r.FindPrimaryXPoint(Az, xn, yn)[2]], name)
+            self.assertEqual(rates.shape, (len(times) - 1,))
+
+    def test_unknown_method(self):
+        for name, r in self._runs().items():
+            with self.assertRaisesRegex(ValueError, "can only be one of", msg=name):
+                r.GetMagneticFlux(0.0, method="spline")
 
 
 if __name__ == "__main__":
