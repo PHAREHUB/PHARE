@@ -1,6 +1,7 @@
 #include "phare_core.hpp"
 #include "simulator/simulator_def.hpp"
 #include "core/utilities/box/box.hpp"
+#include "core/utilities/meta/for_N.hpp"
 #include "core/numerics/ampere/ampere.hpp"
 #include "core/numerics/differential_operators.hpp"
 #include "core/numerics/constrained_transport/non_ideal_electric_field.hpp"
@@ -172,7 +173,12 @@ struct NonIdealElectricFieldTest : public ::testing::Test
     using Layout                     = Model::GridLayout_t;
     static constexpr std::size_t dim = Layout::dimension;
 
-    Layout layout{leading<dim>(meshSizes), leading<dim>(cellCounts), Point<double, dim>{}};
+    explicit NonIdealElectricFieldTest(std::array<std::uint32_t, 3> const& cells = cellCounts)
+        : layout{leading<dim>(meshSizes), leading<dim>(cells), Point<double, dim>{}}
+    {
+    }
+
+    Layout layout;
 
     OwnedVecField<Model> J{layout, MHDQuantity::Vector::J};
     OwnedVecField<Model> B{layout, MHDQuantity::Vector::B};
@@ -275,6 +281,53 @@ TYPED_TEST(NonIdealElectricFieldTest, hallIsJcrossBoverRhoAtEdges)
             EXPECT_NEAR(Ec(idx), expected, 1e-12);
         });
     }
+}
+
+
+// thick enough in 3D for the Hall kernel to cut it into several slabs
+template<typename Param>
+struct HallOnABigPatchTest : public NonIdealElectricFieldTest<Param>
+{
+    HallOnABigPatchTest()
+        : NonIdealElectricFieldTest<Param>{{36, 40, 40}}
+    {
+    }
+};
+
+TYPED_TEST_SUITE(HallOnABigPatchTest, NonIdealParams);
+
+TYPED_TEST(HallOnABigPatchTest, averagesToEachEdgeTheTermsFormedOnTheFaces)
+{
+    using Layout = TestFixture::Layout;
+    this->fillNonUniform();
+    this->compute(NonIdealInfo{{0.0, 0.0, HyperMode::constant}, true});
+
+    for_N<3>([&](auto i) {
+        constexpr std::size_t c = i(), a = (c + 1) % 3, b = (c + 2) % 3;
+        constexpr auto Rho = MHDQuantity::Scalar::rho;
+
+        // J_p B_q / rho on the faces of B_q, averaged to the edge
+        auto const term
+            = [&]<std::size_t p, std::size_t q>(MeshIndex<TestFixture::dim> const& edge) {
+                  constexpr auto Jp = MHDQuantity::J()[p], Bq = MHDQuantity::B()[q];
+                  return Layout::template project<Bq, MHDQuantity::E()[c]>(
+                      [&](MeshIndex<TestFixture::dim> const& face) {
+                          return Layout::template project<Jp, Bq>(this->J.view[p], face)
+                                 * this->B.view[q](face)
+                                 / Layout::template project<Rho, Bq>(this->rho.field, face);
+                      },
+                      edge);
+              };
+
+        auto const& Ec = this->E.view[c];
+        this->layout.evalOnBox(Ec, [&](auto const&... args) {
+            MeshIndex<TestFixture::dim> const edge{args...};
+            EXPECT_NEAR(
+                Ec(edge),
+                (term.template operator()<a, b>(edge) - term.template operator()<b, a>(edge)),
+                1e-14);
+        });
+    });
 }
 
 

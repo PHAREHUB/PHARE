@@ -6,12 +6,19 @@
 #include "core/numerics/differential_operators.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/utilities/index/index.hpp"
+#include "core/utilities/box/box.hpp"
+#include "core/utilities/scratch.hpp"
+#include "core/utilities/meta/for_N.hpp"
+#include "core/data/ndarray/ndarray_vector.hpp"
 #include "core/utilities/meta/enum_meta.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 
+#include <array>
 #include <cmath>
 #include <vector>
+#include <cstddef>
+#include <cstdint>
 #include <algorithm>
 
 namespace PHARE::core
@@ -123,55 +130,115 @@ public:
                 });
             });
 
-        // the Hall field, added on its own pass so the dissipative line kernels stay vectorised
         if (isHall)
             for_N<3>([&](auto i) {
-                constexpr auto component = static_cast<Component>(i());
-                auto& Ec                 = E(component);
-                layout_.evalOnBox(Ec, [&](auto&... args) {
-                    MeshIndex<dimension> idx{args...};
-                    Ec(idx) += hall_<component>(J, B, rho, idx);
-                });
+                constexpr auto c = static_cast<Component>(i());
+                constexpr auto a = static_cast<Component>((i() + 1) % 3);
+                constexpr auto b = static_cast<Component>((i() + 2) % 3);
+                hall_<c, a, b>(E(c), J, B, rho);
             });
     }
 
 private:
-    template<auto src, auto face>
-    static double toFace_(auto const& field, MeshIndex<dimension> const& p)
+    // (J x B)_c / rho added to E_c on its edges, with (c, a, b) cyclic: (X,Y,Z), (Y,Z,X), (Z,X,Y).
+    // (J x B)_c = J_a B_b - J_b B_a, each term J_a B_b / rho formed on the face that stores B_b,
+    // then averaged to the E_c edge. B_b enters two components of E: E_c with J_a and E_a with
+    // J_c. Both terms are formed on the same B_b face with the same B_b / rho, so their
+    // contributions to sum_edges J.E cancel: the Hall field does no work.
+    // See doc/source/numerics/mhd_finite_volume.rst.
+    template<Component c, Component a, Component b>
+    void hall_(auto& Ec, auto const& J, auto const& B, auto const& rho) const
     {
-        return GridLayout::template project<src, face>(field, p);
+        constexpr auto Ba  = MHDQuantity::B()[static_cast<std::size_t>(a)];
+        constexpr auto Bb  = MHDQuantity::B()[static_cast<std::size_t>(b)];
+        constexpr auto Ec_ = MHDQuantity::E()[static_cast<std::size_t>(c)];
+
+        // a slab of x-planes at a time: on a big patch, terms kept for all the planes would make a
+        // round trip to memory between their computation and their average
+        constexpr std::size_t slabBytes = std::size_t{512} << 10;
+
+        auto const edges     = layout_.domainBoxFor(Ec);
+        auto const planeSize = std::max(planeSize_(B(a)), planeSize_(B(b)));
+        std::uint32_t const nx
+            = std::max<std::size_t>(1, slabBytes / (2 * planeSize * sizeof(double)));
+        std::size_t const size = (std::min(nx, edges.shape()[0]) + 2) * planeSize;
+        Scratch<double> abBuffer{size}, baBuffer{size};
+
+        for (auto slab = edges; slab.lower[0] <= edges.upper[0]; slab.lower[0] += nx)
+        {
+            slab.upper[0] = std::min(slab.lower[0] + nx - 1, edges.upper[0]);
+
+            auto const ab = jbOverRhoOnFaces_<c, a, b>(J, B, rho, slab, abBuffer.data());
+            auto const ba = jbOverRhoOnFaces_<c, b, a>(J, B, rho, slab, baBuffer.data());
+
+            GridLayout::evalOnSpans(
+                slab, [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
+                    double* ec      = &Ec(first);
+                    auto const abOn = GridLayout::template projectLine<Bb, Ec_>(ab, first);
+                    auto const baOn = GridLayout::template projectLine<Ba, Ec_>(ba, first);
+
+                    PHARE_VECTORIZE_IVDEP
+                    for (std::uint32_t k = 0; k < n; ++k)
+                        ec[k] += abOn(k) - baOn(k);
+                });
+        }
     }
 
-    // One term J_a B_b / rho of (J x B)_dst, formed on the face that stores B_b, then
-    // averaged to the E_dst edge. B_b enters two components of E: E_dst with J_a and E_a
-    // with J_dst. Both terms are formed on the same B_b face with the same B_b / rho, so
-    // their contributions to sum_edges J.E cancel: the Hall field does no work.
-    // See doc/source/numerics/mhd_finite_volume.rst.
+    static std::size_t planeSize_(auto const& field) { return field.size() / field.shape()[0]; }
+
+    // the x-planes of a face field from `x0` on
+    struct FaceSlab
+    {
+        double* data;
+        std::array<std::uint32_t, dimension> shape;
+        std::uint32_t x0;
+
+        double& operator()(MeshIndex<dimension> face) const
+        {
+            face[0] -= x0;
+            return data[NdArrayViewer<dimension>::idx(shape, face)];
+        }
+    };
+
+    // J_a B_b / rho on the B_b faces that the E_dst edges of `edges` average from, once per face,
+    // in `buffer`
     template<Component dst, Component a, Component b>
-    static double jbOverRho_(auto const& J, auto const& B, auto const& rho,
-                             MeshIndex<dimension> idx)
+    static FaceSlab jbOverRhoOnFaces_(auto const& J, auto const& B, auto const& rho,
+                                      Box<std::uint32_t, dimension> const& edges, double* buffer)
     {
         constexpr auto Ja   = MHDQuantity::J()[static_cast<std::size_t>(a)];
         constexpr auto Bb   = MHDQuantity::B()[static_cast<std::size_t>(b)];
         constexpr auto Edst = MHDQuantity::E()[static_cast<std::size_t>(dst)];
         constexpr auto Rho  = MHDQuantity::Scalar::rho;
 
-        auto const onBFace = [&](MeshIndex<dimension> const& p) {
-            auto const ja        = toFace_<Ja, Bb>(J(a), p); // J_a averaged onto the B_b face
-            auto const rhoOnFace = toFace_<Rho, Bb>(rho, p); // rho averaged onto the B_b face
-            return ja * B(b)(p) / rhoOnFace;
-        };
-        return GridLayout::template project<Bb, Edst>(onBFace, idx);
-    }
+        // the faces: the edges grown by the extent of the face to edge stencil
+        auto faces = edges;
+        for (auto const& wp : GridLayout::template ProjectionLine<Bb, Edst>::wps)
+            for (std::size_t d = 0; d < dimension; ++d)
+            {
+                auto const lower = static_cast<int>(edges.lower[d]) + wp.indexes[d];
+                auto const upper = static_cast<int>(edges.upper[d]) + wp.indexes[d];
+                faces.lower[d]   = std::min(faces.lower[d], static_cast<std::uint32_t>(lower));
+                faces.upper[d]   = std::max(faces.upper[d], static_cast<std::uint32_t>(upper));
+            }
 
-    // Hall field (J x B) / rho on the edges of E_c:
-    // (J x B)_c = J_a B_b - J_b B_a, with (c, a, b) cyclic: (X,Y,Z), (Y,Z,X), (Z,X,Y).
-    template<Component c>
-    double hall_(auto const& J, auto const& B, auto const& rho, MeshIndex<dimension> idx) const
-    {
-        constexpr auto a = static_cast<Component>((static_cast<std::size_t>(c) + 1) % 3);
-        constexpr auto b = static_cast<Component>((static_cast<std::size_t>(c) + 2) % 3);
-        return jbOverRho_<c, a, b>(J, B, rho, idx) - jbOverRho_<c, b, a>(J, B, rho, idx);
+        auto const& Bb_ = B(b);
+        auto shape      = Bb_.shape();
+        shape[0]        = faces.upper[0] - faces.lower[0] + 1;
+        FaceSlab const onFaces{buffer, shape, faces.lower[0]};
+
+        GridLayout::evalOnSpans(
+            faces, [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
+                double* f         = &onFaces(first);
+                double const* bb  = &Bb_(first);
+                auto const ja     = GridLayout::template projectLine<Ja, Bb>(J(a), first);
+                auto const rhoOnF = GridLayout::template projectLine<Rho, Bb>(rho, first);
+
+                PHARE_VECTORIZE_IVDEP
+                for (std::uint32_t k = 0; k < n; ++k)
+                    f[k] = ja(k) * bb[k] / rhoOnF(k);
+            });
+        return onFaces;
     }
 
     // the hyper-resistive coefficient on the line from `first`, as coef(k);
