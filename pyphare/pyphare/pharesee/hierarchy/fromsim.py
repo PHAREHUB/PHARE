@@ -3,51 +3,39 @@ import numpy as np
 from ...core import gridlayout  #  import GridLayout, HybridGridLayoutFor
 from ...core.box import Box
 from ...core.phare_utilities import refinement_ratio
-from ..particles import Particles
+from ..particles import LiveParticles
 from .hierarchy import PatchHierarchy
 from .hierarchy_utils import field_qties, isFieldQty, quantidic
 from .patch import Patch
-from .patchdata import FieldData, ParticleData
+from .patchdata import FieldData, LiveParticleData
 from .patchlevel import PatchLevel
 
 
-def origin_from(patch):
-    """PatchData.origin is a comma separated string, built C++ side by Point::str()"""
-    return [float(v) for v in patch.origin.split(",")]
-
-
-def particles_from(patch, layout):
-    """Build Particles from a data wrangler patch, whose buffers are all flat."""
-    v = np.asarray(patch.data.v)
-    v = v.reshape(int(v.size / 3), 3)
-    nbr = v.shape[0]
-
-    dl = np.zeros((nbr, layout.ndim))
-    for i in range(layout.ndim):
-        dl[:, i] = layout.dl[i]
-
-    return Particles(
-        icells=np.asarray(patch.data.iCell).reshape(nbr, layout.ndim),
-        deltas=np.asarray(patch.data.delta).reshape(nbr, layout.ndim),
-        v=v,
-        weights=np.asarray(patch.data.weight),
-        dl=dl,
+def make_layout_for(simulator, patch_data, qty, dl, model):
+    box = Box(patch_data.lower, patch_data.upper)
+    origin = patch_data.origin
+    # levels can have different models, see DataWrangler.modelsPerLevel
+    if model == "MHD":
+        return gridlayout.MHDGridLayoutFor(
+            box, origin, dl, simulator.simulation.reconstruction
+        )
+    return gridlayout.HybridGridLayoutFor(
+        box,
+        origin,
+        dl,
+        simulator.interp_order(),
+        is_particle_layout=(qty == "particles"),
     )
 
 
-def make_layout_for(simulator, patch, qty, dl):
-    model = "mhd" if str(qty).startswith("mhd") else "hybrid"
-    box = Box(patch.lower, patch.upper)
-    origin = origin_from(patch)
-    if model == "hybrid":
-        # check for particle quantity?
-        return gridlayout.HybridGridLayoutFor(box, origin, dl, simulator.interp_order())
-    return gridlayout.MHDGridLayoutFor(
-        box, origin, dl, simulator.simulation.reconstruction
-    )
+def hierarchy_from_sim(simulator, qty, pop="", hier=None, sync=False):
+    """
+    sync == False == live simulation data
+    sync == True  == copy all data to rank 0 - eg. plotting
+    """
 
+    from pyphare import cpp
 
-def hierarchy_from_sim(simulator, qty, pop=""):
     dw = simulator.data_wrangler()
     nbr_levels = dw.getNumberOfLevels()
     patch_levels = {}
@@ -63,70 +51,51 @@ def hierarchy_from_sim(simulator, qty, pop=""):
         getters = quantidic(ilvl, dw)
 
         if isFieldQty(qty):
-            wpatches = getters[qty]()
-            for patch in wpatches:
-                patch_datas = {}
-                layout = make_layout_for(simulator, patch, qty, lvl_cell_width)
-                pdata = FieldData(layout, field_qties[qty], np.asarray(patch.data))
-                # the wrangler hands back a flat buffer: give it the layout's shape,
-                # as an h5 read would, so the dataset is indexable like any other
-                pdata.dataset = pdata.dataset.reshape(pdata.size)
-                patch_datas[qty] = pdata
-                patches[ilvl].append(Patch(patch_datas))
+            if qty.startswith("flux_"):
+                if pop == "":
+                    raise ValueError("must specify pop argument for flux")
+                patch_datas = getters[qty](pop)
+            else:
+                patch_datas = getters[qty]()
 
-        elif qty == "particles":
+            if sync:
+                patch_datas = dw.sync(patch_datas)
+                if cpp.mpi_rank() > 0:
+                    continue
+
+            for patch_data in patch_datas:
+                layout = make_layout_for(
+                    simulator, patch_data, qty, lvl_cell_width, dw.modelsPerLevel[ilvl]
+                )
+
+                patches[ilvl].append(
+                    Patch({qty: FieldData(layout, field_qties[qty], patch_data.data)})
+                )
+
+        elif qty == "particles":  # domain only!
+            if sync:
+                raise ValueError("sync not supported for particles")
             if pop == "":
                 raise ValueError("must specify pop argument for particles")
-            # here the getter returns a dict like this
-            # {'protons': {'patchGhost': [<pybindlibs.cpp.PatchDataContiguousParticles_1 at 0x119f78970>,
-            # <pybindlibs.cpp.PatchDataContiguousParticles_1 at 0x119f78f70>],
-            # 'domain': [<pybindlibs.cpp.PatchDataContiguousParticles_1 at 0x119f78d70>,
-            # <pybindlibs.cpp.PatchDataContiguousParticles_1 at 0x119f78770>]}}
 
-            # domain particles are assumed to always be here
-            # but patchGhost and levelGhost may not be, depending on the level
-
-            populationdict = getters[qty](pop)[pop]
-
-            dom_dw_patches = populationdict["domain"]
-            for patch in dom_dw_patches:
-                patch_datas = {}
-
-                layout = make_layout_for(simulator, patch, qty, lvl_cell_width)
-                domain_particles = particles_from(patch, layout)
-
-                patch_datas[pop + "_particles"] = ParticleData(
-                    layout, domain_particles, pop
+            for patch_data in getters[qty](pop):
+                layout = make_layout_for(
+                    simulator, patch_data, qty, lvl_cell_width, dw.modelsPerLevel[ilvl]
                 )
-                patches[ilvl].append(Patch(patch_datas))
+                live = LiveParticles(patch_data.data)
 
-            # ok now let's add the patchGhost if present
-            # note that patchGhost patches may not be the same list as the
-            # domain patches... since not all patches may not have patchGhost while they do have
-            # domain... while looping on the patchGhost items, we need to search in
-            # the already created patches which one to which add the patchGhost particles
-
-            for ghostParticles in ["levelGhost"]:
-                if ghostParticles in populationdict:
-                    for dwpatch in populationdict[ghostParticles]:
-                        layout = make_layout_for(
-                            simulator, dwpatch, qty, lvl_cell_width
-                        )
-                        patchGhost_part = particles_from(dwpatch, layout)
-
-                        box = Box(dwpatch.lower, dwpatch.upper)
-
-                        # now search which of the already created patches has the same box
-                        # once found we add the new particles to the ones already present
-
-                        patch = next(p for p in patches[ilvl] if p.box == box)
-                        patch.patch_datas[pop + "_particles"].dataset.add(
-                            patchGhost_part
-                        )
+                patches[ilvl].append(Patch({qty: LiveParticleData(layout, live, pop)}))
 
         else:
             raise ValueError(f"{qty} is not a valid quantity")
 
         patch_levels[ilvl] = PatchLevel(ilvl, patches[ilvl])
 
+    if hier:
+        for lvl_nbr, level in hier.levels(hier.times()[0]).items():
+            new_level = patch_levels[lvl_nbr]
+            for ip, patch in enumerate(level.patches):
+                patch.patch_datas = {**patch.patch_datas, **new_level[ip].patch_datas}
+
+        return hier
     return PatchHierarchy({simulator.currentTime(): patch_levels}, domain_box)
