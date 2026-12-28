@@ -39,8 +39,8 @@ Who triggers a regrid
   :term:`refinement ratio`: 2 if even (or 1), 3 if a multiple of 3.
 * ``tagCellsForRefinement`` calls PHARE's ``applyGradientDetector``: the level's
   tagger runs on every patch, then the denoise filter
-  (:src:`src/amr/multiphysics_integrator.hpp#L420-L437`,
-  :src:`src/amr/multiphysics_integrator.hpp#L924-L936`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L475-L492`,
+  :src:`src/amr/multiphysics_integrator.hpp#L984-L996`).
 * Fixed boxes instead: ``refinement/boxes`` selects ``REFINE_BOXES``,
   ``refinement/tagging`` selects ``GRADIENT_DETECTOR``
   (:src:`src/amr/wrappers/integrator.hpp#L286-L357`).
@@ -112,7 +112,7 @@ calls it only then.
 * **A decorator.** An object that wraps another one with the same interface, to add one
   behaviour, is called a decorator. Here the added behaviour is "skip the offer"; building
   the levels stays SAMRAI's job, and SAMRAI's code is not changed
-  (:src:`src/amr/wrappers/regrid_cadence.hpp#L42-L51`).
+  (:src:`src/amr/wrappers/regrid_cadence.hpp#L43-L52`).
 
 The five methods of the interface
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -128,25 +128,25 @@ The five methods of the interface
    * - ``makeCoarsestLevel``
      - at start, then at each step where PHARE asks to rebalance level 0
      - builds level 0 over the domain, or redistributes it over the ranks
-     - forwards (:src:`src/amr/wrappers/regrid_cadence.hpp#L114-L117`)
+     - forwards (:src:`src/amr/wrappers/regrid_cadence.hpp#L117-L120`)
    * - ``makeFinerLevel``
      - at start, once per new level
      - tags the finest level and builds a level over the tags
      - forwards, then keeps the time it took as a first guess of the cost of a regrid at
-       that level (:src:`src/amr/wrappers/regrid_cadence.hpp#L119-L130`)
+       that level (:src:`src/amr/wrappers/regrid_cadence.hpp#L122-L133`)
    * - ``regridAllFinerLevels``
      - at each regrid offer, from level k
      - tags levels k to finest and rebuilds every level finer than k
      - probes the tags, applies the five rules, then forwards from the first level that
-       needs a rebuild, or returns (:src:`src/amr/wrappers/regrid_cadence.hpp#L132-L157`)
+       needs a rebuild, or returns (:src:`src/amr/wrappers/regrid_cadence.hpp#L135-L160`)
    * - ``getTagAndInitializeStrategy``
      - when it needs the object that tags and fills the levels
      - returns it
-     - forwards (:src:`src/amr/wrappers/regrid_cadence.hpp#L159-L163`)
+     - forwards (:src:`src/amr/wrappers/regrid_cadence.hpp#L162-L166`)
    * - ``getPatchHierarchy``
      - when it needs the hierarchy
      - returns it
-     - forwards (:src:`src/amr/wrappers/regrid_cadence.hpp#L165-L168`)
+     - forwards (:src:`src/amr/wrappers/regrid_cadence.hpp#L168-L171`)
 
 Only ``regridAllFinerLevels`` decides anything; the four others pass straight through.
 
@@ -194,8 +194,8 @@ One regrid offer, step by step
 2. **The probe.** For each level from k to the finest, the wrapper runs the same
    ``applyGradientDetector`` SAMRAI would run (PHARE's tagger, then the denoise filter),
    but into its own scratch tag variable, so SAMRAI's tag data is not touched, and counts
-   the tags (:src:`src/amr/wrappers/regrid_cadence.hpp#L392-L409`,
-   :src:`src/amr/wrappers/regrid_cadence.hpp#L457-L463`).
+   the tags (:src:`src/amr/wrappers/regrid_cadence.hpp#L390-L407`,
+   :src:`src/amr/wrappers/regrid_cadence.hpp#L455-L461`).
 3. **The decision.** The five rules of the next section pick the root: the coarsest
    level whose finer level must be rebuilt.
 4. **Skip.** No root: the wrapper returns, and the hierarchy stays as after a normal step.
@@ -243,11 +243,11 @@ regrid becomes the root, so all finer levels are rebuilt with it.
 
 * ``regridAllFinerLevels`` first probes levels k to finest, then picks the root, then
   calls SAMRAI's ``GriddingAlgorithm`` from that root or returns
-  (:src:`src/amr/wrappers/regrid_cadence.hpp#L132-L157`).
+  (:src:`src/amr/wrappers/regrid_cadence.hpp#L135-L160`).
 * ``probe_`` tags level j into a scratch variable with PHARE's own
   ``applyGradientDetector`` (denoise included) and counts, over all ranks, the tags outside
   level j+1, the tags in level j's nesting zone, and the cells a fresh regrid would cover
-  (:src:`src/amr/wrappers/regrid_cadence.hpp#L392-L409`, :src:`src/amr/wrappers/regrid_cadence.hpp#L465-L488`).
+  (:src:`src/amr/wrappers/regrid_cadence.hpp#L390-L407`, :src:`src/amr/wrappers/regrid_cadence.hpp#L463-L486`).
 
 The five rules below decide each pair (level j, level j+1). Rules 1 to 4 are counts of
 tags: they fire as soon as the tags ask for another hierarchy. Rule 5 is a balance of
@@ -304,8 +304,8 @@ are not.
 
 **1. Edge: a tag outside level j+1.** These cells need refinement and have none: rebuild at
 once. Typical case: a structure moves or grows out of its refined region. ``probe_`` counts
-them as ``taggedOutsideFiner`` (:src:`src/amr/wrappers/regrid_cadence.hpp#L502-L508`,
-:src:`src/amr/wrappers/regrid_cadence.hpp#L483-L484`).
+them as ``taggedOutsideFiner`` (:src:`src/amr/wrappers/regrid_cadence.hpp#L500-L506`,
+:src:`src/amr/wrappers/regrid_cadence.hpp#L481-L482`).
 
 .. plot::
    :include-source: false
@@ -338,8 +338,8 @@ margin of level j+1, however it is rebuilt, so rebuilding from j+1 cannot help: 
 is counted apart (``taggedNearLevelEdge``) and does not count as an edge tag of level j+1. In a regrid
 rooted at j, SAMRAI keeps the tag, builds level j+2 over it, then tags level j under level j+2
 plus its nesting buffer, so level j+1 grows around it in the same rebuild
-(:src:`src/amr/wrappers/regrid_cadence.hpp#L510-L521`,
-:src:`src/amr/wrappers/regrid_cadence.hpp#L253-L259`). Only offers from level j or a
+(:src:`src/amr/wrappers/regrid_cadence.hpp#L508-L519`,
+:src:`src/amr/wrappers/regrid_cadence.hpp#L256-L262`). Only offers from level j or a
 coarser level see this rule: an offer from level j+1 cannot rebuild level j+1, so the tag
 waits for the next one from level j.
 
@@ -360,7 +360,7 @@ waits for the next one from level j.
 
 **3. No tag left on level j, while level j+1 exists.** With no tag, SAMRAI builds no level
 j+1, so it disappears with every finer level. Typical case: the structure has smoothed out
-(:src:`src/amr/wrappers/regrid_cadence.hpp#L249`).
+(:src:`src/amr/wrappers/regrid_cadence.hpp#L252`).
 
 .. plot::
    :include-source: false
@@ -382,7 +382,7 @@ j+1, so it disappears with every finer level. Typical case: the structure has sm
 
 **4. Tags on the finest level.** Nothing finer covers them: rebuild, and SAMRAI creates level
 j+1 over them, unless the hierarchy already has ``max_nbr_levels`` levels
-(:src:`src/amr/wrappers/regrid_cadence.hpp#L245-L246`, :src:`src/amr/wrappers/regrid_cadence.hpp#L178-L182`).
+(:src:`src/amr/wrappers/regrid_cadence.hpp#L248-L249`, :src:`src/amr/wrappers/regrid_cadence.hpp#L181-L185`).
 
 .. plot::
    :include-source: false
@@ -428,24 +428,24 @@ stay silent, yet level j+1 still has the size its larger tagged region once need
   level j+1 (in level-j cells) over the cells within ``tag_buffer`` of a tag, the size a
   fresh regrid gives for those tags. A finer level rebuilt with it gets its ratio at its
   next offer, from new tags
-  (:src:`src/amr/wrappers/regrid_cadence.hpp#L192-L208`,
-  :src:`src/amr/wrappers/regrid_cadence.hpp#L289-L296`).
+  (:src:`src/amr/wrappers/regrid_cadence.hpp#L195-L211`,
+  :src:`src/amr/wrappers/regrid_cadence.hpp#L292-L299`).
 * **The bill.** At each offer, excess = ``finerSize − ratio × cellsInTagBuffer`` level-j cells, counted as
   level j+1 cells (× r\ :sup:`dim`) and weighted by level j+1's sub-steps per level-0 step,
   by the measured time per cell and per unit of simulated time, and by the simulated time
   elapsed.
   The sum is signed, so that probe noise cancels, and floored at 0, so that no credit piles
-  up (:src:`src/amr/wrappers/regrid_cadence.hpp#L210-L230`).
+  up (:src:`src/amr/wrappers/regrid_cadence.hpp#L213-L233`).
 * **The price.** The measured time of one regrid rooted at j, × 1.25 for the work after the
   call (new schedules, first sub-steps), smoothed over past regrids (0.8 old, 0.2 new); it starts
   from the time the level took to be created, which fades out over the regrids
-  (:src:`src/amr/wrappers/regrid_cadence.hpp#L122-L129`,
-  :src:`src/amr/wrappers/regrid_cadence.hpp#L90-L95`, :src:`src/amr/wrappers/regrid_cadence.hpp#L269-L275`). Rebuild when the bill reaches the
-  price (:src:`src/amr/wrappers/regrid_cadence.hpp#L261-L264`); the bill restarts at 0 (:src:`src/amr/wrappers/regrid_cadence.hpp#L277-L287`).
+  (:src:`src/amr/wrappers/regrid_cadence.hpp#L125-L132`,
+  :src:`src/amr/wrappers/regrid_cadence.hpp#L91-L96`, :src:`src/amr/wrappers/regrid_cadence.hpp#L272-L278`). Rebuild when the bill reaches the
+  price (:src:`src/amr/wrappers/regrid_cadence.hpp#L264-L267`); the bill restarts at 0 (:src:`src/amr/wrappers/regrid_cadence.hpp#L280-L290`).
 * **Why not trim at once.** A regrid costs more than a few steps on a slightly too large level.
 * **Time, not steps.** The time per cell is measured per unit of simulated time, so the rule
   holds with an adaptive time step; rank 0 broadcasts its timings so that all ranks decide
-  alike (:src:`src/amr/wrappers/regrid_cadence.hpp#L344-L390`). Both numbers are measured on
+  alike (:src:`src/amr/wrappers/regrid_cadence.hpp#L342-L388`). Both numbers are measured on
   the machine running, so two identical runs may trim at different steps; rules 1 to 4
   cannot differ that way.
 
@@ -485,7 +485,7 @@ cell counts 4 and stays. The lone tag counts 1 and is removed (red).
 
 * ``applyGradientDetector`` runs the tagger on every patch, then ``TagFilter`` with
   the level tagger's ``minTaggedAround()`` (the user's ``denoise``) when it is above 0
-  (:src:`src/amr/multiphysics_integrator.hpp#L434-L436`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L489-L491`).
 * ``TagFilter::operator()`` copies the tags into a scratch variable with one ghost cell,
   fills the ghosts from the other patches of the level with a cached same-level schedule,
   then clears every tag with fewer than ``minTaggedAround`` tagged cells in its
@@ -533,7 +533,7 @@ Schematic, not the output of a run: the real boxes depend on the clustering algo
   :src:`pyphare/pyphare/pharein/simulation.py#L792`).
 * ``"berger"``: Berger-Rigoutsos, boxes at most 10 cells wide; ``"tile"``: SAMRAI's
   tile clustering, the default
-  (:src:`src/amr/wrappers/integrator.hpp#L184-L208`,
+  (:src:`src/amr/wrappers/integrator.hpp#L172-L207`,
   :src:`pyphare/pyphare/pharein/simulation.py#L614`).
 * Boxes are split between ranks by the ``CascadePartitioner``
   (:src:`src/amr/wrappers/integrator.hpp#L95-L97`, :doc:`/dev/load_balancing`).
@@ -625,7 +625,7 @@ Schematic: the blue part is copied from the old level, the orange part refined f
 
 ``initializeLevelData`` is called for every level SAMRAI creates or replaces;
 ``isRegridding`` tells a regrid
-(:src:`src/amr/multiphysics_integrator.hpp#L317-L366`).
+(:src:`src/amr/multiphysics_integrator.hpp#L320-L369`).
 
 #. Allocate the data; ``messenger.registerLevel``.
 #. ``solver.onRegrid()``: before the fill above level 0, after for level 0; the hybrid solver
@@ -634,26 +634,29 @@ Schematic: the blue part is copied from the old level, the orange part refined f
 #. ``levelInitializer.initialize``: ``messenger.regrid`` on a regrid (``rebalanceL0_``,
    ``regridRefined_``), else the initial condition on level 0 (``initL0_``) or
    ``messenger.initLevel`` above it (``initRefined_``)
-   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L66-L138`).
-#. Rebuild what is derived (``finishRefined_``): moments, level ghost contribution, J, "old"
-   copies. A level 0 rebalance moves its moments instead of depositing them
-   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L140-L202`).
+   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L66-L140`).
+#. Rebuild what is derived (``finishRefined_``): moments with the level ghost
+   contribution, the moment ghosts beyond the level (refined from the coarser level,
+   :doc:`/dev/moments`), J, "old" copies
+   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L142-L209`). A level 0
+   rebalance moves its moments instead of depositing them
+   (:src:`src/amr/level_initializer/hybrid_level_initializer.hpp#L101-L117`).
 #. Estimate the load (not on a level 0 rebalance)
-   (:src:`src/amr/multiphysics_integrator.hpp#L362-L365`).
+   (:src:`src/amr/multiphysics_integrator.hpp#L365-L368`).
 
 ``HybridHybridMessengerStrategy::regrid``
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L264-L306`):
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L271-L313`):
 
 * **B**: one schedule from new, old and coarser level; a NaN check keeps copied faces
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L979-L987`,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L178-L183`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1049-L1057`,
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L185-L190`).
 * **E**, **domain particles**: same rule, see :doc:`/dev/field_refinement`,
   :doc:`/dev/particle_splitting`.
 * **Moments**: moved with the level on a level 0 rebalance only
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L277-L281`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L284-L288`).
 * **Level ghost particles (old)**: ``fillTransient`` from the split of the coarser
   domain particles (above level 0); the "new" ones are refined in the next first step
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L284-L300`).
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L291-L307`).
 
 Load balancing of level 0
 -------------------------
@@ -681,7 +684,7 @@ Level ghost particles are not regridded
 SAMRAI MPI module, according to the code comment (issue :issue:`604`).
 
 **Fix.** ``regrid`` uses ``fillTransient`` only
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L284-L299`).
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L291-L306`).
 
 Nodes on a ghost box border after a regrid (fixed in SAMRAI)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -693,7 +696,7 @@ nodes on a ghost box border touching an old-level patch were not copied.
 (`SAMRAI pull request 312 <https://github.com/LLNL/SAMRAI/pull/312>`_, which replaced
 `pull request 293 <https://github.com/LLNL/SAMRAI/pull/293>`_). The SAMRAI that PHARE
 downloads (``develop`` branch) contains it, so PHARE has no workaround; the comment at
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L302-L305` is a leftover.
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L309-L312` is a leftover.
 
 Denoise must not depend on the patch layout
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -715,7 +718,7 @@ on that level number, or to the end of the run; a ``weak_ptr`` key would not fre
 **Fix.** ``resetHierarchyConfiguration`` calls ``TagFilter::onHierarchyChanged``, which drops
 the schedules of rebuilt or removed levels
 (:src:`src/amr/tagging/tag_filter.hpp#L49-L57`,
-:src:`src/amr/multiphysics_integrator.hpp#L414`). :pr:`1626`.
+:src:`src/amr/multiphysics_integrator.hpp#L469`). :pr:`1626`.
 
 .. note:: Known issue
 
@@ -739,7 +742,7 @@ Schedules built once per regrid
 
 **Fix.** ``initializeLevelData`` registers only its own level; cross-level schedules
 go through ``onHierarchyChanged``
-(:src:`src/amr/multiphysics_integrator.hpp#L370-L416`,
+(:src:`src/amr/multiphysics_integrator.hpp#L420-L471`,
 :ref:`dev-messengers-schedules`). :pr:`1419`.
 
 The wrapper tags once more when it regrids
@@ -751,8 +754,8 @@ The wrapper tags once more when it regrids
 **Fix.** The probe tags into a scratch variable of its own and only counts; when the offer
 is taken, SAMRAI tags again. A taken offer costs one extra tagging, a skipped offer costs
 one tagging and no rebuild
-(:src:`src/amr/wrappers/regrid_cadence.hpp#L457-L463`,
-:src:`src/amr/wrappers/regrid_cadence.hpp#L603`). :pr:`1626`.
+(:src:`src/amr/wrappers/regrid_cadence.hpp#L455-L461`,
+:src:`src/amr/wrappers/regrid_cadence.hpp#L602`). :pr:`1626`.
 
 Every rank must take the same decision
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -763,8 +766,8 @@ Each rank only sees the tags of its own patches, and measures its own times.
 
 **Fix.** The tag counts are summed over the ranks, and rank 0's timings are broadcast to
 all, so every rank computes the same decision
-(:src:`src/amr/wrappers/regrid_cadence.hpp#L539-L548`,
-:src:`src/amr/wrappers/regrid_cadence.hpp#L382-L390`). :pr:`1626`.
+(:src:`src/amr/wrappers/regrid_cadence.hpp#L537-L546`,
+:src:`src/amr/wrappers/regrid_cadence.hpp#L380-L388`). :pr:`1626`.
 
 A price for a regrid before the first one
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -774,7 +777,7 @@ which is unknown until a regrid has happened at that level.
 
 **Fix.** ``makeFinerLevel`` keeps the time the level took to be created as the first
 price; building a level also loads its particles, so the guess errs towards fewer
-regrids (:src:`src/amr/wrappers/regrid_cadence.hpp#L119-L130`). :pr:`1626`.
+regrids (:src:`src/amr/wrappers/regrid_cadence.hpp#L122-L133`). :pr:`1626`.
 
 Go deeper
 ---------

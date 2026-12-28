@@ -49,7 +49,7 @@ The picture
   (:src:`src/core/data/field/field.hpp#L24-L100`); copying it copies the pointer.
 * ``resourcesManager->enumerate(level, B, E, ...)`` sets every listed view for each patch;
   in a range-for loop they are unset when the loop ends
-  (:src:`src/amr/resources_manager/resources_manager.hpp#L373-L431`).
+  (:src:`src/amr/resources_manager/resources_manager.hpp#L391-L449`).
 * ``VecField`` = ``TensorField`` of rank 1 (x, y, z); rank 2 is a symmetric tensor, six
   components ``_xx … _zz`` (:src:`src/core/data/tensorfield/tensorfield.hpp#L19-L38`). Each
   component has its own quantity, hence its own centering.
@@ -61,7 +61,7 @@ The name is the key
    **Problem.** Several objects read the same data (the ion density: electrons, Ohm,
    diagnostics).
    **Fix.** Views are matched to patch data by name: same name, same array
-   (``setResourcesInternal_``, :src:`src/amr/resources_manager/resources_manager.hpp#L595-L609`).
+   (``setResourcesInternal_``, :src:`src/amr/resources_manager/resources_manager.hpp#L613-L627`).
 
 Usable or settable
    **Problem.** A view used outside its patch loop reads a null pointer.
@@ -80,7 +80,7 @@ One scratch pool
    **Fix.** One list of *free* buffers per thread and value type; a ``Scratch<T>`` handle takes the
    smallest free buffer big enough (or a fresh one) and owns it while it lives, giving it back to
    the list when destroyed, nested handles get distinct buffers, ``clean_scratch<Ts...>()`` frees
-   the free buffers of the types given (:src:`src/core/utilities/scratch.hpp#L13-L97`).
+   the free buffers of the types given (:src:`src/core/utilities/scratch.hpp#L13-L104`).
 
 Go deeper
 ---------

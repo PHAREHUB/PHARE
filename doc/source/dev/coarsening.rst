@@ -126,12 +126,13 @@ What is coarsened
 -----------------
 
 * **Hybrid** (``synchronize``,
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L626-L637`;
-  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L933-L945`):
-  E, total charge density, total charge flux. Then :term:`reflux`
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L678-L689`;
+  :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1003-L1015`):
+  E; the total charge density and charge flux, copied. Then :term:`reflux`
   (:doc:`refluxing`): the time-averaged fine E replaces the coarse
   :math:`E_\text{avg}` and coarse B is recomputed. After the coarsening, the
-  patch ghost cells of E and of the charge density are refilled.
+  patch ghost cells of E, of the charge density and of the charge flux are refilled, and the
+  charge flux is averaged to the E edges again (``chargeFluxE``, the ion current Ohm reads).
 
 .. claim C-co-06 C-rx-08
 
@@ -157,26 +158,29 @@ primal in every direction), so the flux
 through a coarse face changes by the sum of its fine faces' changes. And div B
 is unchanged whatever E is, because the divergence of a discrete curl is zero.
 
-Moments are copied, not averaged
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Moments copied, ion current averaged again
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Problem.** Which fine value should a coarse node get?
 
-**Fix.** Moments are primal, so every coarse node is a fine node: its value
-is copied (asserted in debug builds in
-:src:`src/amr/data/field/coarsening/moments_coarsener.hpp#L60-L77`).
+**Fix.** The charge density and the charge flux are primal, so every
+coarse node is a fine node: their value is copied (asserted in debug builds in
+:src:`src/amr/data/field/coarsening/moments_coarsener.hpp#L60-L77`). The
+ion current on the E edges is not coarsened: it is averaged from the coarsened flux, so that over
+the coarsened density it is a mean of ion velocities (:doc:`/dev/moments`).
 
-No ghost refill for the charge flux
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Ghosts refilled after coarsening
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Problem.** After coarsening, neighbours' ghost copies of the changed cells
-are stale.
+are stale. Ohm needs the charge density and the charge flux one node beyond the
+box it computes E on, so stale ghosts would enter the coarse E.
 
-**Fix.** ``postSynchronize`` refills E and charge density ghosts, not the
-charge flux: the electron velocity built from it is only computed and used on the physical
-box (no ghost cells)
-(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L938-L939`,
-:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L652-L663`).
+**Fix.** ``postSynchronize`` refills the ghosts of E, and the patch ghosts of
+the charge density and of the charge flux from the neighbours' domain nodes;
+domain nodes are not touched. The charge flux is then averaged to the E edges
+(:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1008-L1011`,
+:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L704-L718`).
 
 
 This is the last page of the chain: back to :doc:`subcycling`.

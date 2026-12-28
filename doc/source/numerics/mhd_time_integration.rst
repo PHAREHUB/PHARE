@@ -230,8 +230,8 @@ How to choose
   spectrum is imaginary). ``Euler`` and ``TVDRK2`` have no stability range on the imaginary
   axis, so the Hall operator alone would make them unstable whatever the step. The full scheme
   also damps: the jump terms of the Riemann solver and of the constrained transport
-  (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L83-L84`,
-  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L127-L128`)
+  (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L80-L81`,
+  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L134-L135`)
   damp a grid-scale mode at a rate :math:`a\sim c_f/\Delta x`, small next to the whistler
   frequency :math:`\omega\sim v_A d_i/\Delta x^2` once :math:`\Delta x \lesssim d_i`. With
   ``eta`` and ``nu`` both zero, a mode :math:`-a+i\omega` is then stable for

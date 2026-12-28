@@ -42,13 +42,13 @@ Three phases
   belongs to (:math:`1/\text{ratio}^2 = 1/4` with a fixed time step;
   ``substepWeight_``, :pr:`1570`)
   (hybrid: :math:`E_\text{avg}`, MHD: the step's fluxes and E)
-  (:src:`src/amr/multiphysics_integrator.hpp#L643-L649`,
-  :src:`src/amr/multiphysics_integrator.hpp#L667-L671`,
+  (:src:`src/amr/multiphysics_integrator.hpp#L701-L707`,
+  :src:`src/amr/multiphysics_integrator.hpp#L725-L729`,
   :src:`src/amr/solvers/solver_ppc.hpp#L277-L298`,
   :src:`src/amr/solvers/solver_mhd.hpp#L312-L344`).
 * A level that has finer levels adds, once, after its own reflux, so that the
   contribution of all finer levels travels up the chain
-  (:src:`src/amr/multiphysics_integrator.hpp#L715-L723`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L773-L781`).
 
 .. claim C-rx-04
 
@@ -68,7 +68,7 @@ When it runs
    postSynchronize | refill patch ghosts (hybrid)
 
 This is one pass of ``standardLevelSynchronization``, finest pair first
-(:src:`src/amr/multiphysics_integrator.hpp#L699-L730`); when the levels meet is
+(:src:`src/amr/multiphysics_integrator.hpp#L757-L788`); when the levels meet is
 on :doc:`subcycling`.
 
 .. claim C-rx-01
@@ -117,8 +117,8 @@ field redone with it.
    :doc:`coarsening` (average of 2 fine edges along a dual direction, copy
    of the coincident fine node otherwise), then the coarse patch ghosts are
    refilled
-   (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L191-L201`,
-   :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L641-L646`).
+   (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L198-L208`,
+   :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L693-L698`).
 
 .. claim C-rx-05
 
@@ -139,8 +139,8 @@ field redone with it.
 .. claim C-rf-08
 
 * The coarse B is never coarsened from the fine B: B is not in any
-  synchronizer, only E, charge density and charge flux are
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L933-L945`).
+  synchronizer, only E, charge density and the charge flux are
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L1003-L1015`).
   The coarse edge E is an average of fine edges or a copy, so the change of the
   flux through a coarse face is the sum of the changes of its fine faces
   (:src:`src/amr/data/field/coarsening/electric_field_coarsener.hpp#L45-L145`).
