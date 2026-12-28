@@ -64,7 +64,8 @@ When a dump happens
 * A diagnostic is computed before it is written, whatever made the write due
   (``DiagnosticsManager::dump``,
   :src:`src/diagnostic/diagnostic_manager.hpp#L260-L287`): the momentum tensors are
-  computed only there (:doc:`/dev/output_moments`).
+  computed only there, and the ions redrawn under a finer level deposited again
+  (:doc:`/dev/output_moments`).
 
 Writing in parallel (``phareh5``)
 ---------------------------------
@@ -202,7 +203,7 @@ Fine-level and emergency dumps
 Go deeper
 ---------
 
-* :doc:`/dev/output_moments` — the momentum tensors, computed only when a diagnostic writes them.
+* :doc:`/dev/output_moments` — the ion moments computed when a diagnostic writes them.
 * :doc:`/dev/hpc_internals` — what is collective, errors across ranks.
 
 Related

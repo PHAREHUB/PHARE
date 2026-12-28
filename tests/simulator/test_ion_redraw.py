@@ -6,7 +6,9 @@ velocity of a fine ion of that cell, and if they weigh as much as the fine ions 
 
 - at the end of each coarse step, the coarse cells near the border of the finer level are right,
   in 1D, 2D and 3D, for every interpolation order, and with three levels;
-- when tagging changes or removes the finer level, all the coarse cells it covered are redrawn.
+- when tagging changes or removes the finer level, all the coarse cells it covered are redrawn;
+- the moments in the outputs are those of the redrawn ions, except the total charge density and
+  charge flux, which the solver takes from the finer level.
 """
 
 import itertools
@@ -19,6 +21,7 @@ from ddt import data, ddt, unpack
 
 import pyphare.pharein as ph
 from pyphare.core.box import Box, Box1D, Box2D, Box3D
+from pyphare.pharesee.hierarchy import hierarchy_from
 from pyphare.simulator.simulator import Simulator
 from tests.simulator import SimulatorTest
 
@@ -102,6 +105,45 @@ def near_border(covered, width):
     return covered - set(map(tuple, (np.argwhere(hidden) + lower).tolist()))
 
 
+def node_values(hierarchy, ilvl, time):
+    """{component: values on the nodes of a 1D level, which must agree between patches}"""
+    values = defaultdict(dict)
+    for patch in hierarchy.level(ilvl, time).patches:
+        first, last = patch.box.lower[0], patch.box.upper[0] + 1
+        for name, patch_data in patch.patch_datas.items():
+            ghosts = int(patch_data.ghosts_nbr[0])
+            on_nodes = np.asarray(patch_data.dataset[:])[ghosts : ghosts + last - first + 1]
+            for node, value in zip(range(first, last + 1), on_nodes):
+                assert abs(values[name].setdefault(node, value) - value) < 1e-12, (name, node)
+    return {
+        name: np.array([by_node[node] for node in sorted(by_node)])
+        for name, by_node in values.items()
+    }
+
+
+def deposit(patches, nbr_cells):
+    """density, flux and momentum tensor of ions of mass 1 on the nodes of a periodic 1D level, at
+    interpolation order 1"""
+
+    def on_nodes(quantity):
+        nodes = np.zeros(nbr_cells + 1)
+        for patch in patches:
+            iCell, delta = patch["iCell"][:].ravel(), patch["delta"][:].ravel()
+            weight = patch["weight"][:].ravel() * quantity(patch["v"][:].reshape(-1, 3))
+            np.add.at(nodes, iCell, weight * (1 - delta))
+            np.add.at(nodes, iCell + 1, weight * delta)
+        nodes[[0, -1]] = nodes[0] + nodes[-1]
+        return nodes
+
+    density = on_nodes(lambda v: 1.0)
+    flux = [on_nodes(lambda v, i=i: v[:, i]) for i in range(3)]
+    tensor = [
+        on_nodes(lambda v, i=i, j=j: v[:, i] * v[:, j])
+        for i, j in itertools.combinations_with_replacement(range(3), 2)
+    ]
+    return density, flux, tensor
+
+
 @ddt
 class IonRedrawTest(SimulatorTest):
     def __init__(self, *args, **kwargs):
@@ -115,7 +157,7 @@ class IonRedrawTest(SimulatorTest):
         ph.global_vars.sim = None
         super().tearDown()
 
-    def simulate(self, ndim, interp, plasma, steps, time_step, **kwargs):
+    def simulate(self, ndim, interp, plasma, steps, time_step, moments=(), **kwargs):
         sim = self.simulation(
             cells=[cells[ndim]] * ndim,
             dl=[0.2] * ndim,
@@ -151,6 +193,12 @@ class IonRedrawTest(SimulatorTest):
             write_timestamps=np.arange(steps + 1) * time_step,
             population_name="protons",
         )
+        for quantity, population in moments:
+            ph.FluidDiagnostics(
+                quantity=quantity,
+                write_timestamps=np.arange(steps + 1) * time_step,
+                population_name=population,
+            )
         self.simulator = Simulator(sim).initialize()
 
     def check_right(self, where, coarse, fine, coarse_cells):
@@ -204,6 +252,52 @@ class IonRedrawTest(SimulatorTest):
                 dumps.ions(time, ilvl + 1),
                 redrawn,
             )
+
+    def test_written_moments(self):
+        steps, time_step = 3, 0.01
+        of_protons = ("density", "charge_density", "flux", "momentum_tensor")
+        of_all_ions = ("charge_density", "mass_density", "bulkVelocity", "charge_flux")
+        self.simulate(
+            1,
+            1,
+            {"bz": const(1.0), "vbulkx": const(1.0)},
+            steps,
+            time_step,
+            moments=[(quantity, "protons") for quantity in of_protons]
+            + [(quantity, None) for quantity in of_all_ions + ("momentum_tensor",)],
+            refinement_boxes={"L0": {"B0": Box1D(20, 59)}},
+        )
+        self.simulator.run()
+        self.simulator.reset()
+
+        diag_dir = self.simulator.simulation.diag_options["options"]["dir"]
+        particles = DumpedIons(self.simulator.simulation)
+
+        def written(quantity, time, ilvl=0):
+            file = f"{diag_dir}/ions_{quantity}.h5"
+            hierarchy = hierarchy_from(h5_filename=file, times=time)
+            return list(node_values(hierarchy, ilvl, time).values())
+
+        for time in np.arange(steps + 1) * time_step:
+            density, flux, tensor = deposit(particles.patches(time, 0), cells[1])
+            for quantity, expected in {
+                "pop_protons_density": [density],
+                "pop_protons_charge_density": [density],
+                "pop_protons_flux": flux,
+                "pop_protons_momentum_tensor": tensor,
+                "mass_density": [density],
+                "bulkVelocity": [f / density for f in flux],
+                "momentum_tensor": tensor,
+            }.items():
+                np.testing.assert_allclose(
+                    written(quantity, time), expected, atol=1e-6, err_msg=f"{quantity} at {time}"
+                )
+
+            if time > 0:  # copied from the fine nodes at the same places
+                for quantity in ("charge_density", "charge_flux"):
+                    levels = (written(quantity, time, ilvl) for ilvl in (0, 1))
+                    for coarse, fine in zip(*levels):
+                        np.testing.assert_array_equal(coarse[20:61], fine[::2], quantity)
 
     def test_overlapping_coarse_patches(self):
         """SAMRAI may give the same cells to two patches of a level, only one holds their ions

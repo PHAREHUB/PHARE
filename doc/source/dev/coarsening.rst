@@ -321,6 +321,13 @@ Redrawing only near the border matters too: redrawing all the coarse ions at eac
 cost 5 to 7 % in 1D and 2D shocks, in an earlier version, for the same plasma out of the
 fine level.
 
+The moments in the outputs
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The new ions are not deposited in the time loop: the moments the solver reads under the
+fine level are coarsened from it. A diagnostic that writes the density or the flux of a
+population deposits them first (:ref:`dev-output-moments-redrawn`).
+
 What is not conserved
 ^^^^^^^^^^^^^^^^^^^^^
 

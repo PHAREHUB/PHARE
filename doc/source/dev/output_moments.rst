@@ -1,20 +1,20 @@
 .. _dev-output-moments:
 
-=========================================
-Ion momentum tensors computed for outputs
-=========================================
+================================
+Ion moments computed for outputs
+================================
 
 .. container:: breadcrumb
 
    You are here: :doc:`/dev/index` › :doc:`/dev/diagnostics_restarts` › Momentum tensors for outputs
 
-**In one sentence:** the time loop keeps every ion moment up to date except the momentum
-tensors, which only outputs need: ``HybridLazyMoments`` computes them when a diagnostic
-writes them.
+**In one sentence:** the time loop does not compute the momentum tensors, and does not deposit
+again the ions redrawn under a finer level: ``HybridLazyMoments`` does both when a diagnostic
+writes these moments.
 
 Why: the momentum tensors are six fields per population, each deposited from every particle,
 and nothing in the time loop reads them. Computing them at every step would cost time for
-nothing.
+nothing. The densities and fluxes are another matter, see :ref:`dev-output-moments-redrawn`.
 
 When they are computed
 ----------------------
@@ -82,6 +82,28 @@ How one level is computed
 * Total: ``Ions::computeFullMomentumTensor``
   (:src:`src/amr/physical_models/hybrid_lazy_moments.hpp#L143-L148`).
 
+.. _dev-output-moments-redrawn:
+
+Densities and fluxes of redrawn ions
+------------------------------------
+
+At the end of a coarse step, the coarse ions near the border of a finer level are replaced
+(:ref:`dev-coarsening-ions`), after the time loop has deposited them. The solver does not need
+a second deposit: it reads the total charge density and the total charge flux, which are
+coarsened from the finer level there.
+
+But a file would then hold the density and flux of the ions before the redraw, next to a
+momentum tensor of the ions after it, and the pressure made from them would be wrong at these
+nodes. So ``HybridLazyMoments::fillDensitiesAndFluxes`` deposits the ions again when a diagnostic
+writes one of these (``isDepositedBeforeRedraw``, in ``src/diagnostic/diagnostic_props.hpp``):
+
+* per population: the density, the charge density and the flux;
+* for all the ions: the mass density and the bulk velocity.
+
+The steps are those of the momentum tensors above. The finest level is skipped, since no ion is
+redrawn there. The total charge density and charge flux are left as they are, so writing these
+diagnostics does not change the solution.
+
 The tricks
 ----------
 
@@ -90,7 +112,7 @@ Only when all levels are at the same time
    the particles at the right time only when every level is at the same time.
    **Fix.** ``fill`` reads the ions' time stamp on every hybrid level and every rank, and throws on
    every rank if they differ; the per-level dumps (fine and emergency dumps) skip the momentum
-   tensors (:src:`src/amr/physical_models/hybrid_lazy_moments.hpp#L150-L209`,
+   tensors, and write the densities and fluxes of the time loop (:src:`src/amr/physical_models/hybrid_lazy_moments.hpp#L150-L209`,
    :doc:`/dev/diagnostics_restarts`). The earliest and latest times are reduced over all ranks
    before any decision, a rank with no patch included, so they all take the same one
    (``mpi::min``, :src:`src/amr/physical_models/hybrid_lazy_moments.hpp#L199-L203`).
