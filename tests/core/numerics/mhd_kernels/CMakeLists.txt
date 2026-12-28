@@ -2,7 +2,7 @@ cmake_minimum_required (VERSION 3.20.1)
 
 project(test-mhd-kernels)
 
-foreach(kernel reconstruction conversion)
+foreach(kernel reconstruction conversion riemann)
   set(target ${PROJECT_NAME}-${kernel})
 
   add_executable(${target} test_${kernel}.cpp main.cpp)
