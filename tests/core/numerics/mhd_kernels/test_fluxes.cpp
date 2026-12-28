@@ -87,6 +87,18 @@ using Methods = ::testing::Types<Method<1, LinearVanLeer, HLL>, Method<2, Linear
                                  Method<3, Constant, Rusanov>>;
 TYPED_TEST_SUITE(FluxTest, Methods);
 
+// in 1D there is no edge between faces of two normals
+template<typename Method_t>
+struct EdgeTest : FluxTest<Method_t>
+{
+};
+
+using MultiDimensionalMethods
+    = ::testing::Types<Method<2, LinearVanLeer, HLL>, Method<3, LinearVanLeer, HLL>,
+                       Method<2, WENOZ, HLLD>, Method<3, WENOZ, HLLD>,
+                       Method<3, Constant, Rusanov>>;
+TYPED_TEST_SUITE(EdgeTest, MultiDimensionalMethods);
+
 
 // The non-ideal flux, when active, is added to the Riemann flux. E and B are averaged to the face
 // from the nearest points where they are defined.
@@ -206,11 +218,9 @@ TYPED_TEST(FluxTest, planarFlowHasTheElectricFieldOfItsFluxes)
 // Composition of Mignone & Del Zanna (2021), Eqs. 33-35, at the edges between faces of two normals,
 // on independent random coefficients. (c, a, b) is a cyclic permutation of the axes: E_c is minus
 // the flux of B_b along a, and the flux of B_a along b. The non-ideal field is added to it.
-TYPED_TEST(FluxTest, edgeElectricFieldComposesTheFluxesOfItsFaces)
+TYPED_TEST(EdgeTest, electricFieldComposesTheFluxesOfItsFaces)
 {
     auto constexpr dim = TestFixture::dim;
-    if (dim == 1)
-        GTEST_SKIP() << "no edge between faces of two normals";
 
     for (std::size_t direction = 0; direction < dim; ++direction)
         for (auto* field : this->coefficients.components(direction))

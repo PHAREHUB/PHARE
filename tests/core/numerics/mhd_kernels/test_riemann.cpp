@@ -10,7 +10,6 @@
 #include <cmath>
 #include <cstddef>
 #include <random>
-#include <type_traits>
 #include <utility>
 
 namespace PHARE::core::mhd_kernels
@@ -101,12 +100,28 @@ TEST(FastSpeed, isNaNForANegativePressureOrDensity)
 template<typename Solver>
 struct RiemannTest : ::testing::Test
 {
-    static constexpr bool isRusanov = std::is_same_v<Solver, Rusanov>;
-    static constexpr bool isHLLD    = std::is_same_v<Solver, HLLD>;
 };
 
 using Solvers = ::testing::Types<Rusanov, HLL, HLLD>;
 TYPED_TEST_SUITE(RiemannTest, Solvers);
+
+// Rusanov is central
+template<typename Solver>
+struct UpwindRiemannTest : ::testing::Test
+{
+};
+
+using UpwindSolvers = ::testing::Types<HLL, HLLD>;
+TYPED_TEST_SUITE(UpwindRiemannTest, UpwindSolvers);
+
+// HLLD is left out: its averaged velocity is that of HLL
+template<typename Solver>
+struct RiemannCoefficientsTest : ::testing::Test
+{
+};
+
+using SolversWithTheirOwnVelocity = ::testing::Types<Rusanov, HLL>;
+TYPED_TEST_SUITE(RiemannCoefficientsTest, SolversWithTheirOwnVelocity);
 
 
 TYPED_TEST(RiemannTest, sameStateOnBothSidesGivesItsFlux)
@@ -154,11 +169,8 @@ TYPED_TEST(RiemannTest, isMirrorSymmetric)
     }
 }
 
-TYPED_TEST(RiemannTest, supersonicFlowTakesTheUpwindFlux)
+TYPED_TEST(UpwindRiemannTest, supersonicFlowTakesTheUpwindFlux)
 {
-    if (TestFixture::isRusanov)
-        GTEST_SKIP() << "central solver";
-
     auto const expectUpwind = [](Values8 const& L, Values8 const& R, double const speed) {
         auto const l = boosted(L, speed), r = boosted(R, speed);
         auto const [flux, c] = solveRiemann<TypeParam>(l, r, 0);
@@ -184,11 +196,8 @@ TYPED_TEST(RiemannTest, supersonicFlowTakesTheUpwindFlux)
 
 // aL FL + aR FR - (dR BR - dL BL), with FL = BL vnL - Bn vt and vt the averaged velocity, is the
 // flux of a transverse B
-TYPED_TEST(RiemannTest, coefficientsRebuildTheFluxOfB)
+TYPED_TEST(RiemannCoefficientsTest, rebuildTheFluxOfB)
 {
-    if (TestFixture::isHLLD)
-        GTEST_SKIP() << "its averaged velocity is that of HLL";
-
     RandomStates random;
     for (int n = 0; n < 100; ++n)
     {
