@@ -199,10 +199,10 @@ void HybridModel<GridLayoutT, Electromag, Ions, Electrons, AMR_Types, Grid_t>::f
     // the charge flux averaged to the E nodes, an average made after each communication
     // (fillIonMomentGhosts, postSynchronize). The mass density and the bulk velocity are
     // diagnostics only
-    hybridInfo.modelMagnetic       = state.electromag.B.name();
-    hybridInfo.modelElectric       = state.electromag.E.name();
-    hybridInfo.modelIonDensity     = state.ions.chargeDensityName();
-    hybridInfo.modelIonChargeFlux  = state.ions.chargeFlux().name();
+    hybridInfo.modelMagnetic      = state.electromag.B.name();
+    hybridInfo.modelElectric      = state.electromag.E.name();
+    hybridInfo.modelIonDensity    = state.ions.chargeDensityName();
+    hybridInfo.modelIonChargeFlux = state.ions.chargeFlux().name();
 
     hybridInfo.initElectric.emplace_back(state.electromag.E.name());
     hybridInfo.initMagnetic.emplace_back(state.electromag.B.name());
