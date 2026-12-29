@@ -10,8 +10,8 @@ from pyphare.simulator.simulator import Simulator, startMPI
 
 ph.NO_GUI()
 
-# behind each piston edge the density dips. Averaged over 1 d_i its lowest value is 0.42-0.47 at
-# every order (measured to t=30, before #1610 and after its fix); a discretization error that
+# behind each piston edge the density dips. Averaged over 1 d_i its lowest value up to t=30, over
+# orders 1-3, is 0.45-0.47 before #1610 and 0.40-0.44 after its fix; a discretization error that
 # empties it must fail here, not only crash at order 1 (#1610: 0.31 at t=4.25, then E = inf)
 LOWEST_DENSITY_OVER_ONE_DI = 0.35
 
