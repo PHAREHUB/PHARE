@@ -46,6 +46,7 @@ set( SOURCES_INC
      numerics/pusher/pusher_factory.hpp
      numerics/ampere/ampere.hpp
      numerics/faraday/faraday.hpp
+     numerics/noise_filter/noise_filter.hpp
      numerics/ohm/ohm.hpp
      numerics/moments/moments.hpp
      numerics/ion_updater/ion_updater.hpp

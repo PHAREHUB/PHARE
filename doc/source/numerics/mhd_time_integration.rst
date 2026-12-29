@@ -206,7 +206,7 @@ diffusive limit only applies when ``eta`` is not zero; hyper-resistivity gives n
 :src:`src/core/numerics/riemann_solvers/mhd_speeds.hpp#L26-L32`).
 :math:`C_{\text{wave}}` and :math:`C_{\text{diff}}` are ``cfl_wave`` and ``cfl_diffusive``,
 positive numbers (the docstring advises values in (0, 1], 1 being the estimated limit; ``cfl_diffusive`` defaults to
-``cfl_wave``) (:src:`pyphare/pyphare/pharein/simulation.py#L912-L922`). The estimate is not a
+``cfl_wave``) (:src:`pyphare/pyphare/pharein/simulation.py#L921-L931`). The estimate is not a
 guarantee: in the documentation run above the first- and second-order integrators failed at Courant
 numbers of 0.2 (``Euler``) and 0.8 (``TVDRK2``). How the coarsest level's limit becomes
 its step and the finer levels' limits set their sub-steps is on
@@ -230,8 +230,8 @@ How to choose
   spectrum is imaginary). ``Euler`` and ``TVDRK2`` have no stability range on the imaginary
   axis, so the Hall operator alone would make them unstable whatever the step. The full scheme
   also damps: the jump terms of the Riemann solver and of the constrained transport
-  (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L83-L84`,
-  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L127-L128`)
+  (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L80-L81`,
+  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L134-L135`)
   damp a grid-scale mode at a rate :math:`a\sim c_f/\Delta x`, small next to the whistler
   frequency :math:`\omega\sim v_A d_i/\Delta x^2` once :math:`\Delta x \lesssim d_i`. With
   ``eta`` and ``nu`` both zero, a mode :math:`-a+i\omega` is then stable for

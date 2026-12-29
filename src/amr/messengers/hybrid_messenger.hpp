@@ -297,6 +297,13 @@ namespace amr
         }
 
 
+        // see HybridMessengerStrategy
+        void copyFilteredElectromagPatchGhosts(level_t const& level, double const fillTime)
+        {
+            strat_->copyFilteredElectromagPatchGhosts(level, fillTime);
+        }
+
+
 
         /**
          * @brief fillIonGhostParticles is called by a ISolver solving hybrid equations to fill the
@@ -350,6 +357,17 @@ namespace amr
         void fillDensityBorders(IonsT& ions, level_t& level, double const fillTime)
         {
             strat_->fillDensityBorders(ions, level, fillTime);
+        }
+
+        void fillIonMomentGhosts(IonsT& ions, level_t& level, double const fillTime)
+        {
+            strat_->fillIonMomentGhosts(ions, level, fillTime);
+        }
+
+        void fillIonMomentGhosts(std::shared_ptr<SAMRAI::hier::PatchHierarchy> const& hierarchy,
+                                 IonsT& ions, level_t& level, double const fillTime)
+        {
+            strat_->fillIonMomentGhosts(hierarchy, ions, level, fillTime);
         }
 
         /* -------------------------------------------------------------------------

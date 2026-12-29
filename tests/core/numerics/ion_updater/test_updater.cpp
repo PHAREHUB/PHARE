@@ -228,6 +228,7 @@ struct IonsBuffers
     Grid alphaChargeDensity;
 
     UsableVecFieldND protonF, alphaF, Vi, chargeFlux;
+    UsableVecFieldND chargeFluxE; // the charge flux averaged to the E nodes
     UsableTensorField<dim> M, alpha_M, protons_M;
 
     static constexpr int ghostSafeMapLayer
@@ -266,6 +267,7 @@ struct IonsBuffers
         , alphaF{"alpha_flux", layout, HybridQuantity::Vector::V}
         , Vi{"bulkVel", layout, HybridQuantity::Vector::V}
         , chargeFlux{"chargeFlux", layout, HybridQuantity::Vector::V}
+        , chargeFluxE{"chargeFluxE", layout, HybridQuantity::Vector::J}
         , M{"momentumTensor", layout, HybridQuantity::Tensor::M}
         , alpha_M{"alpha_momentumTensor", layout, HybridQuantity::Tensor::M}
         , protons_M{"protons_momentumTensor", layout, HybridQuantity::Tensor::M}
@@ -304,6 +306,7 @@ struct IonsBuffers
         , alphaF{"alpha_flux", layout, HybridQuantity::Vector::V}
         , Vi{"bulkVel", layout, HybridQuantity::Vector::V}
         , chargeFlux{"chargeFlux", layout, HybridQuantity::Vector::V}
+        , chargeFluxE{"chargeFluxE", layout, HybridQuantity::Vector::J}
         , M{"momentumTensor", layout, HybridQuantity::Tensor::M}
         , alpha_M{"alpha_momentumTensor", layout, HybridQuantity::Tensor::M}
         , protons_M{"protons_momentumTensor", layout, HybridQuantity::Tensor::M}
@@ -334,14 +337,16 @@ struct IonsBuffers
         alphaF.copyData(source.alphaF);
         Vi.copyData(source.Vi);
         chargeFlux.copyData(source.chargeFlux);
+        chargeFluxE.copyData(source.chargeFluxE);
     }
 
     void setBuffers(Ions& ions)
     {
         {
-            auto const& [V, m, cd, md, cf] = ions.getCompileTimeResourcesViewList();
+            auto const& [V, m, cd, md, cf, cfE] = ions.getCompileTimeResourcesViewList();
             Vi.set_on(V);
             chargeFlux.set_on(cf);
+            chargeFluxE.set_on(cfE);
             M.set_on(m);
             cd.setBuffer(&ionChargeDensity);
             md.setBuffer(&ionMassDensity);

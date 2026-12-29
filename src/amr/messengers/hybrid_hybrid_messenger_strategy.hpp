@@ -8,6 +8,7 @@
 #include "core/models/quantities/hybrid_quantities.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"
 #include "core/numerics/moments/moments.hpp"
+#include "core/utilities/logic.hpp"
 
 #include "refiner_pool.hpp"
 #include "synchronizer_pool.hpp"
@@ -38,6 +39,8 @@
 #include <SAMRAI/xfer/BoxGeometryVariableFillPattern.h>
 
 #include <map>
+#include <array>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -121,6 +124,8 @@ namespace amr
 
             resourcesManager_->registerResources(Bold_);
             resourcesManager_->registerResources(Eold_);
+            resourcesManager_->registerResources(chargeDensityOld_);
+            resourcesManager_->registerResources(chargeFluxOld_);
             resourcesManager_->registerResources(sumVec_);
             resourcesManager_->registerResources(sumField_);
             resourcesManager_->registerResources(sumTensor_);
@@ -143,6 +148,8 @@ namespace amr
         {
             resourcesManager_->allocate(Bold_, patch, allocateTime);
             resourcesManager_->allocate(Eold_, patch, allocateTime);
+            resourcesManager_->allocate(chargeDensityOld_, patch, allocateTime);
+            resourcesManager_->allocate(chargeFluxOld_, patch, allocateTime);
             resourcesManager_->allocate(sumVec_, patch, allocateTime);
             resourcesManager_->allocate(sumField_, patch, allocateTime);
             resourcesManager_->allocate(sumTensor_, patch, allocateTime);
@@ -199,6 +206,14 @@ namespace amr
             PatchGhostRefluxedAlgo.registerRefine(e_reflux_id, e_reflux_id, e_reflux_id,
                                                   EfieldRefineOp_,
                                                   nonOverwriteInteriorTFfillPattern);
+
+            filtersNoise_ = hybridInfo->filtersNoise;
+            for (auto const& name : hybridInfo->filteredElectromag)
+            {
+                auto&& [id] = resourcesManager_->getIDsList(name);
+                filteredElectromagAlgoPatchGhost.registerRefine(id, id, id, nullptr,
+                                                                nonOverwriteInteriorTFfillPattern);
+            }
 
             registerGhostComms_(hybridInfo);
             registerInitComms(hybridInfo);
@@ -380,6 +395,13 @@ namespace amr
             elecGhostsRefiners_.fill(E, level.getLevelNumber(), fillTime);
         }
 
+        void copyFilteredElectromagPatchGhosts(level_t const& level, double const fillTime) override
+        {
+            PHARE_LOG_SCOPE(3, "HybridHybridMessengerStrategy::copyFilteredElectromagPatchGhosts");
+
+            filteredElectromagPatchGhostsSchedules.at(level.getLevelNumber())->fillData(fillTime);
+        }
+
 
 
 
@@ -417,6 +439,51 @@ namespace amr
             for (auto& refiner : popDensityBorderSumRefiners_)
                 refiner.fill(level.getLevelNumber(), fillTime);
         }
+
+
+        /**
+         * @brief fillIonMomentGhosts fills the ghost nodes of the total ion charge density and
+         * charge flux, then averages this flux to the E nodes: Ohm reads the density and the
+         * averaged flux one node beyond the patch (#1577).
+         *
+         * The averaged flux has no ghosts of its own to communicate. Refined from the coarser
+         * level as E is, it would take coarse nodes the density does not take, some with negative
+         * weights: at the edge of a void their ratio is then no mean of ion velocities and has no
+         * bound. The density and the flux on the moment nodes are refined with the same weights.
+         *
+         * The level ghost particles complete every domain node, border included, but not the node
+         * beyond the level. Same-level ghosts are copied from the neighbour's domain, level ghosts
+         * are refined from the coarser level in space and in time (between the old copies saved
+         * by prepareStep and the current moments), like E and B. Domain nodes are not touched.
+         * For the root level, see completeRootIonMomentGhosts_.
+         */
+        void fillIonMomentGhosts(IonsT& ions, level_t& level, double const fillTime) override
+        {
+            PHARE_LOG_SCOPE(1, "HybridHybridMessengerStrategy::fillIonMomentGhosts");
+            if (level.getLevelNumber() == rootLevelNumber)
+                completeRootIonMomentGhosts_(fillTime);
+            else
+                fillIonMomentGhostsCheckingNaN_(ions, level, [&]() {
+                    momentGhostsRefiners_.fill(level.getLevelNumber(), fillTime);
+                });
+            averageChargeFluxToENodes_(ions, level);
+        }
+
+        void fillIonMomentGhosts(hierarchy_ptr const& hierarchy, IonsT& ions, level_t& level,
+                                 double const fillTime) override
+        {
+            PHARE_LOG_SCOPE(1, "HybridHybridMessengerStrategy::fillIonMomentGhosts(transient)");
+            auto const levelNumber = level.getLevelNumber();
+            if (levelNumber == rootLevelNumber)
+                completeRootIonMomentGhosts_(fillTime);
+            else
+                fillIonMomentGhostsCheckingNaN_(ions, level, [&]() {
+                    momentGhostsRefiners_.fillTransient(
+                        hierarchy, hierarchy->getPatchLevel(levelNumber), fillTime);
+                });
+            averageChargeFluxToENodes_(ions, level);
+        }
+
 
 
         /**
@@ -563,7 +630,8 @@ namespace amr
          * versions of B and E into the messenger. When the time comes that the next finer
          * level needs to time interpolate these quantities at its ghost nodes, this level
          * will be able to interpolate at required time because the t=n fields of previous
-         * next coarser step will be in the messenger.
+         * next coarser step will be in the messenger. The same holds for the total ion charge
+         * density and charge flux, whose level ghosts the finer level refines too.
          */
         void prepareStep(IPhysicalModel& model, level_t& level, double currentTime) override
         {
@@ -574,13 +642,16 @@ namespace amr
             {
                 auto dataOnPatch = resourcesManager_->setOnPatch(
                     *patch, hybridModel.state.electromag, hybridModel.state.J,
-                    hybridModel.state.ions, Bold_, Eold_);
+                    hybridModel.state.ions, Bold_, Eold_, chargeDensityOld_, chargeFluxOld_);
 
-                resourcesManager_->setTime(Bold_, *patch, currentTime);
-                resourcesManager_->setTime(Eold_, *patch, currentTime);
-
-                Bold_.copyData(hybridModel.state.electromag.B);
-                Eold_.copyData(hybridModel.state.electromag.E);
+                auto const keepOldCopy = [&](auto& old, auto const& current) {
+                    resourcesManager_->setTime(old, *patch, currentTime);
+                    old.copyData(current);
+                };
+                keepOldCopy(Bold_, hybridModel.state.electromag.B);
+                keepOldCopy(Eold_, hybridModel.state.electromag.E);
+                keepOldCopy(chargeDensityOld_, hybridModel.state.ions.chargeDensity());
+                keepOldCopy(chargeFluxOld_, hybridModel.state.ions.chargeFlux());
             }
         }
 
@@ -660,10 +731,27 @@ namespace amr
             // since levelghost nodes are not affected by the coarsening
             elecGhostsRefiners_.fill(hybridModel.state.electromag.E, levelNumber, time);
 
-            chargeDensityPatchGhostsRefiners_.fill(levelNumber, time);
+            copyIonMomentPatchGhosts_(levelNumber, time);
+            averageChargeFluxToENodes_(hybridModel.state.ions, level);
         }
 
     private:
+        // On the root level the border sums complete the node Ohm reads. The noise filter reads
+        // every ghost layer, and the sums can miss a deposit on the outermost one (patches G + 1
+        // cells apart, #1575)
+        void completeRootIonMomentGhosts_(double const time)
+        {
+            if (filtersNoise_)
+                copyIonMomentPatchGhosts_(rootLevelNumber, time);
+        }
+
+        // the density and the charge flux, from the domain of the neighbour patches
+        void copyIonMomentPatchGhosts_(int const levelNumber, double const time)
+        {
+            chargeDensityPatchGhostsRefiners_.fill(levelNumber, time);
+            chargeFluxPatchGhostsRefiners_.fill(levelNumber, time);
+        }
+
         void buildSameLevelSchedules_(hierarchy_ptr const& hierarchy, int const levelNumber)
         {
             auto const level = hierarchy->getPatchLevel(levelNumber);
@@ -671,12 +759,7 @@ namespace amr
             if (levelNumber != rootLevelNumber)
             {
                 auto& ownership = levelGhostOwnership_[levelNumber];
-                ownership.clear();
-                auto const neighbors
-                    = makeLevelGhostNeighbors<GridLayoutT>(*hierarchy, levelNumber);
-                for (auto const& patch : *level)
-                    ownership.emplace(patch->getGlobalId(),
-                                      makeLevelGhostOwnershipFor<GridLayoutT>(*patch, neighbors));
+                ownership = makeLevelGhostOwnershipOfLevel<GridLayoutT>(*hierarchy, levelNumber);
                 PHARE_DEBUG_DO(checkLevelGhostOwnership<GridLayoutT>(
                                    *hierarchy, *level, [&](auto const& patch) -> auto const& {
                                        return ownership.at(patch.getGlobalId());
@@ -687,6 +770,10 @@ namespace amr
                 = BalgoPatchGhost.createSchedule(level, &magneticRefinePatchStrategy_);
 
             elecPatchGhostsRefineSchedules[levelNumber] = EalgoPatchGhost.createSchedule(level);
+
+            if (filtersNoise_)
+                filteredElectromagPatchGhostsSchedules[levelNumber]
+                    = filteredElectromagAlgoPatchGhost.createSchedule(level);
 
             // technically not needed for finest as refluxing is not done onto it.
             patchGhostRefluxedSchedules[levelNumber] = PatchGhostRefluxedAlgo.createSchedule(level);
@@ -701,6 +788,7 @@ namespace amr
             domainGhostPartRefiners_.registerLevel(hierarchy, level);
 
             chargeDensityPatchGhostsRefiners_.registerLevel(hierarchy, level);
+            chargeFluxPatchGhostsRefiners_.registerLevel(hierarchy, level);
 
             for (auto& refiner : popFluxBorderSumRefiners_)
                 refiner.registerLevel(hierarchy, level);
@@ -717,6 +805,7 @@ namespace amr
 
             elecGhostsRefiners_.registerLevel(hierarchy, level);
             magGhostsRefiners_.registerLevel(hierarchy, level);
+            momentGhostsRefiners_.registerLevel(hierarchy, level);
 
             // refluxing
             auto const& coarseLevel      = hierarchy->getPatchLevel(levelNumber - 1);
@@ -758,6 +847,7 @@ namespace amr
         {
             elecGhostsRefiners_.removeLevel(levelNumber);
             magGhostsRefiners_.removeLevel(levelNumber);
+            momentGhostsRefiners_.removeLevel(levelNumber);
             lvlGhostPartNewRefiners_.removeLevel(levelNumber);
             electroSynchronizers_.removeLevel(levelNumber);
             chargeDensitySynchronizers_.removeLevel(levelNumber);
@@ -771,9 +861,11 @@ namespace amr
             levelGhostOwnership_.erase(levelNumber);
             magPatchGhostsRefineSchedules.erase(levelNumber);
             elecPatchGhostsRefineSchedules.erase(levelNumber);
+            filteredElectromagPatchGhostsSchedules.erase(levelNumber);
             patchGhostRefluxedSchedules.erase(levelNumber);
             domainGhostPartRefiners_.removeLevel(levelNumber);
             chargeDensityPatchGhostsRefiners_.removeLevel(levelNumber);
+            chargeFluxPatchGhostsRefiners_.removeLevel(levelNumber);
             for (auto& refiner : popFluxBorderSumRefiners_)
                 refiner.removeLevel(levelNumber);
             for (auto& refiner : popDensityBorderSumRefiners_)
@@ -803,6 +895,7 @@ namespace amr
             BInitRefineOp_  = magKernel();
             BRefineOp_      = magKernel();
             EfieldRefineOp_ = vecKernel();
+            vecFieldRefineOp_ = vecKernel();
         }
 
         void registerGhostComms_(std::unique_ptr<HybridMessengerInfo> const& info)
@@ -819,6 +912,18 @@ namespace amr
             elecGhostsRefiners_.addTimeRefiners(info->ghostElectric, info->modelElectric,
                                                 Eold_.name(), EfieldRefineOp_, vecFieldTimeOp_,
                                                 nonOverwriteInteriorTFfillPattern);
+
+            // total ion moments beyond the patch, for Ohm: C-F ghosts time interpolated between
+            // chargeDensityOld_/chargeFluxOld_ (t=n) and the coarser moments (t=n+1), like E
+            // (#1577)
+            momentGhostsRefiners_.addTimeRefiner(info->modelIonDensity, info->modelIonDensity,
+                                                 chargeDensityOld_.name(), fieldRefineOp_,
+                                                 fieldTimeOp_, info->modelIonDensity,
+                                                 nonOverwriteInteriorFieldFillPattern);
+            momentGhostsRefiners_.addTimeRefiner(info->modelIonChargeFlux, info->modelIonChargeFlux,
+                                                 chargeFluxOld_.name(), vecFieldRefineOp_,
+                                                 vecFieldTimeOp_, info->modelIonChargeFlux,
+                                                 nonOverwriteInteriorTFfillPattern);
 
 
             // we need a separate patch strategy for each refiner so that each one can register
@@ -870,6 +975,9 @@ namespace amr
             chargeDensityPatchGhostsRefiners_.addStaticRefiner(
                 info->modelIonDensity, fieldRefineOp_, info->modelIonDensity,
                 nonOverwriteInteriorFieldFillPattern);
+            chargeFluxPatchGhostsRefiners_.addStaticRefiner(
+                info->modelIonChargeFlux, vecFieldRefineOp_, info->modelIonChargeFlux,
+                nonOverwriteInteriorTFfillPattern);
         }
 
 
@@ -891,8 +999,9 @@ namespace amr
             // level 0 only, never refined: an op for the schedule to be valid
             momentRebalanceRefiners_.addStaticRefiners(info->rebalancedMomentFields, fieldRefineOp_,
                                                        info->rebalancedMomentFields);
-            momentRebalanceRefiners_.addStaticRefiners(
-                info->rebalancedMomentVecFields, EfieldRefineOp_, info->rebalancedMomentVecFields);
+            momentRebalanceRefiners_.addStaticRefiners(info->rebalancedMomentVecFields,
+                                                       vecFieldRefineOp_,
+                                                       info->rebalancedMomentVecFields);
 
 
             domainParticlesRefiners_.addStaticRefiners(
@@ -935,8 +1044,8 @@ namespace amr
             electroSynchronizers_.add(info->modelElectric, electricFieldCoarseningOp_,
                                       info->modelElectric);
 
-            // no patch ghost refill after sync for the charge flux: the electron velocity
-            // is only computed and used on the physical box
+            // Ohm reads the charge flux, averaged to the E nodes, one node beyond the box E is
+            // computed on: its patch ghosts are refilled after sync, like those of the density
             ionChargeFluxSynchronizers_.add(info->modelIonChargeFlux, vecFieldMomentsCoarseningOp_,
                                             info->modelIonChargeFlux);
 
@@ -1022,8 +1131,60 @@ namespace amr
                     setNaNsOnFieldGhosts(field);
         }
 
+        // The refine operators write only nodes that are still NaN (composite_field_refiner.hpp),
+        // so the ghosts are set to NaN before the fill. Hybrid runs are periodic, so every ghost
+        // node is reached by a copy (periodic images included) or a refinement, and a NaN left
+        // afterwards is a bug in the fill. Non-periodic hybrid boundaries would need a boundary
+        // condition for these moments, like E and B.
+        void fillIonMomentGhostsCheckingNaN_(IonsT& ions, level_t& level, auto&& fill)
+        {
+            setNaNOnOhmMomentGhosts_(ions, level);
+            fill();
+            // debug builds only, like the MHD NaN check: this runs twice per step on every
+            // refined level, and a missed ghost is a code bug, not a runtime condition, so release
+            // builds pay neither the scan nor a global reduction. The throw is local.
+            PHARE_DEBUG_DO(throwIfNaNLeftInOhmMoments_(ions, level);)
+        }
+
+        // the ion current Ohm reads, once the ghosts of the charge flux are filled
+        void averageChargeFluxToENodes_(IonsT& ions, level_t& level)
+        {
+            for (auto& patch : resourcesManager_->enumerate(level, ions))
+                ions.computeChargeFluxOnENodes(layoutFromPatch<GridLayoutT>(*patch));
+        }
+
+        // the total ion moments Ohm needs beyond the patch
+        static auto ohmMoments_(IonsT& ions)
+        {
+            auto& flux = ions.chargeFlux();
+            return std::array<FieldT*, 4>{&ions.chargeDensity(), &flux[0], &flux[1], &flux[2]};
+        }
+
+        void setNaNOnOhmMomentGhosts_(IonsT& ions, level_t& level)
+        {
+            for ([[maybe_unused]] auto& patch : resourcesManager_->enumerate(level, ions))
+                for (auto* moment : ohmMoments_(ions))
+                    setNaNsOnFieldGhosts(*moment);
+        }
+
+        void throwIfNaNLeftInOhmMoments_(IonsT& ions, level_t& level)
+        {
+            auto const hasNaN = [](FieldT const* moment) {
+                return core::any(*moment, [](auto const value) { return std::isnan(value); });
+            };
+            for ([[maybe_unused]] auto& patch : resourcesManager_->enumerate(level, ions))
+                if (core::any(ohmMoments_(ions), hasNaN))
+                    throw std::runtime_error(
+                        "fillIonMomentGhosts: NaN left in the ion moment ghosts of level "
+                        + std::to_string(level.getLevelNumber()));
+        }
+
         VecFieldT Bold_{stratName + "_Bold", core::HybridQuantity::Vector::B};
         VecFieldT Eold_{stratName + "_Eold", core::HybridQuantity::Vector::E};
+        // t=n copies of the total ion moments that finer levels refine onto their level ghosts
+        FieldT chargeDensityOld_{stratName + "_chargeDensityOld",
+                                 core::HybridQuantity::Scalar::rho};
+        VecFieldT chargeFluxOld_{stratName + "_chargeFluxOld", core::HybridQuantity::Vector::V};
 
         // scratch fields of the diagnostics, which use them under these names
         // (diagnostic_model_view.hpp)
@@ -1083,6 +1244,12 @@ namespace amr
         std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> BpredGhostsRefineSchedules;
         std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>> elecPatchGhostsRefineSchedules;
 
+        // with the noise filter only: E and B filtered for the ion push, in a single message
+        bool filtersNoise_ = false;
+        SAMRAI::xfer::RefineAlgorithm filteredElectromagAlgoPatchGhost;
+        std::map<int, std::shared_ptr<SAMRAI::xfer::RefineSchedule>>
+            filteredElectromagPatchGhostsSchedules;
+
         SAMRAI::xfer::CoarsenAlgorithm RefluxAlgo{SAMRAI::tbox::Dimension{dimension}};
         SAMRAI::xfer::RefineAlgorithm PatchGhostRefluxedAlgo;
         std::map<int, std::shared_ptr<SAMRAI::xfer::CoarsenSchedule>> refluxSchedules;
@@ -1102,15 +1269,15 @@ namespace amr
         VecFieldGhostMaxRefinerPool magMaxRootRefiners_{resourcesManager_};
 
         // moment ghosts
-        // There is no level ghost refiner for the moments: on level ghost nodes they come
-        // only from the deposit of level ghost particles, which leaves the outermost level
-        // ghost nodes incomplete (missing the outside contribution). A level ghost schedule
-        // cannot replace that deposit: at interp order >= 2, level ghost particles also
-        // contribute to domain nodes. Such a schedule would be needed to fill the pure level
-        // ghost nodes of the charge density and charge flux, or to coarsen moments with a
-        // multiple point operator.
+        // On a refined level the level ghost particles complete the domain nodes, border
+        // included, but leave the level ghost nodes incomplete (missing the outside
+        // contribution). Ohm reads the total charge density and the charge flux there,
+        // so their ghosts are refined from the coarser level (fillIonMomentGhosts). The deposit
+        // stays: at interp order >= 2, level ghost particles also contribute to domain nodes.
+        GhostRefinerPool momentGhostsRefiners_{resourcesManager_};
 
         PatchGhostRefinerPool chargeDensityPatchGhostsRefiners_{resourcesManager_};
+        PatchGhostRefinerPool chargeFluxPatchGhostsRefiners_{resourcesManager_};
 
         // pool of refiners for interior particles of each population
         // and the associated refinement operator
@@ -1150,6 +1317,7 @@ namespace amr
         RefOp_ptr BInitRefineOp_;
         RefOp_ptr BRefineOp_;
         RefOp_ptr EfieldRefineOp_;
+        RefOp_ptr vecFieldRefineOp_; //!< for the charge flux: same weights as fieldRefineOp_
         std::shared_ptr<FieldFillPattern_t> nonOverwriteInteriorFieldFillPattern
             = std::make_shared<FieldFillPattern<dimension>>(); // stateless (mostly)
 
@@ -1162,6 +1330,7 @@ namespace amr
 
         std::shared_ptr<TimeInterpolateOperator> vecFieldTimeOp_{
             std::make_shared<VecFieldTimeInterp>()};
+        std::shared_ptr<TimeInterpolateOperator> fieldTimeOp_{std::make_shared<FieldTimeInterp>()};
 
         using CoarsenOperator_ptr = std::shared_ptr<SAMRAI::hier::CoarsenOperator>;
 

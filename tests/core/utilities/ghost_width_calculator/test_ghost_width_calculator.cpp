@@ -13,7 +13,7 @@ TEST(GhostWidthCalculator, RoundUpToEven)
 
 TEST(GhostWidthCalculator, HybridOrder1)
 {
-    EXPECT_EQ(nbrGhostsFromInterpOrder<1>(), 2);
+    EXPECT_EQ(nbrGhostsFromInterpOrder<1>(), 4);
 }
 
 TEST(GhostWidthCalculator, HybridOrder2)
@@ -42,14 +42,6 @@ TEST(GhostWidthCalculator, MHDWENOZReconstruction)
 {
     // stencil=3 -> rounded to 4
     EXPECT_EQ(nbrGhostsFromReconstruction<3>(), 4);
-}
-
-TEST(GhostWidthCalculator, ParticleGhosts)
-{
-    // Same as Hybrid field ghosts
-    EXPECT_EQ(particleGhostWidth<1>(), 2);
-    EXPECT_EQ(particleGhostWidth<2>(), 4);
-    EXPECT_EQ(particleGhostWidth<3>(), 4);
 }
 
 int main(int argc, char** argv)

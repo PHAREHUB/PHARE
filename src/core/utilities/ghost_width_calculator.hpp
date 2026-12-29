@@ -1,6 +1,7 @@
 #ifndef PHARE_CORE_UTILITIES_GHOST_WIDTH_CALCULATOR_HPP
 #define PHARE_CORE_UTILITIES_GHOST_WIDTH_CALCULATOR_HPP
 
+#include <algorithm>
 #include <cstdint>
 
 namespace PHARE::core
@@ -21,27 +22,25 @@ constexpr inline std::uint32_t roundUpToEven(std::uint32_t n)
 // ============================================================================
 
 /**
- * @brief Compute ghost width for Hybrid PIC model based on interpolation order.
+ * @brief Ghost width of the Hybrid PIC fields, the larger need of the two that read furthest:
  *
- * Ghost cells are needed for:
- * - Particle-mesh interpolation: (interp_order + 1) / 2
- * - One extra layer for particles that may leave cells
- * - Rounded to even so the ghost box stays a whole-coarse-cell union (lower even / upper odd) at
- *   refinement ratio 2 — the invariant the magnetic touch-up's fill-box round-out clips
- *   against (see coarse_cell_round_out.hpp and
- *   MagneticRefinePatchStrategy::reconstructionRegion)
+ * - the gather of E and B by the outermost ghost particles, whose stencil is one node wider than
+ *   the deposit one (Interpolator::computeGatherWeights_)
+ * - the noise filter: Ohm's law reads the filtered ion moments on the first ghost layer, and the
+ *   filter reads NoiseFilter::reach nodes further
+ *
+ * Rounded to even so that the ghost box stays a whole-coarse-cell union (lower even / upper odd) at
+ * refinement ratio 2 — the invariant the magnetic touch-up's fill-box round-out clips against
+ * (see coarse_cell_round_out.hpp and MagneticRefinePatchStrategy::reconstructionRegion)
  */
 template<std::uint32_t interp_order>
 constexpr std::uint32_t nbrGhostsFromInterpOrder()
 {
-    if constexpr (interp_order == 1)
-        return 2;
-    else if constexpr (interp_order == 2)
-        return 4;
-    else if constexpr (interp_order == 3)
-        return 4;
-    else
-        return roundUpToEven((interp_order + 1) / 2 + 1);
+    static_assert(interp_order >= 1 and interp_order <= 3);
+    std::uint32_t constexpr particleGhostWidth = interp_order == 1 ? 1 : 2;
+    std::uint32_t constexpr gatherNeeds        = particleGhostWidth + interp_order / 2 + 1;
+    std::uint32_t constexpr noiseFilterNeeds   = 1 + 3;
+    return roundUpToEven(std::max(gatherNeeds, noiseFilterNeeds));
 }
 
 
@@ -64,18 +63,6 @@ template<std::uint32_t reconstruction_nghosts>
 constexpr std::uint32_t nbrGhostsFromReconstruction()
 {
     return roundUpToEven(reconstruction_nghosts);
-}
-
-
-/**
- * @brief For particles, ghost width depends on interpolation order.
- *
- * This is the same as the Hybrid field ghost width.
- */
-template<std::uint32_t interp_order>
-constexpr std::uint32_t particleGhostWidth()
-{
-    return nbrGhostsFromInterpOrder<interp_order>();
 }
 
 

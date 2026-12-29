@@ -58,7 +58,7 @@ number of sub-steps :math:`n`.
   the coarse step divided by :math:`\text{ratio}^2`, so :math:`n = 4` at every
   level, sub-step :math:`\Delta t/4`; in MHD without Hall, divided by the
   ratio, so :math:`n = 2`. Hybrid only has a fixed step (the hybrid
-  solver refuses an adaptive one, :src:`src/amr/solvers/solver_ppc.hpp#L330`).
+  solver refuses an adaptive one, :src:`src/amr/solvers/solver_ppc.hpp#L338`).
 
 .. claim C-sc-04
 
@@ -144,7 +144,7 @@ level 0, finest pair first.
 .. claim C-sc-06
 
 * PHARE's ``standardLevelSynchronization`` loops from the finest level down:
-  coarsen, reflux, refill ghosts (:src:`src/amr/multiphysics_integrator.hpp#L690-L731`).
+  coarsen, reflux, refill ghosts (:src:`src/amr/multiphysics_integrator.hpp#L748-L789`).
   What each of these does is on :doc:`coarsening` and :doc:`refluxing`.
 * At a *regrid point*, every second step of a level that can be refined, the
   same synchronizations happen, then the finer levels may be regridded
@@ -168,22 +168,22 @@ Inside one level step
    accumulate flux sum | finest level only, weight sub-step / coarse step | /dev/refluxing
 
 ``MultiPhysicsIntegrator::advanceLevel``
-(:src:`src/amr/multiphysics_integrator.hpp#L609-L685`) does these, in this
+(:src:`src/amr/multiphysics_integrator.hpp#L667-L743`) does these, in this
 order, every time SAMRAI calls it.
 
 .. claim C-sc-08
 
 * ``firstStep``: hybrid fills the *New* level-ghost particles from the coarser
   level (not on level 0); MHD does nothing
-  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L496-L518`,
+  (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L563-L585`,
   :src:`src/amr/messengers/mhd_messenger.hpp#L320-L326`).
 
 .. claim C-sc-09
 
 * The finest level adds its flux sums after each sub-step; every other level
   adds once, during the synchronization, after its own reflux
-  (:src:`src/amr/multiphysics_integrator.hpp#L666-L671`,
-  :src:`src/amr/multiphysics_integrator.hpp#L715-L723`).
+  (:src:`src/amr/multiphysics_integrator.hpp#L724-L729`,
+  :src:`src/amr/multiphysics_integrator.hpp#L773-L781`).
 
 .. claim C-sc-10
 

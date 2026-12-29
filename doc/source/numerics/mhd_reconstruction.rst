@@ -216,7 +216,7 @@ Cost: ghost cells and stages
 
 The number of ghost layers a run uses is the stencil width rounded up to an even number: 2 for
 ``Constant``, ``Linear`` and ``WENO3``, 4 for ``WENOZ`` and ``MP5``
-(:src:`src/core/utilities/ghost_width_calculator.hpp#L63-L67`). Ghost cells are exchanged
+(:src:`src/core/utilities/ghost_width_calculator.hpp#L62-L66`). Ghost cells are exchanged
 between patches and refined levels (:doc:`/numerics/amr`): reconstructions with the same width
 exchange the same number of layers; they differ in the arithmetic done per face.
 

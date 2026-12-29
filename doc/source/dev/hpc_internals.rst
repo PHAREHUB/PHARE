@@ -57,7 +57,7 @@ What every rank must do together
    * - level 0 load gather (``auto`` only, when due)
      - ``tolerance_rebalance_check`` (:src:`src/amr/wrappers/integrator.hpp#L135-L141`), :doc:`load_balancing`
    * - ``mpi::any_errors`` (exception builds)
-     - after the particle push (:src:`src/amr/solvers/solver_ppc.hpp#L615-L616`), the MHD level advance
+     - after the particle push (:src:`src/amr/solvers/solver_ppc.hpp#L659-L660`), the MHD level advance
        (:src:`src/amr/solvers/solver_mhd.hpp#L385-L386`), end of ``initialize`` and of each step
        (:src:`src/simulator/simulator.hpp#L555`, :src:`src/simulator/simulator.hpp#L625`)
    * - wall-clock checks: rank 0's clock
@@ -103,7 +103,7 @@ Check for errors inside the step
    **Problem.** In exception builds a failing rank leaves its step; the others would wait at the next exchange.
 
    **Fix.** ``any_errors`` right after the parts that can fail, then throw everywhere
-   (:src:`src/amr/solvers/solver_ppc.hpp#L611-L616`).
+   (:src:`src/amr/solvers/solver_ppc.hpp#L655-L660`).
 
 Data layout and hot loops
 -------------------------

@@ -11,7 +11,7 @@ TEST(GridLayoutIntegration, UsesGhostWidthOrder1)
     static constexpr auto opts = SimOpts{1, 1};
     using Layout               = PHARE_Types<opts>::Hybrid::GridLayout_t;
 
-    EXPECT_EQ(Layout::options.field_ghost_width, 2u);
+    EXPECT_EQ(Layout::options.field_ghost_width, 4u);
 }
 
 TEST(GridLayoutIntegration, UsesGhostWidthOrder2)
@@ -79,7 +79,7 @@ TEST(GridLayoutIntegration, BackwardCompatibilityOrder1)
     static constexpr auto opts = SimOpts{2, 1};
     using Layout               = PHARE_Types<opts>::Hybrid::GridLayout_t;
 
-    EXPECT_EQ(Layout::options.field_ghost_width, 2u);
+    EXPECT_EQ(Layout::options.field_ghost_width, 4u);
 }
 
 TEST(GridLayoutIntegration, BackwardCompatibilityOrder2)
