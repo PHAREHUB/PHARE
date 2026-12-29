@@ -470,8 +470,9 @@ class TestMasterHelpers(unittest.TestCase):
         t = 0.1  # this dump has level ghost boxes on level 2 (the last one has none)
         master = Run(self.path, legacy=True).GetB(t)
         new = open_field(os.path.join(self.path, "EM_B.h5"), times=[t])
-        ref = level_ghost_boxes(master, "x", time=t)
-        got = level_ghost_boxes(new, "x", time=t)
+        # the patches are subtracted one after the other: their order sets how the rest is cut
+        ref = level_ghost_boxes(_by_box(master), "x", time=t)
+        got = level_ghost_boxes(_by_box(new), "x", time=t)
         self.assertEqual(sorted(ref), sorted(got))
 
         def boxes(res, ilvl):
