@@ -58,15 +58,6 @@ struct PerIndexVector
     Float x = 0, y = 0, z = 0;
 };
 
-template<typename Field>
-PerIndexVector<typename Field::value_type&> toPerIndexVector(Field& field,
-                                                             MeshIndex<Field::dimension> idx)
-{
-    return PerIndexVector<typename Field::value_type&>{
-        field(Component::X)(idx), field(Component::Y)(idx), field(Component::Z)(idx)};
-}
-
-
 template<typename Float>
 struct PerIndex
 {
@@ -117,13 +108,18 @@ struct PerIndex
     PerIndexVector<Float> V;
     PerIndexVector<Float> B;
     Float P;
-
-#ifndef NDEBUG
-    bool isConservative{
-        true}; // does nothing, we need a better system if we want to enforce this (because the we
-               // also create already conservative versions of this structure)
-#endif
 };
+
+// a direct pack expansion: a generic for_N here is left out of line in the face loop,
+// which then stays scalar
+template<typename... States>
+PHARE_ALWAYS_INLINE auto componentwise(auto const& fn, States const&... u)
+{
+    return PerIndex{fn(u.rho...),
+                    {fn(u.V.x...), fn(u.V.y...), fn(u.V.z...)},
+                    {fn(u.B.x...), fn(u.B.y...), fn(u.B.z...)},
+                    fn(u.P...)};
+}
 
 template<typename T>
 concept ViewVector = requires(T t) {

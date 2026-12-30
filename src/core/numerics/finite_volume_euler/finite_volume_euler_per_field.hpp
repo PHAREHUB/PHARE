@@ -34,12 +34,9 @@ public:
     {
         std::array<std::common_type_t<Fluxes...> const*, sizeof...(Fluxes)> const F{&fluxes...};
 
-        update_(
-            U, Unew,
-            [&](std::size_t const d, MeshIndex<dimension> const& index) {
-                return Line{&(*F[d])(index)};
-            },
-            fluxes...);
+        update_(U, Unew, [&](std::size_t const d, MeshIndex<dimension> const& index) {
+            return FluxSpan{&(*F[d])(index)};
+        });
     }
 
     // as operator(), with the fluxes A_d + w B_d formed face by face (pairs {A_d, B_d})
@@ -49,23 +46,20 @@ public:
         std::array<Field const*, sizeof...(Pairs)> const A{&pairs.first...};
         std::array<Field const*, sizeof...(Pairs)> const B{&pairs.second...};
 
-        update_(
-            U, Unew,
-            [&](std::size_t const d, MeshIndex<dimension> const& index) {
-                return WeightedLine{&(*A[d])(index), &(*B[d])(index), w};
-            },
-            pairs.first...);
+        update_(U, Unew, [&](std::size_t const d, MeshIndex<dimension> const& index) {
+            return WeightedFluxSpan{&(*A[d])(index), &(*B[d])(index), w};
+        });
     }
 
 private:
-    // the values of a flux on a line of faces
-    struct Line
+    // the values of a flux on a span of faces
+    struct FluxSpan
     {
         double const* F;
         double operator()(std::uint32_t const k) const { return F[k]; }
     };
 
-    struct WeightedLine
+    struct WeightedFluxSpan
     {
         double const* A;
         double const* B;
@@ -73,28 +67,24 @@ private:
         double operator()(std::uint32_t const k) const { return A[k] + B[k] * w; }
     };
 
-    // Unew = U - dt div(F), lineAt(d, index) being the flux along d on the line starting at index
-    // and centred being those fluxes' fields
-    template<typename Field, typename... Fluxes>
-    void update_(Field const& U, Field& Unew, auto const& lineAt, Fluxes const&... centred) const
+    // Unew = U - dt div(F), spanAt(d, index) being the flux along d on the span starting at index
+    template<typename Field>
+    void update_(Field const& U, Field& Unew, auto const& spanAt) const
     {
-        constexpr auto nFluxes = sizeof...(Fluxes);
-        std::array<std::array<QtyCentering, dimension>, nFluxes> const centerings{
-            layout_.centering(centred.physicalQuantity())...};
-        std::array<double, nFluxes> coefs;
-        for (std::size_t d = 0; d < nFluxes; ++d)
+        std::array<double, dimension> coefs;
+        for (std::size_t d = 0; d < dimension; ++d)
             coefs[d] = dt_ * layout_.inverseMeshSize(static_cast<Direction>(d));
 
         // each flux F_d is read at the cell's index and at its next index along d
         layout_.evalOnSpans(Unew, [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
-            using FluxLine = decltype(lineAt(std::size_t{0}, first));
-            std::array<FluxLine, nFluxes> here, next;
-            for (std::size_t d = 0; d < nFluxes; ++d)
+            using Flux_t = decltype(spanAt(std::size_t{0}, first));
+            std::array<Flux_t, dimension> here, next;
+            for (std::size_t d = 0; d < dimension; ++d)
             {
                 auto shifted = first;
-                shifted[d]   = layout_.nextIndex(centerings[d][d], first[d]);
-                here[d]      = lineAt(d, first);
-                next[d]      = lineAt(d, shifted);
+                shifted[d] += 1;
+                here[d] = spanAt(d, first);
+                next[d] = spanAt(d, shifted);
             }
             double const* u = &U(first);
             double* unew    = &Unew(first);
@@ -103,7 +93,7 @@ private:
             for (std::uint32_t k = 0; k < n; ++k)
             {
                 double v = u[k];
-                for (std::size_t d = 0; d < nFluxes; ++d)
+                for (std::size_t d = 0; d < dimension; ++d)
                     v = v - coefs[d] * (next[d](k) - here[d](k));
                 unew[k] = v;
             }

@@ -18,21 +18,11 @@ public:
     // lower and upper face values of the centre cell of a 2 * (nghosts - 1) + 1 stencil
     PHARE_ALWAYS_INLINE static auto faces_of(auto const& u)
     {
-        return std::make_pair(recons_mp5_R_(u[0], u[1], u[2], u[3], u[4]),
-                              recons_mp5_L_(u[0], u[1], u[2], u[3], u[4]));
+        return std::make_pair(recons_mp5_impl_(u[4], u[3], u[2], u[1], u[0]),
+                              recons_mp5_impl_(u[0], u[1], u[2], u[3], u[4]));
     }
 
 private:
-    PHARE_ALWAYS_INLINE static auto recons_mp5_L_(auto ull, auto ul, auto u, auto ur, auto urr)
-    {
-        return recons_mp5_impl_(ull, ul, u, ur, urr);
-    }
-
-    PHARE_ALWAYS_INLINE static auto recons_mp5_R_(auto ull, auto ul, auto u, auto ur, auto urr)
-    {
-        return recons_mp5_impl_(urr, ur, u, ul, ull);
-    }
-
     PHARE_ALWAYS_INLINE static auto recons_mp5_impl_(auto const v_m2, auto const v_m1, auto const u,
                                                      auto const v_p1, auto const v_p2)
     {

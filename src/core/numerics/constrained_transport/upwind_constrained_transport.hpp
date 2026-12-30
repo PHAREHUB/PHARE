@@ -5,8 +5,9 @@
 #include "core/def.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
-#include "core/numerics/ohm/ohm.hpp"
 #include "core/utilities/index/index.hpp"
+#include "core/utilities/box/box.hpp"
+#include "core/utilities/box/box_spans.hpp"
 
 #include "core/data/ndarray/ndarray_vector.hpp"
 #include "core/utilities/meta/for_N.hpp"
@@ -21,22 +22,15 @@
 
 namespace PHARE::core
 {
-using UpwindConstrainedTransportInfo = OhmInfo;
-
 template<typename GridLayout, template<typename> typename Reconstruction, UCTCoefficients uct>
-class UpwindConstrainedTransport : UpwindConstrainedTransportInfo
+class UpwindConstrainedTransport
 {
-    using Super                     = UpwindConstrainedTransportInfo;
     using Reconstruction_t          = Reconstruction<GridLayout>;
     constexpr static auto dimension = GridLayout::dimension;
-    using Super::hyper_mode;
 
 public:
-    using Info_t = Super;
-
-    UpwindConstrainedTransport(UpwindConstrainedTransportInfo const& info, GridLayout const& layout)
-        : Super{info}
-        , layout_{layout}
+    explicit UpwindConstrainedTransport(GridLayout const& layout)
+        : layout_{layout}
     {
     }
 
@@ -68,15 +62,19 @@ public:
     }
 
 private:
-    // edge planes x0..x1 of one E component, and its scratch: a half slot holds N values from
-    // the plane before x0 on, so that the edge at flat index i of E is at(i)
+    // x-planes of edges of one E component, and its scratch: a half slot holds N values from the
+    // plane before the first one on, so that the edge at flat index i of E is at i - base
     struct Slab
     {
-        int x0, x1;
+        Box<std::uint32_t, dimension> edges;
         std::size_t base, N;
         double* scratch;
 
-        double* at(std::size_t i) const { return scratch + (i - base); }
+        double* below(std::size_t slot, std::size_t i) const
+        {
+            return scratch + 2 * slot * N + (i - base);
+        }
+        double* above(std::size_t slot, std::size_t i) const { return below(slot, i) + N; }
     };
 
     // the states reconstructed on an edge along one direction, in the order of their scratch
@@ -112,9 +110,9 @@ private:
                     transverse_states_<d1, d2>(ct_state, B, Ec, slab, 0);
                     transverse_states_<d2, d1>(ct_state, B, Ec, slab, perDir);
                 },
-                [&](MeshIndex<dimension> const& first, std::uint32_t const n, double const* f,
-                    std::size_t const N) {
-                    two_direction_line_<d1, d2>(ct_state, Ec, first, n, f, N);
+                [&](MeshIndex<dimension> const& first, std::uint32_t const n, Slab const& slab,
+                    std::size_t const i) {
+                    two_direction_span_<d1, d2>(ct_state, Ec, first, n, slab, i);
                 });
         }
         else if constexpr (has1 || has2)
@@ -128,59 +126,41 @@ private:
                     face_states_<d>(Ec, slab, 0, V[static_cast<Component>(d)],
                                     B[static_cast<Component>(e)]);
                 },
-                [&](MeshIndex<dimension> const& first, std::uint32_t const n, double const* f,
-                    std::size_t const N) {
-                    one_direction_line_<d, e>(ct_state, Ec, B, first, n, f, N);
+                [&](MeshIndex<dimension> const& first, std::uint32_t const n, Slab const& slab,
+                    std::size_t const i) {
+                    one_direction_span_<d, e>(ct_state, Ec, B, first, n, slab, i);
                 });
         }
         else // no simulated transverse direction (1D Ex): zeroed before the non-ideal addition
             layout_.evalOnBox(Ec, [&](auto&... args) { Ec(args...) = 0.; });
     }
 
-    // Ec's physical box restricted to the slab's planes
-    auto slab_box_(auto const& Ec, Slab const& slab) const
-    {
-        auto box = layout_.domainBoxFor(Ec);
-        if constexpr (dimension > 1)
-        {
-            box.lower[0] = static_cast<std::uint32_t>(slab.x0);
-            box.upper[0] = static_cast<std::uint32_t>(slab.x1);
-        }
-        return box;
-    }
-
     // Each component goes through the scratch a slab of x-planes at a time: on big patches
     // the whole scratch outgrows the cache and would make a round trip to memory between
     // the cell pass writing it and the edge pass reading it back. A slab of nx edge planes
     // keeps nx + 2 planes of every slot (its X stencils reach one plane either side).
-    // states(slab) fills the nSlots slots of a slab, then line(first, n, f, N) is called for
-    // each line of n edges of Ec in the slab, f being the line's first edge in slot 0.
-    void for_each_slab_(auto const& Ec, auto&& states, auto&& line) const
+    // states(slab) fills the nSlots slots of a slab, then span(first, n, slab, i) is called
+    // for each span of n edges of Ec in the slab, i being the flat index of its first edge.
+    void for_each_slab_(auto const& Ec, auto&& states, auto&& span) const
     {
         constexpr std::size_t slabBytes = std::size_t{4} << 20;
 
-        auto const shape          = Ec.shape();
-        auto const plane          = static_cast<std::size_t>(stride_along(shape, 0));
-        auto const [xStart, xEnd] = layout_.physicalStartToEnd(Ec, Direction::X);
-        int const start = static_cast<int>(xStart), end = static_cast<int>(xEnd);
-        int nx = end - start + 1;
-        if constexpr (dimension > 1)
-            nx = std::clamp(static_cast<int>(slabBytes / (2 * nSlots * plane * sizeof(double))), 1,
-                            nx);
-        std::size_t const Ns = static_cast<std::size_t>(nx + 2) * plane; // per half slot
-        Scratch<double> buffer{2 * nSlots * Ns};
-        double* const scratch = buffer.data();
+        auto const shape        = Ec.shape();
+        auto const edges        = layout_.domainBoxFor(Ec);
+        std::size_t const plane = stride_along(shape, 0);
+        auto const planes = planes_per_slab(edges, slabBytes, 2 * nSlots * plane * sizeof(double));
+        std::size_t const N = (planes + std::size_t{2}) * plane; // per half slot
+        Scratch<double> buffer{2 * nSlots * N};
 
-        for (int x0 = start; x0 <= end; x0 += nx)
-        {
-            Slab const slab{x0, std::min(x0 + nx - 1, end),
-                            static_cast<std::size_t>(x0 - 1) * plane, Ns, scratch};
+        for_each_slab(edges, planes, [&](auto const& slabEdges) {
+            Slab const slab{slabEdges, (slabEdges.lower[0] - std::size_t{1}) * plane, N,
+                            buffer.data()};
             states(slab);
             layout_.evalOnSpans(
-                slab_box_(Ec, slab), [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
-                    line(first, n, slab.at(NdArrayViewer<dimension>::idx(shape, first)), slab.N);
+                slabEdges, [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
+                    span(first, n, slab, NdArrayViewer<dimension>::idx(shape, first));
                 });
-        }
+        });
     }
 
     // The states an edge needs along D, from the faces normal to Dt, into the slots from
@@ -209,7 +189,7 @@ private:
     {
         constexpr auto d = static_cast<std::size_t>(D);
 
-        auto cells = slab_box_(E, slab);
+        auto cells = slab.edges;
         cells.lower[d] -= 1;
 
         // one contiguous line (last dimension) at a time per field
@@ -222,11 +202,10 @@ private:
             (
                 [&] {
                     auto const fShape = F.shape();
-                    cell_faces_line<Reconstruction_t>(
+                    cell_faces_span<Reconstruction_t>(
                         F.data() + NdArrayViewer<dimension>::idx(fShape, c),
-                        stride_along(fShape, d), static_cast<int>(n),
-                        slab.at(atC) + 2 * slot * slab.N + slab.N,
-                        slab.at(atAbove) + 2 * slot * slab.N);
+                        stride_along(fShape, d), static_cast<int>(n), slab.above(slot, atC),
+                        slab.below(slot, atAbove));
                     ++slot;
                 }(),
                 ...);
@@ -275,18 +254,18 @@ private:
         return {face, neighbour};
     }
 
-    // one_direction_line_ and two_direction_line_: the E component on the line of n edges from
-    // `first`, f pointing at the line's first edge in slot 0 of the scratch. Every field is read
-    // through a pointer to its own line, so that the loop vectorises.
+    // one_direction_span_ and two_direction_span_: the E component on the span of n edges from
+    // `first`, i being the flat index of its first edge. Every field is read through a pointer to
+    // its own span, so that the loop vectorises.
 
     // d is the only simulated direction transverse to the component, e the other one: the edge
     // sits on the faces normal to d, whose coefficients are used as they are. Each side takes its
     // own v_d and B_e, reconstructed along d from the cell centers as in the Godunov flux (Slot
     // order): with Rusanov and HLL the electric field is then the Riemann flux of B_e.
     template<auto d, auto e>
-    void one_direction_line_(auto& ct_state, auto& Ec, auto const& B,
+    void one_direction_span_(auto& ct_state, auto& Ec, auto const& B,
                              MeshIndex<dimension> const& first, std::uint32_t const n,
-                             double const* f, std::size_t const N) const
+                             Slab const& slab, std::size_t const i) const
     {
         constexpr auto cd = static_cast<Component>(d);
         constexpr auto ce = static_cast<Component>(e);
@@ -295,8 +274,8 @@ private:
             = static_cast<std::size_t>(e) == (static_cast<std::size_t>(d) + 1) % 3 ? 1.0 : -1.0;
 
         double* ec      = &Ec(first);
-        auto const *vdL = f + 2 * Slot::v * N, *vdR = vdL + N;
-        auto const *BeL = f + 2 * Slot::B * N, *BeR = BeL + N;
+        auto const *vdL = slab.below(Slot::v, i), *vdR = slab.above(Slot::v, i);
+        auto const *BeL = slab.below(Slot::B, i), *BeR = slab.above(Slot::B, i);
         auto const face = ct_state.template face<d>();
         auto const* ve  = at_(face.vt[ce], first);
         auto const* Bd  = at_(B[cd], first);
@@ -322,15 +301,9 @@ private:
     // transverse_states_), and the coefficients of the faces normal to each are averaged over
     // the two faces sharing the edge. Suffixes 1, 2: along d1, d2; L, R: from below, above.
     template<auto d1, auto d2>
-    void two_direction_line_(auto& ct_state, auto& Ec, MeshIndex<dimension> const& first,
-                             std::uint32_t const n, double const* f, std::size_t const N) const
+    void two_direction_span_(auto& ct_state, auto& Ec, MeshIndex<dimension> const& first,
+                             std::uint32_t const n, Slab const& slab, std::size_t const i) const
     {
-        auto const below = [&](std::size_t along, std::size_t slot) {
-            return f + 2 * (along * perDir + slot) * N;
-        };
-        auto const above = [&](std::size_t along, std::size_t slot) {
-            return f + 2 * (along * perDir + slot) * N + N;
-        };
         double* ec = &Ec(first);
 
         auto const p1 = layout_.template previous<d1>(first);
@@ -347,10 +320,10 @@ private:
         auto const d2L = edge_average_(at_(f2.dL, first), at_(f2.dL, p1));
         auto const d2R = edge_average_(diffR_(f2.dL, f2.dR, first), diffR_(f2.dL, f2.dR, p1));
 
-        auto const *v1L = below(0, Slot::v), *v1R = above(0, Slot::v);
-        auto const *B1L = below(0, Slot::B), *B1R = above(0, Slot::B);
-        auto const *v2L = below(1, Slot::v), *v2R = above(1, Slot::v);
-        auto const *B2L = below(1, Slot::B), *B2R = above(1, Slot::B);
+        auto const *v1L = slab.below(Slot::v, i), *v1R = slab.above(Slot::v, i);
+        auto const *B1L = slab.below(Slot::B, i), *B1R = slab.above(Slot::B, i);
+        auto const *v2L = slab.below(perDir + Slot::v, i), *v2R = slab.above(perDir + Slot::v, i);
+        auto const *B2L = slab.below(perDir + Slot::B, i), *B2R = slab.above(perDir + Slot::B, i);
 
         PHARE_VECTORIZE_IVDEP
         for (std::uint32_t k = 0; k < n; ++k)

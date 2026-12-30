@@ -26,83 +26,35 @@ public:
     {
         auto const [hydro_speedL, hydro_speedR] = face_waves<direction>(gamma_, uL, uR).fan();
 
-        uct_coefs_(uL, uR, hydro_speedL, hydro_speedR);
+        // clipped speeds (Mignone & Del Zanna 2021, Eqs. 14 and 32): a supersonic face takes the
+        // upwind state instead of extrapolating, so one shared reciprocal replaces a branch and a
+        // divide per variable
+        auto const sl  = std::min(0.0, hydro_speedL);
+        auto const sr  = std::max(0.0, hydro_speedR);
+        auto const inv = 1.0 / (sr - sl);
+
+        // this is different from the mignone et al. 2021 formulation, but the same as in the idefix
+        // code (Lesur et al. 2023). We could also consider computing the transverse speeds in the
+        // uct instead of here (that would allow us to have the exact formulation of Mignone et al.
+        // 2021 for vt, at the cost of genericity).
+        uct_coefs = {sr * inv, -sl * inv, -sr * sl * inv, -sr * sl * inv};
+        vt        = hll_average(uL.V, uR.V, sl, sr);
 
         uL.to_conservative(gamma_);
         uR.to_conservative(gamma_);
 
-        auto const [Frho, FrhoVx, FrhoVy, FrhoVz, FBx, FBy, FBz, FEtot] = hll_(
-            uL.as_tuple(), uR.as_tuple(), fL.as_tuple(), fR.as_tuple(), hydro_speedL, hydro_speedR);
-
-        return PerIndex{Frho, {FrhoVx, FrhoVy, FrhoVz}, {FBx, FBy, FBz}, FEtot};
+        return componentwise(
+            [&](double ul, double ur, double fl, double fr) PHARE_LAMBDA_ALWAYS_INLINE {
+                return (sr * fl - sl * fr + sl * sr * (ur - ul)) * inv;
+            },
+            uL, uR, fL, fR);
     }
 
-    PHARE_ALWAYS_INLINE auto vector_riemann_averaging(auto const& L, auto const& R) const
-    {
-        auto const SL = fixed_fma(SL_), SR = fixed_fma(SR_);
-        auto const inv     = 1.0 / (SR - SL);
-        auto const average = [&](double const l, double const r) PHARE_LAMBDA_ALWAYS_INLINE {
-            return raw((SR * l - SL * r) * inv);
-        };
-        return PerIndexVector<double>{average(L.x, R.x), average(L.y, R.y), average(L.z, R.z)};
-    }
-
-    std::array<double, 4> uct_coefs;
+    FaceCoefficients uct_coefs;
     PerIndexVector<double> vt{std::nan(""), std::nan(""), std::nan("")};
 
 private:
     double const gamma_;
-
-    // these are used for the riemann averagings that are always done after speed computation per
-    // index. This is needed for the save transverse magnetic field in godunov fluxes for any
-    // riemann solver, but maybe not the best interface.
-    double SL_;
-    double SR_;
-
-    PHARE_ALWAYS_INLINE auto hll_(auto const& uL, auto const& uR, auto const& fL, auto const& fR,
-                                  auto const& SL, auto const& SR) const
-    {
-        auto constexpr N_elements = std::tuple_size_v<std::decay_t<decltype(uL)>>;
-
-        // with speeds clipped at zero the HLL average reduces to the upwind flux on supersonic
-        // faces, so one shared reciprocal replaces a branch and a divide per variable
-        auto const sl  = std::min(0.0, SL);
-        auto const sr  = std::max(0.0, SR);
-        auto const inv = 1.0 / (sr - sl);
-        auto hll       = [&](auto const ul, auto const ur, auto const fl, auto const fr)
-                       PHARE_LAMBDA_ALWAYS_INLINE {
-                           return (sr * fl - sl * fr + sl * sr * (ur - ul)) * inv;
-                       };
-
-        // a direct pack expansion: a generic for_N here is left out of line in the face loop,
-        // which then stays scalar
-        return [&]<std::size_t... i>(std::index_sequence<i...>) PHARE_LAMBDA_ALWAYS_INLINE {
-            return std::make_tuple(
-                hll(std::get<i>(uL), std::get<i>(uR), std::get<i>(fL), std::get<i>(fR))...);
-        }(std::make_index_sequence<N_elements>{});
-    }
-
-    // this is different from the mignone et al. 2021 formulation, but the same as in the idefix
-    // code (Lesur et al. 2023). We could also consider computing the transverse speeds in the uct
-    // instead of here (that would allow us to have the exact formulation of Mignone et al. 2021 for
-    // vt, at the cost of genericity).
-    PHARE_ALWAYS_INLINE void uct_coefs_(auto const& uL, auto const& uR, auto const SL,
-                                        auto const SR)
-    {
-        // clipped speeds (Mignone & Del Zanna 2021, Eqs. 14 and 32): a supersonic face takes the
-        // upwind state instead of extrapolating
-        SL_ = std::min(0.0, SL);
-        SR_ = std::max(0.0, SR);
-
-        auto const inv = 1.0 / (SR_ - SL_);
-
-        uct_coefs[0] = SR_ * inv;
-        uct_coefs[1] = -SL_ * inv;
-        uct_coefs[2] = -SR_ * SL_ * inv;
-        uct_coefs[3] = uct_coefs[2];
-        // probably can be optimized as we only need it in the tranverse direction(s)
-        vt = vector_riemann_averaging(uL.V, uR.V);
-    }
 };
 } // namespace PHARE::core
 

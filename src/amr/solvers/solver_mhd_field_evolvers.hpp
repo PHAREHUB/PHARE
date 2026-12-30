@@ -183,12 +183,9 @@ class ConstrainedTransportTransformer
     using core_type = core::UpwindConstrainedTransport<GridLayout, Reconstruction, UCTCoefs>;
 
 public:
-    using info_type = core_type::Info_t;
-
-    explicit ConstrainedTransportTransformer(level_t& level, auto& model, info_type const& info)
+    explicit ConstrainedTransportTransformer(level_t& level, auto& model)
         : level{level}
         , model{model}
-        , info{info}
     {
     }
 
@@ -198,7 +195,7 @@ public:
         for (auto& patch : rm.enumerate(level, ct_state, non_ideal_electric_state, mhd_state))
         {
             auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
-            core_type constrained_transport_{info, layout};
+            core_type constrained_transport_{layout};
             constrained_transport_(ct_state, non_ideal_electric_state, mhd_state);
         }
     }
@@ -206,7 +203,6 @@ public:
 
     level_t& level;
     Model& model;
-    info_type const info;
 };
 
 

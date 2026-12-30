@@ -9,21 +9,12 @@
 
 namespace PHARE::core
 {
-// distance between two neighbours along dimension d in a C-ordered array of this shape
-std::ptrdiff_t stride_along(auto const& shape, std::size_t const d)
-{
-    std::ptrdiff_t stride = 1;
-    for (std::size_t i = d + 1; i < shape.size(); ++i)
-        stride *= shape[i];
-    return stride;
-}
-
 // Reconstruction::faces_of for n consecutive cells of a contiguous line, the stencil running
 // with `stride` through `u`, in a loop the compiler can vectorise.
 // `lower` and `upper` must not overlap `u` or each other. Without the pragma gcc 14 leaves the
 // WENO-Z loop scalar, about 4 times slower.
 template<typename Reconstruction>
-void cell_faces_line(double const* u, std::ptrdiff_t const stride, int const n, double* lower,
+void cell_faces_span(double const* u, std::ptrdiff_t const stride, int const n, double* lower,
                      double* upper)
 {
     constexpr int w = Reconstruction::nghosts - 1;

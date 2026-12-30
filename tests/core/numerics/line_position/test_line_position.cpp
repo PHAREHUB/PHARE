@@ -289,7 +289,7 @@ struct LinePositionTest : public ::testing::Test
             for (std::size_t first = 0; first < p.P.size(); first += line)
                 if (auto const i = first / stride % shape[d()];
                     d() == dim - 1 or (i >= w and i + w < shape[d()]))
-                    cell_faces_line<typename Param::template Reconstruction<Layout>>(
+                    cell_faces_span<typename Param::template Reconstruction<Layout>>(
                         p.P.data() + first + skip, stride, static_cast<int>(line - 2 * skip),
                         p.lower[d()].data() + first + skip, p.upper[d()].data() + first + skip);
         });
@@ -300,9 +300,7 @@ struct LinePositionTest : public ::testing::Test
         check("Godunov", &Patch_t::ct);
 
         UpwindConstrainedTransport<Layout, Param::template Reconstruction,
-                                   Param::Solver::uct_coefficients>{
-            UpwindConstrainedTransportInfo{info.eta, info.nu, info.hyper_mode},
-            layout}(p.ct, nonIdeal, p);
+                                   Param::Solver::uct_coefficients>{layout}(p.ct, nonIdeal, p);
         check("UpwindConstrainedTransport", &Patch_t::E);
 
         Faraday<Layout>{layout}(p.B, p.E, p.Bnew, 0.013);

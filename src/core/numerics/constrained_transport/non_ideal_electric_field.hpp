@@ -7,6 +7,7 @@
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/utilities/box/box.hpp"
+#include "core/utilities/box/box_spans.hpp"
 #include "core/utilities/scratch.hpp"
 #include "core/utilities/meta/for_N.hpp"
 #include "core/data/ndarray/ndarray_vector.hpp"
@@ -149,42 +150,37 @@ private:
     template<Component c, Component a, Component b>
     void hall_(auto& Ec, auto const& J, auto const& B, auto const& rho) const
     {
-        constexpr auto Ba  = MHDQuantity::B()[static_cast<std::size_t>(a)];
-        constexpr auto Bb  = MHDQuantity::B()[static_cast<std::size_t>(b)];
-        constexpr auto Ec_ = MHDQuantity::E()[static_cast<std::size_t>(c)];
+        constexpr auto BaQty = MHDQuantity::B()[static_cast<std::size_t>(a)];
+        constexpr auto BbQty = MHDQuantity::B()[static_cast<std::size_t>(b)];
+        constexpr auto EcQty = MHDQuantity::E()[static_cast<std::size_t>(c)];
 
         // a slab of x-planes at a time: on a big patch, terms kept for all the planes would make a
         // round trip to memory between their computation and their average
         constexpr std::size_t slabBytes = std::size_t{512} << 10;
 
         auto const edges     = layout_.domainBoxFor(Ec);
-        auto const planeSize = std::max(planeSize_(B(a)), planeSize_(B(b)));
-        std::uint32_t const nx
-            = std::max<std::size_t>(1, slabBytes / (2 * planeSize * sizeof(double)));
-        std::size_t const size = (std::min(nx, edges.shape()[0]) + 2) * planeSize;
+        std::size_t const planeSize
+            = std::max(stride_along(B(a).shape(), 0), stride_along(B(b).shape(), 0));
+        auto const planes      = planes_per_slab(edges, slabBytes, 2 * planeSize * sizeof(double));
+        std::size_t const size = (planes + std::size_t{2}) * planeSize;
         Scratch<double> abBuffer{size}, baBuffer{size};
 
-        for (auto slab = edges; slab.lower[0] <= edges.upper[0]; slab.lower[0] += nx)
-        {
-            slab.upper[0] = std::min(slab.lower[0] + nx - 1, edges.upper[0]);
-
+        for_each_slab(edges, planes, [&](auto const& slab) {
             auto const ab = jbOverRhoOnFaces_<c, a, b>(J, B, rho, slab, abBuffer.data());
             auto const ba = jbOverRhoOnFaces_<c, b, a>(J, B, rho, slab, baBuffer.data());
 
             GridLayout::evalOnSpans(
                 slab, [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
                     double* ec      = &Ec(first);
-                    auto const abOn = GridLayout::template projectLine<Bb, Ec_>(ab, first);
-                    auto const baOn = GridLayout::template projectLine<Ba, Ec_>(ba, first);
+                    auto const abOn = GridLayout::template projectSpan<BbQty, EcQty>(ab, first);
+                    auto const baOn = GridLayout::template projectSpan<BaQty, EcQty>(ba, first);
 
                     PHARE_VECTORIZE_IVDEP
                     for (std::uint32_t k = 0; k < n; ++k)
                         ec[k] += abOn(k) - baOn(k);
                 });
-        }
+        });
     }
-
-    static std::size_t planeSize_(auto const& field) { return field.size() / field.shape()[0]; }
 
     // the x-planes of a face field from `x0` on
     struct FaceSlab
@@ -206,14 +202,14 @@ private:
     static FaceSlab jbOverRhoOnFaces_(auto const& J, auto const& B, auto const& rho,
                                       Box<std::uint32_t, dimension> const& edges, double* buffer)
     {
-        constexpr auto Ja   = MHDQuantity::J()[static_cast<std::size_t>(a)];
-        constexpr auto Bb   = MHDQuantity::B()[static_cast<std::size_t>(b)];
-        constexpr auto Edst = MHDQuantity::E()[static_cast<std::size_t>(dst)];
-        constexpr auto Rho  = MHDQuantity::Scalar::rho;
+        constexpr auto JaQty   = MHDQuantity::J()[static_cast<std::size_t>(a)];
+        constexpr auto BbQty   = MHDQuantity::B()[static_cast<std::size_t>(b)];
+        constexpr auto EdstQty = MHDQuantity::E()[static_cast<std::size_t>(dst)];
+        constexpr auto RhoQty  = MHDQuantity::Scalar::rho;
 
         // the faces: the edges grown by the extent of the face to edge stencil
         auto faces = edges;
-        for (auto const& wp : GridLayout::template ProjectionLine<Bb, Edst>::wps)
+        for (auto const& wp : GridLayout::template ProjectionSpan<BbQty, EdstQty>::wps)
             for (std::size_t d = 0; d < dimension; ++d)
             {
                 auto const lower = static_cast<int>(edges.lower[d]) + wp.indexes[d];
@@ -222,17 +218,17 @@ private:
                 faces.upper[d]   = std::max(faces.upper[d], static_cast<std::uint32_t>(upper));
             }
 
-        auto const& Bb_ = B(b);
-        auto shape      = Bb_.shape();
+        auto const& Bb  = B(b);
+        auto shape      = Bb.shape();
         shape[0]        = faces.upper[0] - faces.lower[0] + 1;
         FaceSlab const onFaces{buffer, shape, faces.lower[0]};
 
         GridLayout::evalOnSpans(
             faces, [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
                 double* f         = &onFaces(first);
-                double const* bb  = &Bb_(first);
-                auto const ja     = GridLayout::template projectLine<Ja, Bb>(J(a), first);
-                auto const rhoOnF = GridLayout::template projectLine<Rho, Bb>(rho, first);
+                double const* bb  = &Bb(first);
+                auto const ja     = GridLayout::template projectSpan<JaQty, BbQty>(J(a), first);
+                auto const rhoOnF = GridLayout::template projectSpan<RhoQty, BbQty>(rho, first);
 
                 PHARE_VECTORIZE_IVDEP
                 for (std::uint32_t k = 0; k < n; ++k)
@@ -251,28 +247,17 @@ private:
             return [nu = nu](std::uint32_t) PHARE_LAMBDA_ALWAYS_INLINE { return nu; };
         else
         {
-            auto coef = [&]<auto dst>() {
-                return [bx = GridLayout::template projectLine<MHDQuantity::Scalar::Bx, dst>(
-                            B[Component::X], first),
-                        by = GridLayout::template projectLine<MHDQuantity::Scalar::By, dst>(
-                            B[Component::Y], first),
-                        bz = GridLayout::template projectLine<MHDQuantity::Scalar::Bz, dst>(
-                            B[Component::Z], first),
-                        n = GridLayout::template projectLine<MHDQuantity::Scalar::rho, dst>(rho,
-                                                                                            first),
-                        nu_dx2](std::uint32_t const k) PHARE_LAMBDA_ALWAYS_INLINE {
-                    auto const bxk = bx(k), byk = by(k), bzk = bz(k);
-                    auto const b = std::sqrt(bxk * bxk + byk * byk + bzk * bzk);
-                    return nu_dx2 * (b / n(k) + 1);
-                };
+            constexpr auto dst = MHDQuantity::E()[static_cast<std::size_t>(component)];
+            using Scalar       = MHDQuantity::Scalar;
+            return [bx = GridLayout::template projectSpan<Scalar::Bx, dst>(B[Component::X], first),
+                    by = GridLayout::template projectSpan<Scalar::By, dst>(B[Component::Y], first),
+                    bz = GridLayout::template projectSpan<Scalar::Bz, dst>(B[Component::Z], first),
+                    n  = GridLayout::template projectSpan<Scalar::rho, dst>(rho, first),
+                    nu_dx2](std::uint32_t const k) PHARE_LAMBDA_ALWAYS_INLINE {
+                auto const bxk = bx(k), byk = by(k), bzk = bz(k);
+                auto const b = std::sqrt(bxk * bxk + byk * byk + bzk * bzk);
+                return nu_dx2 * (b / n(k) + 1);
             };
-
-            if constexpr (component == Component::X)
-                return coef.template operator()<MHDQuantity::Scalar::Ex>();
-            else if constexpr (component == Component::Y)
-                return coef.template operator()<MHDQuantity::Scalar::Ey>();
-            else
-                return coef.template operator()<MHDQuantity::Scalar::Ez>();
         }
     }
 

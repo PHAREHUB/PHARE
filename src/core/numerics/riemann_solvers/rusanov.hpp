@@ -25,52 +25,25 @@ public:
     template<auto direction>
     PHARE_ALWAYS_INLINE auto solve(auto& uL, auto& uR, auto const& fL, auto const& fR)
     {
-        auto const hydro_speed = face_waves<direction>(gamma_, uL, uR).largest();
+        auto const S = face_waves<direction>(gamma_, uL, uR).largest();
 
-        uct_coefs_(uL, uR, hydro_speed);
+        uct_coefs = {0.5, 0.5, 0.5 * S, 0.5 * S};
+        vt        = {0.5 * (uL.V.x + uR.V.x), 0.5 * (uL.V.y + uR.V.y), 0.5 * (uL.V.z + uR.V.z)};
 
         uL.to_conservative(gamma_);
         uR.to_conservative(gamma_);
 
-        auto const [Frho, FrhoVx, FrhoVy, FrhoVz, FBx, FBy, FBz, FEtot]
-            = rusanov_(uL.as_tuple(), uR.as_tuple(), fL.as_tuple(), fR.as_tuple(), hydro_speed);
-
-        return PerIndex{Frho, {FrhoVx, FrhoVy, FrhoVz}, {FBx, FBy, FBz}, FEtot};
+        return componentwise(
+            [&](double ul, double ur, double fl, double fr)
+                PHARE_LAMBDA_ALWAYS_INLINE { return (fl + fr) * 0.5 - S * (ur - ul) * 0.5; },
+            uL, uR, fL, fR);
     }
 
-    static auto vector_riemann_averaging(auto const& L, auto const& R)
-    {
-        return PerIndexVector<double>{0.5 * (L.x + R.x), 0.5 * (L.y + R.y), 0.5 * (L.z + R.z)};
-    }
-
-
-    std::array<double, 4> uct_coefs;
+    FaceCoefficients uct_coefs;
     PerIndexVector<double> vt{std::nan(""), std::nan(""), std::nan("")};
 
 private:
     double const gamma_;
-
-    PHARE_ALWAYS_INLINE auto rusanov_(auto const& uL, auto const& uR, auto const& fL,
-                                      auto const& fR, auto const S) const
-    {
-        auto constexpr N_elements = std::tuple_size_v<std::decay_t<decltype(uL)>>;
-
-        // a direct pack expansion: a generic for_N here is left out of line in the face loop,
-        // which then stays scalar
-        return [&]<std::size_t... i>(std::index_sequence<i...>) PHARE_LAMBDA_ALWAYS_INLINE {
-            return std::make_tuple(((std::get<i>(fL) + std::get<i>(fR)) * 0.5
-                                    - S * (std::get<i>(uR) - std::get<i>(uL)) * 0.5)...);
-        }(std::make_index_sequence<N_elements>{});
-    }
-
-    PHARE_ALWAYS_INLINE void uct_coefs_(auto const& uL, auto const& uR, auto const S)
-    {
-        uct_coefs[0] = 0.5;
-        uct_coefs[1] = 0.5;
-        uct_coefs[2] = 0.5 * S;
-        uct_coefs[3] = 0.5 * S;
-        vt           = vector_riemann_averaging(uL.V, uR.V);
-    }
 };
 } // namespace PHARE::core
 

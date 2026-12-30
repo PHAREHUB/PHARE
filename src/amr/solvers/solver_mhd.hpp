@@ -91,7 +91,7 @@ public:
                    {"sumRhoV_fz", MHDQuantity::Vector::VecFlux_z},
                    {"sumEtot_fz", MHDQuantity::Scalar::ScalarFlux_z}}
         , gamma_{dict["to_primitive"]["heat_capacity_ratio"].template to<double>()}
-        , eta_{dict["constrained_transport"]["resistivity"].template to<double>()}
+        , eta_{dict["fv_method"]["resistivity"].template to<double>()}
         , isHall_{cppdict::get_value(dict, "fv_method/hall", false)}
     {
     }
@@ -451,9 +451,9 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
         layout.evalOnSpans(rho, [&](core::MeshIndex<dimension> const& first,
                                     std::uint32_t const n) {
             auto const at    = [&](auto const& F) -> double const* { return &F(first); };
-            auto const bxc   = GridLayout::template projectLine<Scalar::Bx, Scalar::rho>(Bx, first);
-            auto const byc   = GridLayout::template projectLine<Scalar::By, Scalar::rho>(By, first);
-            auto const bzc   = GridLayout::template projectLine<Scalar::Bz, Scalar::rho>(Bz, first);
+            auto const bxc   = GridLayout::template projectSpan<Scalar::Bx, Scalar::rho>(Bx, first);
+            auto const byc   = GridLayout::template projectSpan<Scalar::By, Scalar::rho>(By, first);
+            auto const bzc   = GridLayout::template projectSpan<Scalar::Bz, Scalar::rho>(Bz, first);
             double const *pr = at(rho), *pvx = at(rhoVx), *pvy = at(rhoVy), *pvz = at(rhoVz),
                          *pE = at(Etot);
 

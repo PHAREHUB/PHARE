@@ -655,7 +655,7 @@ namespace solver
             // the solver's prepareStep only saves what its reflux reads, and a level is refluxed
             // only from a finer one; finer levels are created after a step's synchronization,
             // never during the step
-            if (iLevel < hierarchy->getFinestLevelNumber())
+            if (hierarchy->finerLevelExists(iLevel))
                 solver.prepareStep(model, *level, currentTime);
             fromCoarser.prepareStep(model, *level, currentTime);
 

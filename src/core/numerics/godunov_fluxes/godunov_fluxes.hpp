@@ -20,31 +20,12 @@
 #include "initializer/data_provider.hpp"
 
 #include <array>
-#include <limits>
 #include <utility>
-#include <tuple>
 #include <cstddef>
 #include <cstdint>
 
 namespace PHARE::core
 {
-template<size_t dim>
-constexpr auto getDirections()
-{
-    if constexpr (dim == 1)
-    {
-        return std::make_tuple(Direction::X);
-    }
-    else if constexpr (dim == 2)
-    {
-        return std::make_tuple(Direction::X, Direction::Y);
-    }
-    else if constexpr (dim == 3)
-    {
-        return std::make_tuple(Direction::X, Direction::Y, Direction::Z);
-    }
-}
-
 template<auto direction, size_t dim>
 auto getGrow(int const nghosts)
 {
@@ -102,15 +83,11 @@ public:
     void operator()(auto& ct_state, auto const& non_ideal_electric_state, State& state,
                     Fluxes& fluxes)
     {
-        constexpr auto directions = getDirections<dimension>();
-
-        constexpr auto num_directions = std::tuple_size_v<std::decay_t<decltype(directions)>>;
-
         Scratch<double> scratch{nCentred * product(state.rho.shape(), std::size_t{1})};
         double const* const centred = cell_centred_(state, scratch.data());
 
-        for_N<num_directions>([&](auto i) {
-            constexpr Direction direction = std::get<i>(directions);
+        for_N<dimension>([&](auto i) {
+            constexpr auto direction = static_cast<Direction>(i());
 
             riemann_fluxes_<direction>(ct_state, state, fluxes, centred);
 
@@ -157,7 +134,7 @@ private:
         layout_.evalOnSpans(cells, [&](MeshIndex<dimension> const& c, std::uint32_t const n) {
             auto const o = NdArrayViewer<dimension>::idx(shape, c);
             auto project = [&]<auto src>(auto const& F, std::size_t const slot) {
-                auto const p = GridLayout::template projectLine<src, Scalar::rho>(F, c);
+                auto const p = GridLayout::template projectSpan<src, Scalar::rho>(F, c);
                 double* dst  = scratch + slot * N + o;
                 PHARE_VECTORIZE_IVDEP
                 for (std::uint32_t k = 0; k < n; ++k)
@@ -210,10 +187,10 @@ private:
         src[Var::Bt0]     = centred + static_cast<std::size_t>(transverse[0]) * N;
         src[Var::Bt1]     = centred + static_cast<std::size_t>(transverse[1]) * N;
         auto const stride = stride_along(shape, d); // all arrays share shape
-        auto cell_line    = [&](MeshIndex<dimension> const& c, double* line) {
+        auto cell_span    = [&](MeshIndex<dimension> const& c, double* line) {
             auto const o = NdArrayViewer<dimension>::idx(shape, c);
             for (std::size_t v = 0; v < nRec; ++v)
-                cell_faces_line<Reconstruction_t>(src[v] + o, stride, n, lower(line) + v * n,
+                cell_faces_span<Reconstruction_t>(src[v] + o, stride, n, lower(line) + v * n,
                                                      upper(line) + v * n);
         };
 
@@ -228,7 +205,7 @@ private:
         auto const& Bn = state.B[static_cast<Component>(direction)];
         auto const ct  = ct_state.template face<direction>();
 
-        auto face_line = [&](MeshIndex<dimension> const& f0, double const* up, double const* lw) {
+        auto face_span = [&](MeshIndex<dimension> const& f0, double const* up, double const* lw) {
             double const* bn = &Bn(f0);
 
             auto const fp = flux_pointers_<direction>(fluxes, f0);
@@ -238,9 +215,8 @@ private:
             double* fVz   = fp[3];
             double* fE    = fp[4];
 
-            double* vtx = &ct.vt[Component::X](f0);
-            double* vty = &ct.vt[Component::Y](f0);
-            double* vtz = &ct.vt[Component::Z](f0);
+            double* vt0 = &ct.vt[static_cast<Component>(transverse[0])](f0);
+            double* vt1 = &ct.vt[static_cast<Component>(transverse[1])](f0);
             double* aLp = &ct.aL(f0);
             double* aRp = &ct.aR(f0);
             double* dLp = &ct.dL(f0);
@@ -263,32 +239,22 @@ private:
                                 B,
                                 p[Var::P * n + k]};
             };
-            // the constrained transport reads only the transverse components of the face velocity:
-            // the normal one is not stored
-            constexpr bool storeX = direction != Direction::X;
-            constexpr bool storeY = direction != Direction::Y;
-            constexpr bool storeZ = direction != Direction::Z;
-
             auto store = [&](int k, auto const& riemann, auto const& F) PHARE_LAMBDA_ALWAYS_INLINE {
                 fRho[k] = F.rho;
                 fVx[k]  = F.V.x;
                 fVy[k]  = F.V.y;
                 fVz[k]  = F.V.z;
                 fE[k]   = F.P;
-                if constexpr (storeX)
-                    vtx[k] = riemann.vt.x;
-                if constexpr (storeY)
-                    vty[k] = riemann.vt.y;
-                if constexpr (storeZ)
-                    vtz[k] = riemann.vt.z;
+                vt0[k]  = riemann.vt(transverse[0]);
+                vt1[k]  = riemann.vt(transverse[1]);
                 if constexpr (!uct_coefficients.halfAdvective)
                 {
-                    aLp[k] = riemann.uct_coefs[0];
-                    aRp[k] = riemann.uct_coefs[1];
+                    aLp[k] = riemann.uct_coefs.aL;
+                    aRp[k] = riemann.uct_coefs.aR;
                 }
-                dLp[k] = riemann.uct_coefs[2];
+                dLp[k] = riemann.uct_coefs.dL;
                 if constexpr (!uct_coefficients.equalDiffusive)
-                    dRp[k] = riemann.uct_coefs[3];
+                    dRp[k] = riemann.uct_coefs.dR;
             };
 
             PHARE_VECTORIZE_IVDEP
@@ -310,8 +276,8 @@ private:
         {
             // faces and their two cells share a line: face k sits between cells k and k + 1
             layout_.evalOnSpans(faces, [&](MeshIndex<dimension> const& f0, std::uint32_t) {
-                cell_line(GridLayout::template previous<direction>(f0), lines[0]);
-                face_line(f0, upper(lines[0]), lower(lines[0]) + 1);
+                cell_span(GridLayout::template previous<direction>(f0), lines[0]);
+                face_span(f0, upper(lines[0]), lower(lines[0]) + 1);
             });
         }
         else
@@ -322,13 +288,13 @@ private:
             firstFaces.upper[d] = firstFaces.lower[d];
             layout_.evalOnSpans(firstFaces, [&](MeshIndex<dimension> const& f, std::uint32_t) {
                 auto c = GridLayout::template previous<direction>(f);
-                cell_line(c, lines[0]);
+                cell_span(c, lines[0]);
                 for (auto i = faces.lower[d]; i <= faces.upper[d]; ++i)
                 {
                     c[d] = i;
                     std::swap(lines[0], lines[1]);
-                    cell_line(c, lines[0]);
-                    face_line(c, upper(lines[1]), lower(lines[0]));
+                    cell_span(c, lines[0]);
+                    face_span(c, upper(lines[1]), lower(lines[0]));
                 }
             });
         }
@@ -356,10 +322,10 @@ private:
             [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
                 auto F0       = fluxes.template get_dir<direction>(first);
                 double* fE    = &F0.Etot;
-                auto const ea = GridLayout::template projectLine<Eqty[a], face>(Ea, first);
-                auto const eb = GridLayout::template projectLine<Eqty[b], face>(Eb, first);
-                auto const ba = GridLayout::template projectLine<Bqty[a], face>(Ba, first);
-                auto const bb = GridLayout::template projectLine<Bqty[b], face>(Bb, first);
+                auto const ea = GridLayout::template projectSpan<Eqty[a], face>(Ea, first);
+                auto const eb = GridLayout::template projectSpan<Eqty[b], face>(Eb, first);
+                auto const ba = GridLayout::template projectSpan<Bqty[a], face>(Ba, first);
+                auto const bb = GridLayout::template projectSpan<Bqty[b], face>(Bb, first);
 
                 PHARE_VECTORIZE_IVDEP
                 for (std::uint32_t k = 0; k < n; ++k)

@@ -751,7 +751,7 @@ namespace core
         // project<src, dst> along a line of consecutive points from `first`, each stencil point
         // read through its own line pointer so that the line loop vectorises
         template<auto src, auto dst>
-        struct ProjectionLine
+        struct ProjectionSpan
         {
             static constexpr auto wps
                 = recenteringStencil<GridLayout::centering(src), GridLayout::centering(dst)>();
@@ -767,7 +767,7 @@ namespace core
         };
 
         template<auto src, auto dst, typename Field>
-        NO_DISCARD static ProjectionLine<src, dst> projectLine(Field const& field,
+        NO_DISCARD static ProjectionSpan<src, dst> projectSpan(Field const& field,
                                                                MeshIndex<dimension> const& first)
         {
             if constexpr (HasPhysicalQuantity<Field>)
@@ -775,15 +775,15 @@ namespace core
                 PHARE_DEBUG_DO(
                     constexpr auto expected = centering(src);
                     if (centering(field) != expected) throw std::runtime_error(
-                        "GridLayout::projectLine: field centering does not match the source "
+                        "GridLayout::projectSpan: field centering does not match the source "
                         "quantity: "
                         + field.name());)
             }
 
-            ProjectionLine<src, dst> line;
-            for (std::size_t i = 0; i < line.wps.size(); ++i)
-                line.at[i] = &field(first + line.wps[i].indexes);
-            return line;
+            ProjectionSpan<src, dst> span;
+            for (std::size_t i = 0; i < span.wps.size(); ++i)
+                span.at[i] = &field(first + span.wps[i].indexes);
+            return span;
         }
 
 

@@ -43,7 +43,7 @@ public:
                                       (SR_ * L.z - SL_ * R.z) * inv};
     }
 
-    std::array<double, 4> uct_coefs;
+    FaceCoefficients uct_coefs;
     PerIndexVector<double> vt{std::nan(""), std::nan(""), std::nan("")};
 
 private:
@@ -129,163 +129,155 @@ private:
             return Bhll;
         };
 
-        auto hlld_intermediate_states = [&](auto const fl,
-                                            auto const fr) PHARE_LAMBDA_ALWAYS_INLINE {
-            auto const rhoL_s = uL.rho * (SL - uL.V(direction)) / (SL - SM);
-            auto const rhoR_s = uR.rho * (SR - uR.V(direction)) / (SR - SM);
+        auto const rhoL_s = uL.rho * (SL - uL.V(direction)) / (SL - SM);
+        auto const rhoR_s = uR.rho * (SR - uR.V(direction)) / (SR - SM);
 
-            auto const vn = SM;
-            // this should probably not be reconstructed in the normal direction as B is already
-            // face centered there
-            auto const Bn = uL.B(direction); // should be the same on both sides
-            // auto const Bn = (SR * uR.B(direction) - SL * uL.B(direction)) / (SR - SL);
+        auto const vn = SM;
+        // this should probably not be reconstructed in the normal direction as B is already
+        // face centered there
+        auto const Bn = uL.B(direction); // should be the same on both sides
+        // auto const Bn = (SR * uR.B(direction) - SL * uL.B(direction)) / (SR - SL);
 
 
-            // the factor scaling both transverse components of B on one side
-            auto transverse_magnetic_factor
-                = [&](auto const& u, auto const S) PHARE_LAMBDA_ALWAYS_INLINE {
-                      return (u.rho * (S - u.V(direction)) * (S - u.V(direction)) - Bn * Bn)
-                             / (u.rho * (S - u.V(direction)) * (S - SM) - Bn * Bn);
-                  };
-            auto const btL = transverse_magnetic_factor(uL, SL);
-            auto const btR = transverse_magnetic_factor(uR, SR);
+        // the factor scaling both transverse components of B on one side
+        auto transverse_magnetic_factor
+            = [&](auto const& u, auto const S) PHARE_LAMBDA_ALWAYS_INLINE {
+                  return (u.rho * (S - u.V(direction)) * (S - u.V(direction)) - Bn * Bn)
+                         / (u.rho * (S - u.V(direction)) * (S - SM) - Bn * Bn);
+              };
+        auto const btL = transverse_magnetic_factor(uL, SL);
+        auto const btR = transverse_magnetic_factor(uR, SR);
 
-            auto Bt0L_s = uL.B(transverse[0]) * btL;
-            auto Bt1L_s = uL.B(transverse[1]) * btL;
-            auto Bt0R_s = uR.B(transverse[0]) * btR;
-            auto Bt1R_s = uR.B(transverse[1]) * btR;
+        auto Bt0L_s = uL.B(transverse[0]) * btL;
+        auto Bt1L_s = uL.B(transverse[1]) * btL;
+        auto Bt0R_s = uR.B(transverse[0]) * btR;
+        auto Bt1R_s = uR.B(transverse[1]) * btR;
 
-            // | rather than ||: both comparisons always run, so neither is a branch
-            bool const hllc_fallback
-                = ((SL_s - SL) < 1.0e-4 * (SM - SL)) | ((SR_s - SR) > -1.0e-4 * (SR - SM));
+        // | rather than ||: both comparisons always run, so neither is a branch
+        bool const hllc_fallback
+            = ((SL_s - SL) < 1.0e-4 * (SM - SL)) | ((SR_s - SR) > -1.0e-4 * (SR - SM));
 
-            // Fallback to HLLC as in idefix/PLUTO (Maybe Bn should also use HLL averaging?).
-            // Both branches are computed and selected, so the face loop has no control flow and
-            // vectorises.
-            auto const Bn_hllc  = compute_tranverse_magnetic_s_hllc(direction);
-            auto const Bt0_hllc = compute_tranverse_magnetic_s_hllc(transverse[0]);
-            auto const Bt1_hllc = compute_tranverse_magnetic_s_hllc(transverse[1]);
+        // Fallback to HLLC as in idefix/PLUTO (Maybe Bn should also use HLL averaging?).
+        // Both branches are computed and selected, so the face loop has no control flow and
+        // vectorises.
+        auto const Bn_hllc  = compute_tranverse_magnetic_s_hllc(direction);
+        auto const Bt0_hllc = compute_tranverse_magnetic_s_hllc(transverse[0]);
+        auto const Bt1_hllc = compute_tranverse_magnetic_s_hllc(transverse[1]);
 
-            auto const Bn_s = hllc_fallback ? Bn_hllc : Bn;
-            Bt0L_s          = hllc_fallback ? Bt0_hllc : Bt0L_s;
-            Bt0R_s          = hllc_fallback ? Bt0_hllc : Bt0R_s;
-            Bt1L_s          = hllc_fallback ? Bt1_hllc : Bt1L_s;
-            Bt1R_s          = hllc_fallback ? Bt1_hllc : Bt1R_s;
-            SL_s            = hllc_fallback ? SM : SL_s;
-            SR_s            = hllc_fallback ? SM : SR_s;
+        auto const Bn_s = hllc_fallback ? Bn_hllc : Bn;
+        Bt0L_s          = hllc_fallback ? Bt0_hllc : Bt0L_s;
+        Bt0R_s          = hllc_fallback ? Bt0_hllc : Bt0R_s;
+        Bt1L_s          = hllc_fallback ? Bt1_hllc : Bt1L_s;
+        Bt1R_s          = hllc_fallback ? Bt1_hllc : Bt1R_s;
+        SL_s            = hllc_fallback ? SM : SL_s;
+        SR_s            = hllc_fallback ? SM : SR_s;
 
-            // auto compute_tranverse_velocity_s = [&](auto const u, auto const S, auto const tdir)
-            // {
-            //     auto const vt_s = u.V(tdir)
-            //                       - u.B(tdir) * Bn * (SM - u.V(direction))
-            //                             / (u.rho * (S - u.V(direction)) * (S - SM) - Bn * Bn);
-            //
-            //     return vt_s;
-            // };
-            //
-            // auto const vt0L_s = compute_tranverse_velocity_s(uL, SL, transverse[0]);
-            // auto const vt1L_s = compute_tranverse_velocity_s(uL, SL, transverse[1]);
-            // auto const vt0R_s = compute_tranverse_velocity_s(uR, SR, transverse[0]);
-            // auto const vt1R_s = compute_tranverse_velocity_s(uR, SR, transverse[1]);
+        // auto compute_tranverse_velocity_s = [&](auto const u, auto const S, auto const tdir)
+        // {
+        //     auto const vt_s = u.V(tdir)
+        //                       - u.B(tdir) * Bn * (SM - u.V(direction))
+        //                             / (u.rho * (S - u.V(direction)) * (S - SM) - Bn * Bn);
+        //
+        //     return vt_s;
+        // };
+        //
+        // auto const vt0L_s = compute_tranverse_velocity_s(uL, SL, transverse[0]);
+        // auto const vt1L_s = compute_tranverse_velocity_s(uL, SL, transverse[1]);
+        // auto const vt0R_s = compute_tranverse_velocity_s(uR, SR, transverse[0]);
+        // auto const vt1R_s = compute_tranverse_velocity_s(uR, SR, transverse[1]);
 
-            auto const BnL = Bn / (uL.rho * (SL - uL.V(direction)));
-            auto const BnR = Bn / (uR.rho * (SR - uR.V(direction)));
+        auto const BnL = Bn / (uL.rho * (SL - uL.V(direction)));
+        auto const BnR = Bn / (uR.rho * (SR - uR.V(direction)));
 
-            auto const vt0L_s = uL.V(transverse[0]) - (Bt0L_s - uL.B(transverse[0])) * BnL;
-            auto const vt1L_s = uL.V(transverse[1]) - (Bt1L_s - uL.B(transverse[1])) * BnL;
-            auto const vt0R_s = uR.V(transverse[0]) - (Bt0R_s - uR.B(transverse[0])) * BnR;
-            auto const vt1R_s = uR.V(transverse[1]) - (Bt1R_s - uR.B(transverse[1])) * BnR;
-
-
-            auto const p_tot_s
-                = ((SR - uR.V(direction)) * uR.rho * p_tot_L
-                   - (SL - uL.V(direction)) * uL.rho * p_tot_R
-                   + uL.rho * uR.rho * (SL - uL.V(direction)) * (SR - uR.V(direction))
-                         * (uR.V(direction) - uL.V(direction)))
-                  / (uR.rho * (SR - uR.V(direction)) - uL.rho * (SL - uL.V(direction)));
-
-            auto const EtotL_s
-                = ((SL - uL.V(direction)) * etotL - p_tot_L * uL.V(direction) + p_tot_s * SM
-                   + Bn
-                         * (Bn * uL.V(direction) + uL.B(transverse[0]) * uL.V(transverse[0])
-                            + uL.B(transverse[1]) * uL.V(transverse[1])
-                            - (Bn * vn + vt0L_s * Bt0L_s + vt1L_s * Bt1L_s)))
-                  / (SL - SM);
-            auto const EtotR_s
-                = ((SR - uR.V(direction)) * etotR - p_tot_R * uR.V(direction) + p_tot_s * SM
-                   + Bn
-                         * (Bn * uR.V(direction) + uR.B(transverse[0]) * uR.V(transverse[0])
-                            + uR.B(transverse[1]) * uR.V(transverse[1])
-                            - (Bn * vn + vt0R_s * Bt0R_s + vt1R_s * Bt1R_s)))
-                  / (SR - SM);
+        auto const vt0L_s = uL.V(transverse[0]) - (Bt0L_s - uL.B(transverse[0])) * BnL;
+        auto const vt1L_s = uL.V(transverse[1]) - (Bt1L_s - uL.B(transverse[1])) * BnL;
+        auto const vt0R_s = uR.V(transverse[0]) - (Bt0R_s - uR.B(transverse[0])) * BnR;
+        auto const vt1R_s = uR.V(transverse[1]) - (Bt1R_s - uR.B(transverse[1])) * BnR;
 
 
-            auto const sqrtL   = std::sqrt(rhoL_s);
-            auto const sqrtR   = std::sqrt(rhoR_s);
-            auto const sqrtLR  = sqrtL * sqrtR;
-            auto const inv_sum = 1.0 / (sqrtL + sqrtR);
+        auto const p_tot_s
+            = ((SR - uR.V(direction)) * uR.rho * p_tot_L - (SL - uL.V(direction)) * uL.rho * p_tot_R
+               + uL.rho * uR.rho * (SL - uL.V(direction)) * (SR - uR.V(direction))
+                     * (uR.V(direction) - uL.V(direction)))
+              / (uR.rho * (SR - uR.V(direction)) - uL.rho * (SL - uL.V(direction)));
 
-            auto const vt0_ss
-                = (sqrtL * vt0L_s + sqrtR * vt0R_s + (Bt0R_s - Bt0L_s) * sgn(Bn)) * inv_sum;
-            auto const vt1_ss
-                = (sqrtL * vt1L_s + sqrtR * vt1R_s + (Bt1R_s - Bt1L_s) * sgn(Bn)) * inv_sum;
+        auto const EtotL_s
+            = ((SL - uL.V(direction)) * etotL - p_tot_L * uL.V(direction) + p_tot_s * SM
+               + Bn
+                     * (Bn * uL.V(direction) + uL.B(transverse[0]) * uL.V(transverse[0])
+                        + uL.B(transverse[1]) * uL.V(transverse[1])
+                        - (Bn * vn + vt0L_s * Bt0L_s + vt1L_s * Bt1L_s)))
+              / (SL - SM);
+        auto const EtotR_s
+            = ((SR - uR.V(direction)) * etotR - p_tot_R * uR.V(direction) + p_tot_s * SM
+               + Bn
+                     * (Bn * uR.V(direction) + uR.B(transverse[0]) * uR.V(transverse[0])
+                        + uR.B(transverse[1]) * uR.V(transverse[1])
+                        - (Bn * vn + vt0R_s * Bt0R_s + vt1R_s * Bt1R_s)))
+              / (SR - SM);
 
-            auto const Bt0_ss
-                = (sqrtL * Bt0R_s + sqrtR * Bt0L_s + sqrtLR * (vt0R_s - vt0L_s) * sgn(Bn))
-                  * inv_sum;
-            auto const Bt1_ss
-                = (sqrtL * Bt1R_s + sqrtR * Bt1L_s + sqrtLR * (vt1R_s - vt1L_s) * sgn(Bn))
-                  * inv_sum;
 
-            auto const EtotL_ss = EtotL_s
-                                  - sqrtL
-                                        * (vn * Bn + vt0L_s * Bt0L_s + vt1L_s * Bt1L_s
-                                           - (vn * Bn + vt0_ss * Bt0_ss + vt1_ss * Bt1_ss))
-                                        * sgn(Bn);
-            auto const EtotR_ss = EtotR_s
-                                  + sqrtR
-                                        * (vn * Bn + vt0R_s * Bt0R_s + vt1R_s * Bt1R_s
-                                           - (vn * Bn + vt0_ss * Bt0_ss + vt1_ss * Bt1_ss))
-                                        * sgn(Bn);
+        auto const sqrtL   = std::sqrt(rhoL_s);
+        auto const sqrtR   = std::sqrt(rhoR_s);
+        auto const sqrtLR  = sqrtL * sqrtR;
+        auto const inv_sum = 1.0 / (sqrtL + sqrtR);
 
-            PerIndexVector<std::decay_t<decltype(rhoL_s)>> rhoVL_s, rhoVR_s, rhoVL_ss, rhoVR_ss;
-            PerIndexVector<std::decay_t<decltype(rhoL_s)>> BL_s, BR_s, BL_ss, BR_ss;
+        auto const vt0_ss
+            = (sqrtL * vt0L_s + sqrtR * vt0R_s + (Bt0R_s - Bt0L_s) * sgn(Bn)) * inv_sum;
+        auto const vt1_ss
+            = (sqrtL * vt1L_s + sqrtR * vt1R_s + (Bt1R_s - Bt1L_s) * sgn(Bn)) * inv_sum;
 
-            rhoVL_s(direction)      = rhoL_s * vn;
-            rhoVL_s(transverse[0])  = rhoL_s * vt0L_s;
-            rhoVL_s(transverse[1])  = rhoL_s * vt1L_s;
-            rhoVR_s(direction)      = rhoR_s * vn;
-            rhoVR_s(transverse[0])  = rhoR_s * vt0R_s;
-            rhoVR_s(transverse[1])  = rhoR_s * vt1R_s;
-            rhoVL_ss(direction)     = rhoL_s * vn;
-            rhoVL_ss(transverse[0]) = rhoL_s * vt0_ss;
-            rhoVL_ss(transverse[1]) = rhoL_s * vt1_ss;
-            rhoVR_ss(direction)     = rhoR_s * vn;
-            rhoVR_ss(transverse[0]) = rhoR_s * vt0_ss;
-            rhoVR_ss(transverse[1]) = rhoR_s * vt1_ss;
+        auto const Bt0_ss
+            = (sqrtL * Bt0R_s + sqrtR * Bt0L_s + sqrtLR * (vt0R_s - vt0L_s) * sgn(Bn)) * inv_sum;
+        auto const Bt1_ss
+            = (sqrtL * Bt1R_s + sqrtR * Bt1L_s + sqrtLR * (vt1R_s - vt1L_s) * sgn(Bn)) * inv_sum;
 
-            BL_s(direction)      = Bn_s;
-            BL_s(transverse[0])  = Bt0L_s;
-            BL_s(transverse[1])  = Bt1L_s;
-            BR_s(direction)      = Bn_s;
-            BR_s(transverse[0])  = Bt0R_s;
-            BR_s(transverse[1])  = Bt1R_s;
-            BL_ss(direction)     = Bn;
-            BL_ss(transverse[0]) = Bt0_ss;
-            BL_ss(transverse[1]) = Bt1_ss;
-            BR_ss(direction)     = Bn;
-            BR_ss(transverse[0]) = Bt0_ss;
-            BR_ss(transverse[1]) = Bt1_ss;
+        auto const EtotL_ss = EtotL_s
+                              - sqrtL
+                                    * (vn * Bn + vt0L_s * Bt0L_s + vt1L_s * Bt1L_s
+                                       - (vn * Bn + vt0_ss * Bt0_ss + vt1_ss * Bt1_ss))
+                                    * sgn(Bn);
+        auto const EtotR_ss = EtotR_s
+                              + sqrtR
+                                    * (vn * Bn + vt0R_s * Bt0R_s + vt1R_s * Bt1R_s
+                                       - (vn * Bn + vt0_ss * Bt0_ss + vt1_ss * Bt1_ss))
+                                    * sgn(Bn);
 
-            auto const uL_s  = PerIndex{rhoL_s, rhoVL_s, BL_s, EtotL_s};
-            auto const uR_s  = PerIndex{rhoR_s, rhoVR_s, BR_s, EtotR_s};
-            auto const uL_ss = PerIndex{rhoL_s, rhoVL_ss, BL_ss, EtotL_ss};
-            auto const uR_ss = PerIndex{rhoR_s, rhoVR_ss, BR_ss, EtotR_ss};
+        PerIndexVector<std::decay_t<decltype(rhoL_s)>> rhoVL_s, rhoVR_s, rhoVL_ss, rhoVR_ss;
+        PerIndexVector<std::decay_t<decltype(rhoL_s)>> BL_s, BR_s, BL_ss, BR_ss;
 
-            return then(uL_s, uL_ss, uR_ss, uR_s);
-        };
+        rhoVL_s(direction)      = rhoL_s * vn;
+        rhoVL_s(transverse[0])  = rhoL_s * vt0L_s;
+        rhoVL_s(transverse[1])  = rhoL_s * vt1L_s;
+        rhoVR_s(direction)      = rhoR_s * vn;
+        rhoVR_s(transverse[0])  = rhoR_s * vt0R_s;
+        rhoVR_s(transverse[1])  = rhoR_s * vt1R_s;
+        rhoVL_ss(direction)     = rhoL_s * vn;
+        rhoVL_ss(transverse[0]) = rhoL_s * vt0_ss;
+        rhoVL_ss(transverse[1]) = rhoL_s * vt1_ss;
+        rhoVR_ss(direction)     = rhoR_s * vn;
+        rhoVR_ss(transverse[0]) = rhoR_s * vt0_ss;
+        rhoVR_ss(transverse[1]) = rhoR_s * vt1_ss;
 
-        return hlld_intermediate_states(fL, fR);
+        BL_s(direction)      = Bn_s;
+        BL_s(transverse[0])  = Bt0L_s;
+        BL_s(transverse[1])  = Bt1L_s;
+        BR_s(direction)      = Bn_s;
+        BR_s(transverse[0])  = Bt0R_s;
+        BR_s(transverse[1])  = Bt1R_s;
+        BL_ss(direction)     = Bn;
+        BL_ss(transverse[0]) = Bt0_ss;
+        BL_ss(transverse[1]) = Bt1_ss;
+        BR_ss(direction)     = Bn;
+        BR_ss(transverse[0]) = Bt0_ss;
+        BR_ss(transverse[1]) = Bt1_ss;
+
+        auto const uL_s  = PerIndex{rhoL_s, rhoVL_s, BL_s, EtotL_s};
+        auto const uR_s  = PerIndex{rhoR_s, rhoVR_s, BR_s, EtotR_s};
+        auto const uL_ss = PerIndex{rhoL_s, rhoVL_ss, BL_ss, EtotL_ss};
+        auto const uR_ss = PerIndex{rhoR_s, rhoVR_ss, BR_ss, EtotR_ss};
+
+        return then(uL_s, uL_ss, uR_ss, uR_s);
     }
 
     PHARE_ALWAYS_INLINE auto hlld_(auto const& uL, auto const& uL_s, auto const& uL_ss,
@@ -311,21 +303,7 @@ private:
             return SL >= 0.0 ? fl : f_r;               // L
         };
 
-        // one explicit call per component: a generic for_N here is left out of line in the large
-        // face loop, which then stays scalar
-        auto const flux = [&](auto const& get) PHARE_LAMBDA_ALWAYS_INLINE {
-            return hlld(get(uL), get(uL_s), get(uL_ss), get(uR_ss), get(uR_s), get(uR), get(fL),
-                        get(fR));
-        };
-
-        return PerIndex{flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.rho; }),
-                        {flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.V.x; }),
-                         flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.V.y; }),
-                         flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.V.z; })},
-                        {flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.B.x; }),
-                         flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.B.y; }),
-                         flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.B.z; })},
-                        flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.P; })};
+        return componentwise(hlld, uL, uL_s, uL_ss, uR_ss, uR_s, uR, fL, fR);
     }
 
     // in the hllc fallback used in idefix/pluto, they use hll averages for the magnetic field. we
@@ -364,11 +342,11 @@ private:
 
         auto const hll_d = raw(-clippedR * clippedL * inv);
 
-        uct_coefs[0] = fallback ? raw(clippedR * inv) : raw((1. + nu_s) * 0.5);
-        uct_coefs[1] = fallback ? raw(-clippedL * inv) : raw((1. - nu_s) * 0.5);
-        uct_coefs[2]
+        uct_coefs.aL = fallback ? raw(clippedR * inv) : raw((1. + nu_s) * 0.5);
+        uct_coefs.aR = fallback ? raw(-clippedL * inv) : raw((1. - nu_s) * 0.5);
+        uct_coefs.dL
             = fallback ? hll_d : raw(0.5 * (nuL - nu_s) * xiL + 0.5 * (abs(SL_s) - nu_s * SL_s));
-        uct_coefs[3]
+        uct_coefs.dR
             = fallback ? hll_d : raw(0.5 * (nuR - nu_s) * xiR + 0.5 * (abs(SR_s) - nu_s * SR_s));
 
         vt = vector_riemann_averaging(uL.V, uR.V);
