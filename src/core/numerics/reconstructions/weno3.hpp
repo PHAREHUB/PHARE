@@ -16,7 +16,7 @@ public:
     // lower and upper face values of the centre cell of a 2 * (nghosts - 1) + 1 stencil
     static auto faces_of(auto const& u)
     {
-        return std::make_pair(recons_weno3_R_(u[0], u[1], u[2]), recons_weno3_L_(u[0], u[1], u[2]));
+        return std::make_pair(recons_weno3_L_(u[2], u[1], u[0]), recons_weno3_L_(u[0], u[1], u[2]));
     }
 
 private:
@@ -28,16 +28,6 @@ private:
         auto const [wL0, wL1] = compute_weno3_weights(ul, u, ur, dL0, dL1);
 
         return wL0 * (-0.5 * ul + 1.5 * u) + wL1 * (0.5 * u + 0.5 * ur);
-    }
-
-    static auto recons_weno3_R_(auto ul, auto u, auto ur)
-    {
-        static constexpr auto dR0 = 2. / 3.;
-        static constexpr auto dR1 = 1. / 3.;
-
-        auto const [wR0, wR1] = compute_weno3_weights(ul, u, ur, dR0, dR1);
-
-        return wR0 * (0.5 * u + 0.5 * ul) + wR1 * (-0.5 * ur + 1.5 * u);
     }
 
     static auto compute_weno3_weights(auto const ul, auto const u, auto const ur, auto const d0,

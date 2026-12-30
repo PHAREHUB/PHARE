@@ -31,7 +31,7 @@ public:
         auto const sR = wR0 + wR1 + wR2;
         auto const sL = wL0 + wL1 + wL2;
         auto const nR
-            = recons_wenoz_R_from_(u[0], u[1], u[2], u[3], u[4], std::make_tuple(wR0, wR1, wR2));
+            = recons_wenoz_L_from_(u[4], u[3], u[2], u[1], u[0], std::make_tuple(wR2, wR1, wR0));
         auto const nL
             = recons_wenoz_L_from_(u[0], u[1], u[2], u[3], u[4], std::make_tuple(wL0, wL1, wL2));
 
@@ -56,17 +56,6 @@ private:
         return wL0 * ((1. / 3.) * ull - (7. / 6.) * ul + (11. / 6.) * u)
                + wL1 * (-(1. / 6.) * ul + (5. / 6.) * u + (1. / 3.) * ur)
                + wL2 * ((1. / 3.) * u + (5. / 6.) * ur - (1. / 6.) * urr);
-    }
-
-    PHARE_ALWAYS_INLINE static auto recons_wenoz_R_from_(auto const ull, auto const ul,
-                                                         auto const u, auto const ur,
-                                                         auto const urr, auto const& w)
-    {
-        auto const [wR0, wR1, wR2] = w;
-
-        return wR0 * ((1. / 3.) * u + (5. / 6.) * ul - (1. / 6.) * ull)
-               + wR1 * (-(1. / 6.) * ur + (5. / 6.) * u + (1. / 3.) * ul)
-               + wR2 * ((1. / 3.) * urr - (7. / 6.) * ur + (11. / 6.) * u);
     }
 
     // x_k = (1 + tau5 / (beta_k + eps)) * prod_j (beta_j + eps): the stencil-dependent part of
