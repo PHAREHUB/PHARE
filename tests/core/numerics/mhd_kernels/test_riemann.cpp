@@ -356,12 +356,18 @@ TEST(HLLD, fallbackThreshold)
         for (auto const& [l, r] : {std::pair{L, R}, std::pair{mirrored(R), mirrored(L)}})
         {
             auto const hlld = solveRiemann<HLLD>(l, r, 0), hll = solveRiemann<HLL>(l, r, 0);
-            double const difference = std::abs(hlld.flux[5] - hll.flux[5])
-                                      + std::abs(hlld.coefficients[2] - hll.coefficients[2]);
+            double const fluxDifference = std::abs(hlld.flux[5] - hll.flux[5]);
+            double const coefDifference = std::abs(hlld.coefficients[2] - hll.coefficients[2]);
             if (fallsBack)
-                EXPECT_LT(difference, 1e-12);
+            {
+                EXPECT_LT(fluxDifference, 1e-12);
+                EXPECT_LT(coefDifference, 1e-12);
+            }
             else
-                EXPECT_GT(difference, 0.1);
+            {
+                EXPECT_GT(fluxDifference, 0.1);
+                EXPECT_GT(coefDifference, 0.1);
+            }
         }
     }
 }
