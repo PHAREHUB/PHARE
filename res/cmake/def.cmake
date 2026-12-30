@@ -88,6 +88,14 @@ if(devMode) # -DdevMode=ON
   if ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang")
     set (_Werr ${_Werr} -Wno-gnu-zero-variadic-macro-arguments)
 
+    # clang only vectorises from -O2 on. Below, each PHARE_VECTORIZE_IVDEP loop is reported as not
+    # vectorised: keep that a warning there, and an error at -O2 and above.
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" _build_type)
+    string(REGEX MATCHALL "(^| )-O[^ ]*" _opt_flags "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${_build_type}}")
+    if ("${_opt_flags}" MATCHES "-O(1|g|z)?$") # the last -O is the one in effect
+      set (_Werr ${_Werr} -Wno-error=pass-failed)
+    endif()
+
   else() # !Clang
     set (_Werr ${_Werr} -Wno-class-memaccess -Wno-unused-but-set-variable -Wno-unused-but-set-parameter)
 
