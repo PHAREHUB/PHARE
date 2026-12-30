@@ -1,5 +1,7 @@
 // Primitive to conservative conversion and back, ideal and non-ideal fluxes of a state.
 
+#include "core/utilities/constants.hpp"
+
 #include "mhd_kernels.hpp"
 
 #include "gtest/gtest.h"
@@ -8,7 +10,6 @@
 #include <cmath>
 #include <cstddef>
 #include <random>
-#include <type_traits>
 #include <vector>
 
 namespace PHARE::core::mhd_kernels
@@ -16,7 +17,7 @@ namespace PHARE::core::mhd_kernels
 template<typename Dim>
 struct ConversionTest : ::testing::Test
 {
-    static constexpr std::size_t dim = Dim::value;
+    static constexpr std::size_t dim = Dim{}();
 
     ConversionTest()
     {
@@ -36,9 +37,7 @@ struct ConversionTest : ::testing::Test
     State<dim> state{layout};
 };
 
-using Dimensions = ::testing::Types<std::integral_constant<std::size_t, 1>,
-                                    std::integral_constant<std::size_t, 2>,
-                                    std::integral_constant<std::size_t, 3>>;
+using Dimensions = ::testing::Types<DimConst<1>, DimConst<2>, DimConst<3>>;
 TYPED_TEST_SUITE(ConversionTest, Dimensions);
 
 

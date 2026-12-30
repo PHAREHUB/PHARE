@@ -1,5 +1,7 @@
 // Finite volume update and combination of the Runge-Kutta stages.
 
+#include "core/utilities/constants.hpp"
+
 #include "mhd_kernels.hpp"
 
 #include "gtest/gtest.h"
@@ -9,14 +11,13 @@
 #include <cstddef>
 #include <random>
 #include <tuple>
-#include <type_traits>
 
 namespace PHARE::core::mhd_kernels
 {
 template<typename Dim>
 struct UpdateTest : ::testing::Test
 {
-    static constexpr std::size_t dim = Dim::value;
+    static constexpr std::size_t dim = Dim{}();
 
     UpdateTest()
     {
@@ -43,9 +44,7 @@ struct UpdateTest : ::testing::Test
     State<dim> state{layout}, other{layout}, third{layout}, updated{layout};
 };
 
-using Dimensions = ::testing::Types<std::integral_constant<std::size_t, 1>,
-                                    std::integral_constant<std::size_t, 2>,
-                                    std::integral_constant<std::size_t, 3>>;
+using Dimensions = ::testing::Types<DimConst<1>, DimConst<2>, DimConst<3>>;
 TYPED_TEST_SUITE(UpdateTest, Dimensions);
 
 
