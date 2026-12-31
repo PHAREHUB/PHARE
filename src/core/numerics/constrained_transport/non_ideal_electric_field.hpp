@@ -158,7 +158,7 @@ private:
         // round trip to memory between their computation and their average
         constexpr std::size_t slabBytes = std::size_t{512} << 10;
 
-        auto const edges     = layout_.domainBoxFor(Ec);
+        auto const edges = layout_.domainBoxFor(Ec);
         std::size_t const planeSize
             = std::max(stride_along(B(a).shape(), 0), stride_along(B(b).shape(), 0));
         auto const planes      = planes_per_slab(edges, slabBytes, 2 * planeSize * sizeof(double));
@@ -218,9 +218,9 @@ private:
                 faces.upper[d]   = std::max(faces.upper[d], static_cast<std::uint32_t>(upper));
             }
 
-        auto const& Bb  = B(b);
-        auto shape      = Bb.shape();
-        shape[0]        = faces.upper[0] - faces.lower[0] + 1;
+        auto const& Bb = B(b);
+        auto shape     = Bb.shape();
+        shape[0]       = faces.upper[0] - faces.lower[0] + 1;
         FaceSlab const onFaces{buffer, shape, faces.lower[0]};
 
         GridLayout::evalOnSpans(

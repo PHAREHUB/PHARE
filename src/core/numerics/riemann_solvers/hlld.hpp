@@ -95,7 +95,7 @@ private:
 
         bool const mergedL = (SL_s - SL) < 1.0e-4 * (SM - SL);
         bool const mergedR = (SR_s - SR) > -1.0e-4 * (SR - SM);
-        return mergedL | mergedR;
+        return mergedL | mergedR; // | rather than ||: no branch, the face loop vectorises
     }
 
     struct StarState
@@ -178,14 +178,18 @@ private:
 
         auto const sqrtL = std::sqrt(L.rho), sqrtR = std::sqrt(R.rho);
         auto const invSum = 1.0 / (sqrtL + sqrtR);
-        auto const vt = [&](double l, double r, double bl, double br) PHARE_LAMBDA_ALWAYS_INLINE {
-            return (sqrtL * l + sqrtR * r + (br - bl) * sgn) * invSum;
+        // tangential velocity and field between the two Alfven waves, v and b: members of L and R
+        using Member  = double StarState::*;
+        auto const vt = [&](Member v, Member b) PHARE_LAMBDA_ALWAYS_INLINE {
+            return (sqrtL * L.*v + sqrtR * R.*v + (R.*b - L.*b) * sgn) * invSum;
         };
-        auto const Bt = [&](double bl, double br, double l, double r) PHARE_LAMBDA_ALWAYS_INLINE {
-            return (sqrtL * br + sqrtR * bl + sqrtL * sqrtR * (r - l) * sgn) * invSum;
+        auto const Bt = [&](Member v, Member b) PHARE_LAMBDA_ALWAYS_INLINE {
+            return (sqrtL * R.*b + sqrtR * L.*b + sqrtL * sqrtR * (R.*v - L.*v) * sgn) * invSum;
         };
-        auto const vt0 = vt(L.vt0, R.vt0, L.Bt0, R.Bt0), vt1 = vt(L.vt1, R.vt1, L.Bt1, R.Bt1);
-        auto const Bt0 = Bt(L.Bt0, R.Bt0, L.vt0, R.vt0), Bt1 = Bt(L.Bt1, R.Bt1, L.vt1, R.vt1);
+        auto const vt0 = vt(&StarState::vt0, &StarState::Bt0);
+        auto const vt1 = vt(&StarState::vt1, &StarState::Bt1);
+        auto const Bt0 = Bt(&StarState::vt0, &StarState::Bt0);
+        auto const Bt1 = Bt(&StarState::vt1, &StarState::Bt1);
 
         auto const energyJump = [&](StarState const& s) PHARE_LAMBDA_ALWAYS_INLINE {
             return SM * Bn + s.vt0 * s.Bt0 + s.vt1 * s.Bt1 - (SM * Bn + vt0 * Bt0 + vt1 * Bt1);
