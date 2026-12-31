@@ -3,6 +3,13 @@
 # Per compiler CXXFLAGS
 set (PHARE_FLAGS ${PHARE_FLAGS} )
 
+# PHARE never reads errno. With it set, sqrt keeps a scalar branch to report domain errors,
+# which stops the MHD face loops (PHARE_VECTORIZE_IVDEP) from vectorising.
+check_cxx_compiler_flag( -fno-math-errno PHARE_SUPPORTS_FNO_MATH_ERRNO)
+if (PHARE_SUPPORTS_FNO_MATH_ERRNO)
+  set (PHARE_FLAGS ${PHARE_FLAGS} -fno-math-errno )
+endif()
+
 if(PHARE_COMPILER_WORKAROUNDS)
   # mostly for silencing spurious Werrors
   if ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU")
@@ -80,6 +87,14 @@ if(devMode) # -DdevMode=ON
 
   if ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang")
     set (_Werr ${_Werr} -Wno-gnu-zero-variadic-macro-arguments)
+
+    # clang only vectorises from -O2 on. Below, each PHARE_VECTORIZE_IVDEP loop is reported as not
+    # vectorised: keep that a warning there, and an error at -O2 and above.
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" _build_type)
+    string(REGEX MATCHALL "(^| )-O[^ ]*" _opt_flags "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${_build_type}}")
+    if ("${_opt_flags}" MATCHES "-O(1|g|z)?$") # the last -O is the one in effect
+      set (_Werr ${_Werr} -Wno-error=pass-failed)
+    endif()
 
   else() # !Clang
     set (_Werr ${_Werr} -Wno-class-memaccess -Wno-unused-but-set-variable -Wno-unused-but-set-parameter)

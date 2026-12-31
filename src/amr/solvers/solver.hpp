@@ -81,7 +81,8 @@ namespace solver
 
         /**
          * @brief prepareStep is used to prepare internal variable needed for the reflux. It is
-         * called before the advanceLevel() method.
+         * called before the advanceLevel() method, on the levels that have a finer one: the others
+         * are not refluxed.
          *
          */
         virtual void prepareStep(IPhysicalModel_t& model, level_t& level, double const currentTime)

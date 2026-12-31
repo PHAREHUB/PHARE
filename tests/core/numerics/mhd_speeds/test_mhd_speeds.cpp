@@ -45,6 +45,18 @@ TEST(FastMagnetosonicSpeed, FiniteWhenSoundSpeedEqualsAlfvenSpeedAlongTheField)
         }
 }
 
+// the stable time step and the Riemann solvers rely on it to stop on a corrupt state
+TEST(FastMagnetosonicSpeed, NaNForANegativePressureOrDensity)
+{
+    double const gamma = 5.0 / 3.0;
+    for (double const Bn : {0.0, 0.5, 1.0})
+        for (double const P : {-1e-6, -0.1, -1.0, -10.0})
+        {
+            EXPECT_TRUE(std::isnan(compute_fast_magnetosonic_(gamma, 1.0, Bn, 1.0, P)));
+            EXPECT_TRUE(std::isnan(compute_fast_magnetosonic_(gamma, -1.0, Bn, 1.0, -P)));
+        }
+}
+
 int main(int argc, char** argv)
 {
     ::testing::InitGoogleTest(&argc, argv);

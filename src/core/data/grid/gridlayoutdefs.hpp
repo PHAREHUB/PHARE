@@ -19,6 +19,16 @@ namespace core
 {
     enum class Direction { X, Y, Z };
 
+    // the two directions other than `direction`, in increasing order
+    constexpr std::array<Direction, 2> transverseDirections(Direction const direction)
+    {
+        if (direction == Direction::X)
+            return {Direction::Y, Direction::Z};
+        if (direction == Direction::Y)
+            return {Direction::X, Direction::Z};
+        return {Direction::X, Direction::Y};
+    }
+
     enum class Side { Lower = -1, Upper = 1 };
 
     enum class QtyCentering : std::uint16_t { primal = 0, dual = 1 };

@@ -49,26 +49,17 @@ public:
                 "Error - UpwindConstrainedTransportState - dimension not supported");
     }
 
+    // the face-centred fields of the faces normal to direction
     template<auto direction>
-    void save(auto const vt, auto const& coefs, MeshIndex<dimension> const& idx)
+    auto face()
     {
-        auto assign_fields = [&](auto& vT, auto& aL, auto& aR, auto& dL, auto& dR) {
-            vT(Component::X)(idx) = vt.x;
-            vT(Component::Y)(idx) = vt.y;
-            vT(Component::Z)(idx) = vt.z;
+        return face_<direction>(*this);
+    }
 
-            aL(idx) = coefs[0];
-            aR(idx) = coefs[1];
-            dL(idx) = coefs[2];
-            dR(idx) = coefs[3];
-        };
-
-        if constexpr (direction == Direction::X)
-            assign_fields(vt_x, aL_x, aR_x, dL_x, dR_x);
-        else if constexpr (direction == Direction::Y)
-            assign_fields(vt_y, aL_y, aR_y, dL_y, dR_y);
-        else if constexpr (direction == Direction::Z)
-            assign_fields(vt_z, aL_z, aR_z, dL_z, dR_z);
+    template<auto direction>
+    auto face() const
+    {
+        return face_<direction>(*this);
     }
 
     /// those 'transverse' velocity fields are an average value on faces (hence _x,
@@ -95,6 +86,24 @@ public:
         aR_z{"aR_z", MHDQuantity::Scalar::ScalarFlux_z},
         dL_z{"dL_z", MHDQuantity::Scalar::ScalarFlux_z},
         dR_z{"dR_z", MHDQuantity::Scalar::ScalarFlux_z};
+
+private:
+    template<auto direction, typename Self>
+    static auto face_(Self& self)
+    {
+        struct Face
+        {
+            decltype((self.vt_x)) vt;
+            decltype((self.aL_x)) aL, aR, dL, dR;
+        };
+
+        if constexpr (direction == Direction::X)
+            return Face{self.vt_x, self.aL_x, self.aR_x, self.dL_x, self.dR_x};
+        else if constexpr (direction == Direction::Y)
+            return Face{self.vt_y, self.aL_y, self.aR_y, self.dL_y, self.dR_y};
+        else
+            return Face{self.vt_z, self.aL_z, self.aR_z, self.dL_z, self.dR_z};
+    }
 };
 
 } // namespace PHARE::core

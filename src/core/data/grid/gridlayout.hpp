@@ -748,6 +748,44 @@ namespace core
             return centering(hasQuantity.physicalQuantity());
         }
 
+        // project<src, dst> along a line of consecutive points from `first`, each stencil point
+        // read through its own line pointer so that the line loop vectorises
+        template<auto src, auto dst>
+        struct ProjectionSpan
+        {
+            static constexpr auto wps
+                = recenteringStencil<GridLayout::centering(src), GridLayout::centering(dst)>();
+            std::array<double const*, wps.size()> at;
+
+            PHARE_ALWAYS_INLINE double operator()(std::uint32_t const k) const
+            {
+                double result = 0.;
+                for (std::size_t i = 0; i < wps.size(); ++i)
+                    result += wps[i].coef * at[i][k];
+                return result;
+            }
+        };
+
+        template<auto src, auto dst, typename Field>
+        NO_DISCARD static ProjectionSpan<src, dst> projectSpan(Field const& field,
+                                                               MeshIndex<dimension> const& first)
+        {
+            if constexpr (HasPhysicalQuantity<Field>)
+            {
+                PHARE_DEBUG_DO(
+                    constexpr auto expected = centering(src);
+                    if (centering(field) != expected) throw std::runtime_error(
+                        "GridLayout::projectSpan: field centering does not match the source "
+                        "quantity: "
+                        + field.name());)
+            }
+
+            ProjectionSpan<src, dst> span;
+            for (std::size_t i = 0; i < span.wps.size(); ++i)
+                span.at[i] = &field(first + span.wps[i].indexes);
+            return span;
+        }
+
 
 
         /**
@@ -965,6 +1003,27 @@ namespace core
         void evalOnBox(Field& field, Fn&& fn) const
         {
             evalOnAnyBox(domainBoxFor(field), fn);
+        }
+
+        // fn(first, n) for each span of the box, a line of points along the last (contiguous)
+        // dimension, first being its first index and n its number of points: the kernel walks
+        // its fields through raw line pointers, in a loop the compiler can vectorise
+        template<typename Fn>
+        static void evalOnSpans(Box<std::uint32_t, dimension> const& box, Fn&& fn)
+        {
+            for_each_span(box, [&](auto const& start, std::uint32_t const n) {
+                MeshIndex<dimension> first;
+                for (std::size_t d = 0; d < dimension; ++d)
+                    first[d] = start[d];
+                fn(first, n);
+            });
+        }
+
+        // evalOnSpans on the field's physical box
+        template<typename Field, typename Fn>
+        void evalOnSpans(Field const& field, Fn&& fn) const
+        {
+            evalOnSpans(domainBoxFor(field), fn);
         }
 
         template<typename Field, typename Fn>

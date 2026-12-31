@@ -8,8 +8,6 @@
 
 #include "initializer/data_provider.hpp"
 
-#include <cassert>
-
 namespace PHARE::solver
 {
 template<typename FVMethodStrategy, typename MHDModel>
@@ -27,14 +25,13 @@ class ComputeFluxes
     template<typename T>
     using Rec = FVMethod_t::template Rec<T>;
 
-    using ConstrainedTransport_t     = Dispatchers_t::template ConstrainedTransport_t<Rec>;
-    using ConstrainedTransportInfo_t = ConstrainedTransport_t::info_type;
+    using ConstrainedTransport_t
+        = Dispatchers_t::template ConstrainedTransport_t<Rec, FVMethod_t::uct_coefficients>;
 
     using NonIdealElectricField_t = Dispatchers_t::NonIdealElectricField_t;
     using NonIdealInfo_t          = NonIdealElectricField_t::info_type;
 
-    using ToPrimitiveConverter_t    = Dispatchers_t::ToPrimitiveConverter_t;
-    using ToConservativeConverter_t = Dispatchers_t::ToConservativeConverter_t;
+    using ToPrimitiveConverter_t = Dispatchers_t::ToPrimitiveConverter_t;
 
     using VecField    = MHDModel::vecfield_type;
     using Equations_t = FVMethod_t::Equations_t;
@@ -44,13 +41,8 @@ public:
     ComputeFluxes(PHARE::initializer::PHAREDict const& dict)
         : fVMethodInfo_{FVMethodInfo_t::FROM(dict["fv_method"])}
         , nonIdealInfo_{NonIdealInfo_t::FROM(dict["fv_method"])}
-        , constrainedTransportInfo_{ConstrainedTransportInfo_t::FROM(dict["constrained_transport"])}
         , to_primitive_gamma_{dict["to_primitive"]["heat_capacity_ratio"]}
-        , to_conservative_gamma_{dict["to_conservative"]["heat_capacity_ratio"]}
     {
-        // eta/nu are duplicated into both info structs
-        assert(nonIdealInfo_.eta == constrainedTransportInfo_.eta
-               && nonIdealInfo_.nu == constrainedTransportInfo_.nu);
     }
 
     void operator()(MHDModel& model, auto& state, auto& fluxes, auto& bc, level_t& level,
@@ -69,12 +61,7 @@ public:
         FVMethod_t{level, model, fVMethodInfo_}(ct_, non_ideal_electric_state_, state, fluxes);
         TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.J);
 
-        // unecessary if we decide to store both primitive and conservative variables
-        ToConservativeConverter_t{level, model}(state, to_conservative_gamma_);
-        TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.rhoV, state.Etot);
-
-        ConstrainedTransport_t{level, model,
-                               constrainedTransportInfo_}(ct_, non_ideal_electric_state_, state);
+        ConstrainedTransport_t{level, model}(ct_, non_ideal_electric_state_, state);
 
         bc.fillElectricGhosts(state.E, level, newTime);
     }
@@ -94,12 +81,10 @@ public:
 private:
     FVMethodInfo_t fVMethodInfo_;
     NonIdealInfo_t nonIdealInfo_;
-    ConstrainedTransportInfo_t constrainedTransportInfo_;
 
     core::UpwindConstrainedTransportState<VecField> ct_{};
     core::NonIdealElectricFieldState<VecField> non_ideal_electric_state_{nonIdealInfo_.isNonIdeal};
     double to_primitive_gamma_;
-    double to_conservative_gamma_;
 };
 } // namespace PHARE::solver
 

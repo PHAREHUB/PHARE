@@ -1,9 +1,11 @@
 #ifndef PHARE_CORE_UTILITIES_BOX_BOX_SPANS_HPP
 #define PHARE_CORE_UTILITIES_BOX_BOX_SPANS_HPP
 
+#include "core/def.hpp"
 #include "core/utilities/box/box.hpp"
 #include "core/utilities/point/point.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -167,6 +169,24 @@ void for_each_point_zip(Box<T, dim> const& a, Box<U, dim> const& b, auto&& fn)
             fn(a_point, b_point);
         }
     });
+}
+
+
+template<typename T, std::size_t dim>
+void for_each_slab(Box<T, dim> const& box, T const planes, auto&& fn)
+{
+    for (auto slab = box; slab.lower[0] <= box.upper[0]; slab.lower[0] += planes)
+    {
+        slab.upper[0] = std::min<T>(slab.lower[0] + planes - 1, box.upper[0]);
+        fn(slab);
+    }
+}
+
+template<typename T, std::size_t dim>
+NO_DISCARD T planes_per_slab(Box<T, dim> const& box, std::size_t const slabBytes,
+                             std::size_t const planeBytes)
+{
+    return static_cast<T>(std::clamp<std::size_t>(slabBytes / planeBytes, 1, box.shape()[0]));
 }
 
 

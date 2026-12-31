@@ -81,43 +81,6 @@ namespace
 
 
     template<std::size_t dim>
-    struct Fluxes
-    {
-        using Scalar = MHDQuantity::Scalar;
-        using Vector = MHDQuantity::Vector;
-
-        template<typename Layout>
-        explicit Fluxes(Layout const& layout)
-            : rho{{{"rho_fx", layout, Scalar::ScalarFlux_x},
-                   {"rho_fy", layout, Scalar::ScalarFlux_y}}}
-            , Etot{{{"Etot_fx", layout, Scalar::ScalarFlux_x},
-                    {"Etot_fy", layout, Scalar::ScalarFlux_y}}}
-            , rhoV{{{"rhoV_fx", layout, Vector::VecFlux_x}, {"rhoV_fy", layout, Vector::VecFlux_y}}}
-            , B{{{"B_fx", layout, Vector::VecFlux_x}, {"B_fy", layout, Vector::VecFlux_y}}}
-        {
-        }
-
-        template<auto direction>
-        auto& expose_centering()
-        {
-            return rho[static_cast<std::size_t>(direction)].super();
-        }
-
-        template<auto direction>
-        auto get_dir(MeshIndex<dim> idx)
-        {
-            auto constexpr d = static_cast<std::size_t>(direction);
-            auto vec
-                = [&](auto& f) { return PerIndexVector<double&>{f[0](idx), f[1](idx), f[2](idx)}; };
-            return PerIndex<double&>{rho[d](idx), vec(rhoV[d]), vec(B[d]), Etot[d](idx)};
-        }
-
-        std::array<UsableFieldMHD<dim>, 2> rho, Etot;
-        std::array<UsableVecFieldMHD<dim>, 2> rhoV, B;
-    };
-
-
-    template<std::size_t dim>
     struct NoNonIdealElectricField
     {
         bool active() const { return false; }
@@ -127,14 +90,13 @@ namespace
     };
 
 
-    // owns the buffers of the solver's UCT coefficients
-    template<std::size_t dim>
-    struct UctState
+    // owns the buffers of a view of the solver: its fluxes or its UCT coefficients
+    template<std::size_t dim, typename View>
+    struct Owner
     {
-        using View = UpwindConstrainedTransportState<typename UsableVecFieldMHD<dim>::Super>;
-
         template<typename Layout>
-        explicit UctState(Layout const& layout)
+        explicit Owner(Layout const& layout, View const& view_ = {})
+            : view{view_}
         {
             auto own = [&](auto& f) {
                 if constexpr (std::is_same_v<std::decay_t<decltype(f)>,
@@ -151,6 +113,14 @@ namespace
         View view;
         std::deque<Grid_t> grids;
     };
+
+    template<std::size_t dim>
+    using UctState
+        = Owner<dim, UpwindConstrainedTransportState<typename UsableVecFieldMHD<dim>::Super>>;
+
+    template<std::size_t dim>
+    using Fluxes = Owner<dim, AllFluxes<typename UsableFieldMHD<dim>::Super,
+                                        typename UsableVecFieldMHD<dim>::Super>>;
 } // namespace
 
 
@@ -159,6 +129,8 @@ struct UpwindConstrainedTransportTest : public ::testing::Test
 {
     static constexpr std::size_t dim = Param::dim;
     using Layout                     = PHARE_Types<Param::opts>::MHD::GridLayout_t;
+    using Scalar                     = MHDQuantity::Scalar;
+    using Vector                     = MHDQuantity::Vector;
 
     static Layout makeLayout()
     {
@@ -186,22 +158,87 @@ struct UpwindConstrainedTransportTest : public ::testing::Test
         }
 
         Godunov<Layout, Param::template Reconstruction, typename Param::RiemannSolver,
-                MHDEquations>{GodunovInfo{5. / 3.}, layout}(ct.view, nonIdeal, state, fluxes);
-        UpwindConstrainedTransport<Layout, Param::template Reconstruction>{
-            UpwindConstrainedTransportInfo{0., 0., HyperMode::constant}, layout}(ct.view, nonIdeal,
-                                                                                 state);
+                MHDEquations>{GodunovInfo{gamma}, layout}(ct.view, nonIdeal, state, fluxes.view);
+        UpwindConstrainedTransport<Layout, Param::template Reconstruction,
+                                   Param::RiemannSolver::uct_coefficients>{layout}(ct.view,
+                                                                                   nonIdeal, state);
     }
 
-    void expectRiemannFlux(Component const e, double const sign, auto const& flux)
+    // flux of B through the face at `face`, from the states reconstructed on its two sides
+    template<Direction direction>
+    PerIndexVector<double> magneticFlux(MeshIndex<dim> const face)
+    {
+        using Reconstruction = Param::template Reconstruction<Layout>;
+        constexpr int w      = Reconstruction::nghosts - 1;
+        constexpr auto d     = static_cast<std::size_t>(direction);
+
+        auto const sides = [&](auto const& atCenter) {
+            std::array<double, 2 * w + 1> below, above;
+            for (int m = 0; m < 2 * w + 1; ++m)
+            {
+                auto cell = face;
+                cell[d] += m - w - 1;
+                below[m] = atCenter(cell);
+                cell[d] += 1;
+                above[m] = atCenter(cell);
+            }
+            return std::array{Reconstruction::faces_of(below).second,
+                              Reconstruction::faces_of(above).first};
+        };
+        auto const centered = [&]<auto quantity>(auto const& f) {
+            return [&](auto const& cell) {
+                return Layout::template project<quantity, Scalar::rho>(f, cell);
+            };
+        };
+
+        auto const& V = state.V.super();
+        auto& B       = state.B.super();
+        std::array const v{sides(V[0]), sides(V[1]), sides(V[2])};
+        std::array b {
+            sides(centered.template operator()<Scalar::Bx>(B[0])),
+            sides(centered.template operator()<Scalar::By>(B[1])),
+            sides(centered.template operator()<Scalar::Bz>(B[2]))
+        };
+        b[d] = {B[d](face), B[d](face)}; // the normal component lives on the face
+
+        auto const rho = sides(state.rho.super()), P = sides(state.P.super());
+        auto const side = [&](std::size_t const i) {
+            return PerIndex<double>{
+                rho[i], {v[0][i], v[1][i], v[2][i]}, {b[0][i], b[1][i], b[2][i]}, P[i]};
+        };
+
+        auto uL = side(0), uR = side(1);
+        MHDEquations const equations{gamma};
+        auto const fL = equations.template compute<direction>(uL);
+        auto const fR = equations.template compute<direction>(uR);
+        typename Param::RiemannSolver riemann{gamma};
+        return riemann.template solve<direction>(uL, uR, fL, fR).B;
+    }
+
+    template<Direction direction>
+    void expectRiemannFlux(Component const e, double const sign, Component const b)
     {
         auto const& Ec = state.E.super()(e);
-        layout.evalOnBox(
-            Ec, [&](auto const&... idx) { EXPECT_NEAR(Ec(idx...), sign * flux(idx...), 1e-13); });
+        layout.evalOnBox(Ec, [&](auto const&... args) {
+            MeshIndex<dim> const idx{args...};
+            EXPECT_NEAR(Ec(idx), sign * magneticFlux<direction>(idx)(b), 1e-13);
+        });
     }
+
+    static constexpr double gamma = 5. / 3.;
 
     Layout layout = makeLayout();
     State<dim> state{layout};
-    Fluxes<dim> fluxes{layout};
+    Fluxes<dim> fluxes{layout,
+                       {{"rho_fx", Scalar::ScalarFlux_x},
+                        {"rhoV_fx", Vector::VecFlux_x},
+                        {"Etot_fx", Scalar::ScalarFlux_x},
+                        {"rho_fy", Scalar::ScalarFlux_y},
+                        {"rhoV_fy", Vector::VecFlux_y},
+                        {"Etot_fy", Scalar::ScalarFlux_y},
+                        {"rho_fz", Scalar::ScalarFlux_z},
+                        {"rhoV_fz", Vector::VecFlux_z},
+                        {"Etot_fz", Scalar::ScalarFlux_z}}};
     UctState<dim> ct{layout};
     NoNonIdealElectricField<dim> nonIdeal{{"Enonideal", layout, MHDQuantity::Vector::E}};
 };
@@ -215,13 +252,12 @@ TYPED_TEST_SUITE(UpwindConstrainedTransportTest, Params);
 
 TYPED_TEST(UpwindConstrainedTransportTest, reducesToRiemannFluxAlongInvariantDirection)
 {
-    auto const& Bfx = this->fluxes.B[0].super();
-    this->expectRiemannFlux(Component::Y, 1., Bfx(Component::Z));
+    this->template expectRiemannFlux<Direction::X>(Component::Y, 1., Component::Z);
 
     if constexpr (TestFixture::dim == 1)
-        this->expectRiemannFlux(Component::Z, -1., Bfx(Component::Y));
+        this->template expectRiemannFlux<Direction::X>(Component::Z, -1., Component::Y);
     else
-        this->expectRiemannFlux(Component::X, -1., this->fluxes.B[1].super()(Component::Z));
+        this->template expectRiemannFlux<Direction::Y>(Component::X, -1., Component::Z);
 }
 
 } // namespace PHARE::core

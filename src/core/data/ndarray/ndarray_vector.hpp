@@ -16,6 +16,16 @@
 
 namespace PHARE::core
 {
+// distance between two neighbours along dimension d in a C-ordered array of this shape
+std::ptrdiff_t stride_along(auto const& shape, std::size_t const d)
+{
+    std::ptrdiff_t stride = 1;
+    for (std::size_t i = d + 1; i < shape.size(); ++i)
+        stride *= shape[i];
+    return stride;
+}
+
+
 template<std::size_t dim, bool c_ordering = true>
 struct NdArrayViewer
 {

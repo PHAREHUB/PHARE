@@ -177,7 +177,7 @@ private:
             auto const bzOnEx
                 = fixed_fma(GridLayout::template project<Scalar::Bz, Scalar::Ex>(Bz, index));
 
-            return -vyOnEx * bzOnEx + vzOnEx * byOnEx;
+            return raw(-vyOnEx * bzOnEx + vzOnEx * byOnEx);
         }
 
         if constexpr (component == Component::Y)
@@ -196,7 +196,7 @@ private:
             auto const bzOnEy
                 = fixed_fma(GridLayout::template project<Scalar::Bz, Scalar::Ey>(Bz, index));
 
-            return -vzOnEy * bxOnEy + vxOnEy * bzOnEy;
+            return raw(-vzOnEy * bxOnEy + vxOnEy * bzOnEy);
         }
 
         if constexpr (component == Component::Z)
@@ -215,7 +215,7 @@ private:
             auto const byOnEz
                 = fixed_fma(GridLayout::template project<Scalar::By, Scalar::Ez>(By, index));
 
-            return -vxOnEz * byOnEz + vyOnEz * bxOnEz;
+            return raw(-vxOnEz * byOnEz + vyOnEz * bxOnEz);
         }
     }
 
