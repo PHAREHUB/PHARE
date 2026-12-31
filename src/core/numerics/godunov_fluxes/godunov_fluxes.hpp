@@ -239,14 +239,18 @@ private:
                                 B,
                                 p[Var::P * n + k]};
             };
+            // constants of their own: indexed in the lambda, transverse is read at run time and the
+            // choice of the component stops clang 18 from vectorising the face loop
+            constexpr auto t0 = transverse[0], t1 = transverse[1];
+
             auto store = [&](int k, auto const& riemann, auto const& F) PHARE_LAMBDA_ALWAYS_INLINE {
                 fRho[k] = F.rho;
                 fVx[k]  = F.V.x;
                 fVy[k]  = F.V.y;
                 fVz[k]  = F.V.z;
                 fE[k]   = F.P;
-                vt0[k]  = riemann.vt(transverse[0]);
-                vt1[k]  = riemann.vt(transverse[1]);
+                vt0[k]  = riemann.vt(t0);
+                vt1[k]  = riemann.vt(t1);
                 if constexpr (!uct_coefficients.halfAdvective)
                 {
                     aLp[k] = riemann.uct_coefs.aL;
