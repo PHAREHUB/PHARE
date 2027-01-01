@@ -271,6 +271,19 @@ public:
     auto getFy(std::string pop) { return getPopFluxCompo("y", pop); }
     auto getFz(std::string pop) { return getPopFluxCompo("z", pop); }
 
+    // total ion charge flux on the moment nodes (kept up to date by the time loop)
+    auto getChargeFlux(std::string component)
+    {
+        return componentOnPatches_(model_.state.ions.chargeFlux(), component);
+    }
+
+    // the same averaged to the E nodes, the ion current Ohm reads: valid in the patch and one node
+    // beyond
+    auto getChargeFluxE(std::string component)
+    {
+        return componentOnPatches_(model_.state.ions.chargeFluxE(), component);
+    }
+
 
 
 
@@ -319,6 +332,23 @@ public:
     }
 
 private:
+    template<typename VecField>
+    auto componentOnPatches_(VecField& vecField, std::string const& component)
+    {
+        std::vector<PatchData<std::vector<double>, dimension>> patchDatas;
+
+        auto const compo = core::Components::componentMap().at(component);
+        auto visit       = [&](GridLayout& grid, std::string patchID, std::size_t /*iLevel*/) {
+            setPatchDataFromField(patchDatas.emplace_back(), vecField.getComponent(compo), grid,
+                                        patchID);
+        };
+
+        PHARE::amr::visitLevel<GridLayout>(*hierarchy_.getPatchLevel(lvl_),
+                                           *model_.resourcesManager, visit, vecField);
+
+        return patchDatas;
+    }
+
     std::size_t lvl_;
     amr::Hierarchy& hierarchy_;
     HybridModel& model_;

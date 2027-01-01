@@ -83,15 +83,15 @@ schematic: the speeds are not to scale.
   states. The flux is the average of the two fluxes, minus a diffusion term proportional
   to the jump:
   :math:`F=\tfrac12(F_L+F_R)-\tfrac12\,S\,(U_R-U_L)`
-  (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L50-L75`, flux
-  :src:`src/core/numerics/riemann_solvers/rusanov.hpp#L77-L86`).
+  (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L47-L72`, flux
+  :src:`src/core/numerics/riemann_solvers/rusanov.hpp#L74-L83`).
 * **HLL.** Two speeds, the slowest and the fastest signal:
   :math:`S_L=\min(v_{n,L}-c_{f,L},\,v_{n,R}-c_{f,R})`,
   :math:`S_R=\max(v_{n,L}+c_{f,L},\,v_{n,R}+c_{f,R})`. The flux is :math:`F_L` if
   :math:`S_L>0`, :math:`F_R` if :math:`S_R<0`, else
   :math:`\dfrac{S_R F_L - S_L F_R + S_L S_R\,(U_R-U_L)}{S_R-S_L}`
-  (:src:`src/core/numerics/riemann_solvers/hll.hpp#L55-L72`, flux
-  :src:`src/core/numerics/riemann_solvers/hll.hpp#L83-L99`). Only one state is kept
+  (:src:`src/core/numerics/riemann_solvers/hll.hpp#L52-L69`, flux
+  :src:`src/core/numerics/riemann_solvers/hll.hpp#L80-L96`). Only one state is kept
   between the two waves.
 * **HLLD.** The same :math:`S_L` and :math:`S_R`, plus three inner waves: the contact
   (speed :math:`S_M`) and two Alfvén waves (:math:`S_L^*`, :math:`S_R^*`). It keeps four
@@ -168,23 +168,24 @@ B.
   :math:`S_L'=\min(0,S_L)` and :math:`S_R'=\max(0,S_R)`.
   For ``HLLD`` they are the HLL ones in the degenerate case above, and weights built from
   the inner speeds otherwise
-  (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L88-L95`,
-  :src:`src/core/numerics/riemann_solvers/hll.hpp#L106-L121`,
+  (:src:`src/core/numerics/riemann_solvers/rusanov.hpp#L85-L92`,
+  :src:`src/core/numerics/riemann_solvers/hll.hpp#L103-L118`,
   :src:`src/core/numerics/riemann_solvers/hlld.hpp#L527-L567`).
   The upwind formulation is that of the constrained-transport literature; the code comment
   cites Mignone and Del Zanna (2021) for the clipped speeds
-  (:src:`src/core/numerics/riemann_solvers/hll.hpp#L108-L109`).
+  (:src:`src/core/numerics/riemann_solvers/hll.hpp#L105-L106`).
 * **Velocity at the face.** ``Rusanov`` uses the plain average of the left and right
   velocity. ``HLL`` and ``HLLD`` use the HLL-weighted average. The code comment states that
   this differs from Mignone and Del Zanna and follows the Idefix code (Lesur et al. 2023)
-  (:src:`src/core/numerics/riemann_solvers/hll.hpp#L102-L105`).
-* **Dimensions.** In 1D the edge field has the form of the flux of B with the sign changed,
-  but with one face velocity for both sides. In 2D, :math:`E_x` and :math:`E_y` come from the
+  (:src:`src/core/numerics/riemann_solvers/hll.hpp#L99-L102`).
+* **Dimensions.** In 1D the edge field has the form of the flux of B with the sign changed:
+  each side has its own normal velocity, reconstructed like B, and both sides share one
+  transverse face velocity. In 2D, :math:`E_x` and :math:`E_y` come from the
   faces of one direction only; :math:`E_z` in 2D, and all three components in 3D, average the
   weights of the faces that meet at the edge
-  (:src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L60-L72`,
-  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L73-L112`,
-  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L186-L225`).
+  (:src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L57-L119`,
+  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L121-L176`,
+  :src:`src/core/numerics/constrained_transport/upwind_constrained_transport.hpp#L178-L234`).
 
 What "more diffusive" looks like
 --------------------------------

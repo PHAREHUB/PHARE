@@ -149,8 +149,9 @@ Mesh and adaptive mesh refinement
    coarsening
       Replacing coarse-level values by values taken from the finer level, where
       a finer level exists. In the hybrid solver the electric field is averaged
-      along each edge from the fine edges, the ion moments are copied from the
-      fine node that sits on the coarse node, and the magnetic field is not
+      along each edge from the fine edges, and so is the ion current on the E
+      edges; the charge density is copied from the fine node that sits on the
+      coarse node, and the magnetic field is not
       coarsened: it is recomputed by :term:`reflux`. See :doc:`/dev/coarsening`.
 
    tagging

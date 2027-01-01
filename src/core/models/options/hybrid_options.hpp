@@ -21,6 +21,9 @@ struct HybridFieldOptions
 
     auto static constexpr dimension            = opts.dimension;
     auto static constexpr interp_order         = opts.interp_order;
+    // no spare layer: a particle at particle_ghost_width outside the patch gathers E on the last
+    // field ghost node, the E gather stencil being one node wider than the primal one
+    // (Interpolator::computeGatherWeightsOfE_)
     auto static constexpr field_ghost_width    = std::array{2, 4, 4}[interp_order - 1];
     auto static constexpr particle_ghost_width = std::array{1, 2, 2}[interp_order - 1];
 };

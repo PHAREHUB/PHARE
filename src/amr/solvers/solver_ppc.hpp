@@ -657,9 +657,13 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
                 levelBoxing.at(amr::to_string(patch->getGlobalId())).nonOwnedBoxes);
     }
 
-    for (auto& patch : rm.enumerate(level, ions))
+    for ([[maybe_unused]] auto& patch : rm.enumerate(level, ions))
         ionUpdater_.updateIons(ions);
 
+    {
+        PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::fillIonMomentGhosts");
+        fromCoarser.fillIonMomentGhosts(ions, level, newTime);
+    }
     // no need to update time, since it has been done before
 }
 

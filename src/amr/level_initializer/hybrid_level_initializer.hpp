@@ -92,6 +92,7 @@ namespace solver
             messenger.fillRootGhosts(model, level, time);
             keepOwnedParticles_(hierarchy, 0, level, model);
             depositMoments_(0, level, model, messenger, time);
+            fillIonMomentGhosts_(hierarchy, level, model, messenger, time);
             computeJ_(level, model, time);
             computeE_(level, model, messenger, time);
             messenger.prepareStep(model, level, time);
@@ -109,6 +110,7 @@ namespace solver
                                          "its old level");
             auto& level = amr_types::getLevel(*hierarchy, 0);
             messenger.regrid(hierarchy, 0, oldLevel, model, time);
+            fillIonMomentGhosts_(hierarchy, level, model, messenger, time);
             keepOwnedParticles_(hierarchy, 0, level, model);
             computeJ_(level, model, time);
             messenger.prepareStep(model, level, time);
@@ -144,8 +146,25 @@ namespace solver
         {
             keepOwnedParticles_(hierarchy, levelNumber, level, model);
             depositMoments_(levelNumber, level, model, messenger, time);
+            fillIonMomentGhosts_(hierarchy, level, model, messenger, time);
             computeJ_(level, model, time);
             messenger.prepareStep(model, level, time);
+        }
+
+        // the level ghost particles complete the domain nodes, border included, but not the
+        // node beyond the level that Ohm reads: the total density and charge flux ghosts are
+        // refined from the coarser level in space and time, like E and B. On every level, the
+        // charge flux is then averaged to the E nodes
+        void fillIonMomentGhosts_(hierarchy_ptr const& hierarchy, auto& level, HybridModel& model,
+                                  HybridMessenger& messenger, double const time)
+        {
+            auto& ions = model.state.ions;
+            {
+                // the time interpolation weight comes from the destination's time stamp
+                TimeSetter setIonsTime{level, model, time};
+                setIonsTime(ions);
+            }
+            messenger.fillIonMomentGhosts(hierarchy, ions, level, time);
         }
 
         // overlapping patches were each filled over their whole domain, keep particles only on
@@ -183,13 +202,10 @@ namespace solver
             messenger.fillFluxBorders(ions, level, time);
             messenger.fillDensityBorders(ions, level, time);
 
-            // every domain node complete, the totals
-            for (auto& patch : rm.enumerate(level, ions))
-            {
-                ions.computeChargeDensity();
-                ions.computeBulkVelocity();
-                ions.computeChargeFlux();
-            }
+            // every domain node complete, the totals. The ghost node beyond a refined level
+            // that Ohm reads is not: fillIonMomentGhosts_
+            for ([[maybe_unused]] auto& patch : rm.enumerate(level, ions))
+                ions.computeDensitiesAndFluxes();
         }
 
         // J is never communicated: Ampere on physical+1 (the layer Ohm reads) on every level and

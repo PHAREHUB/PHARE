@@ -5,6 +5,7 @@
 #include "core/def.hpp"
 #include "phare_mpi.hpp" // IWYU pragma: keep
 #include "core/models/quantities/hybrid_quantities.hpp"
+#include "core/utilities/logic.hpp"
 
 #include "amr/samrai.hpp"
 
@@ -18,8 +19,12 @@
 #include <SAMRAI/hier/VariableDatabase.h>
 #include "SAMRAI/hier/PatchDataRestartManager.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 
 
@@ -353,6 +358,19 @@ namespace amr
             for (auto const& [key, info] : nameToResourceInfo_)
                 ids.emplace_back(info.id);
             return ids;
+        }
+
+        // name and id of every registered resource except those of `recomputed`: data a restart
+        // computes again rather than reading it back, so a restart file may lack it
+        template<typename ResourcesView>
+        NO_DISCARD auto restart_patch_data(ResourcesView const& recomputed) const
+        {
+            auto const skipped = getIDs(recomputed);
+            std::vector<std::pair<std::string, int>> resources;
+            for (auto const& [key, info] : nameToResourceInfo_)
+                if (not core::containsValue(skipped, info.id))
+                    resources.emplace_back(key, info.id);
+            return resources;
         }
 
         auto getIDsList(auto&&... keys) const
