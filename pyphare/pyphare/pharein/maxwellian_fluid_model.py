@@ -7,6 +7,14 @@ from pyphare.core import phare_utilities
 from pyphare.core.box import Box
 from pyphare.core.gridlayout import HybridGridLayoutFor
 from pyphare.pharein import global_vars
+from pyphare.pharein.vector_potential import (
+    _ghost_ranges,
+    _plane_coords,
+    _validation_layout,
+    direct_non_periodic,
+    magnetic_model_dict,
+    magnetic_non_periodic,
+)
 
 
 class MaxwellianFluidModel:
@@ -56,10 +64,20 @@ class MaxwellianFluidModel:
         * **bx** (*function*): magnetic field in x direction
         * **by** (*function*): magnetic field in y direction
         * **bz** (*function*): magnetic field in z direction
+        * **ax** (*function*): vector potential in x direction
+        * **ay** (*function*): vector potential in y direction
+        * **az** (*function*): vector potential in z direction
 
-    Each of `bx`, `by`, `bz` is a function of the spatial coordinates (one
-    argument per dimension: `f(x)`, `f(x, y)` or `f(x, y, z)`), or a plain
-    number for a spatially uniform component (default: `bx=1`, `by=bz=0`).
+    Each of `bx`, `by`, `bz`, `ax`, `ay`, `az` is a function of the spatial
+    coordinates (one argument per dimension: `f(x)`, `f(x, y)` or `f(x, y, z)`),
+    or a plain number for a spatially uniform component (default: `bx=1`,
+    `by=bz=0`).
+
+    Giving any of ``ax, ay, az`` sets B to the discrete curl of A on the Yee grid,
+    so that the initial div B is at round-off. Missing ``a*`` are 0. In this mode,
+    ``bx, by`` (and ``bz`` in 3D) cannot be given; in 2D, ``bz`` may be given
+    together with ``az``, not with ``ax`` or ``ay``. A is not supported in 1D. A
+    need not be periodic, only its curl does (e.g. a Harris sheet Az).
 
     **Ion populations**:
 
@@ -111,7 +129,7 @@ class MaxwellianFluidModel:
         if self.dim == 3:
             return lambda x, y, z: value
 
-    def __init__(self, bx=None, by=None, bz=None, **kwargs):
+    def __init__(self, bx=None, by=None, bz=None, ax=None, ay=None, az=None, **kwargs):
         if global_vars.sim is None:
             raise RuntimeError("A simulation must be declared before a model")
 
@@ -119,13 +137,11 @@ class MaxwellianFluidModel:
             raise RuntimeError("A model is already created")
 
         self.dim = global_vars.sim.ndim
-        bx = self.defaulter(bx, 1.0)
-        by = self.defaulter(by, 0.0)
-        bz = self.defaulter(bz, 0.0)
 
         self.model_dict = {"model": "model", "model_name": "custom"}
-
-        self.model_dict.update({"bx": bx, "by": by, "bz": bz})
+        self.model_dict.update(
+            magnetic_model_dict(self.dim, self.defaulter, bx, by, bz, ax, ay, az)
+        )
 
         self.populations = list(kwargs.keys())
         for population in self.populations:
@@ -234,9 +250,10 @@ class MaxwellianFluidModel:
         if sim.ndim == 1:
             self.validate1d(sim, atol)
         elif sim.ndim == 2:
-            self.validate2d(sim, atol)
+            # 2D warns through debug_print (silent under python -O), 3D always
+            self.validate_periodic(sim, atol, phare_utilities.debug_print)
         elif sim.ndim == 3:
-            self.validate3d(sim, atol)
+            self.validate_periodic(sim, atol, cpp.print_rank0)
         else:
             raise ValueError("Unknown dimension")
 
@@ -284,164 +301,40 @@ class MaxwellianFluidModel:
             if sim.strict:
                 raise RuntimeError("Simulation is not periodic")
 
-    def validate2d(self, sim, atol):
-        domain_box = Box([0] * sim.ndim, sim.cells)
-        layout = HybridGridLayoutFor(
-            domain_box, domain_box.lower, sim.dl, sim.interp_order
-        )
-        nbrDualGhosts = layout.nbrGhostsPrimal(sim.interp_order)
-        nbrPrimalGhosts = layout.nbrGhostsPrimal(sim.interp_order)
-        directions = ["X", "Y"]
-        domain = sim.simulation_domain()
-        bx = self.model_dict["bx"]
-        by = self.model_dict["by"]
-        bz = self.model_dict["bz"]
-        is_periodic = True
-        not_periodic = []
+    def validate_periodic(self, sim, atol, warn):
+        """2D/3D periodicity of B (or of the curl of A) and of the population moments"""
+        if "vector_potential" in self.model_dict:
+            not_periodic = magnetic_non_periodic(sim, self.model_dict, atol)
+        else:
+            b = {c: self.model_dict["b" + c] for c in ("x", "y", "z")}
+            not_periodic = direct_non_periodic(sim, b, atol)
 
-        def getCoord(L, R, idir):
-            if idir == 0:
-                return (L, np.zeros_like(L)), (R, np.zeros_like(R))
-            else:
-                return (np.zeros_like(L), L), (np.zeros_like(R), R)
-
-        phare_utilities.debug_print("2d periodic validation")
-        for idir in np.arange(sim.ndim):
+        layout = _validation_layout(sim)
+        phare_utilities.debug_print(f"{sim.ndim}d periodic validation")
+        for idir in range(sim.ndim):
             phare_utilities.debug_print("validating direction ...", idir)
-            if sim.periodicities[idir]:
-                phare_utilities.debug_print(f"direction {idir} is periodic?")
-                dual_left = (np.arange(-nbrDualGhosts, nbrDualGhosts) + 0.5) * sim.dl[
-                    idir
-                ]
-                dual_right = dual_left + domain[idir]
-                primal_left = (
-                    np.arange(-nbrPrimalGhosts, nbrPrimalGhosts) * sim.dl[idir]
-                )
-                primal_right = primal_left + domain[idir]
+            if not sim.periodicities[idir]:
+                continue
+            phare_utilities.debug_print(f"direction {idir} is periodic?")
+            _, (L, R) = _ghost_ranges(sim, layout, idir)
+            coordsL, coordsR = _plane_coords(L, R, idir, sim.ndim)
 
-                direction = directions[idir]
-
-                for b_i, b_name in zip((bx, by, bz), ("Bx", "By", "Bz")):
-                    if layout.qtyIsDual(b_name, direction):
-                        L, R = dual_left, dual_right
-                    else:
-                        L, R = primal_left, primal_right
-                    coordsL, coordsR = getCoord(L, R, idir)
-                    check = np.allclose(b_i(*coordsL), b_i(*coordsR), atol=atol, rtol=0)
-
+            for pop in self.populations:
+                for fn in ("density", "vx", "vy", "vz", "vthx", "vthy", "vthz"):
+                    f = self.model_dict[pop][fn]
+                    fL = f(*coordsL)
+                    fR = f(*coordsR)
+                    check = np.allclose(fL, fR, atol=atol, rtol=0)
+                    phare_utilities.debug_print(
+                        f"checked {fn} : fL = {fL} and fR = {fR} and check = {check}"
+                    )
                     if not check:
-                        not_periodic += [(b_name, idir)]
-                    is_periodic &= check
+                        not_periodic += [(fn, idir)]
 
-                for pop in self.populations:
-                    functions = ("density", "vx", "vy", "vz", "vthx", "vthy", "vthz")
-                    L, R = primal_left, primal_right
-                    coordsL, coordsR = getCoord(L, R, idir)
-
-                    for fn in functions:
-                        f = self.model_dict[pop][fn]
-                        fL = f(*coordsL)
-                        fR = f(*coordsR)
-                        check = np.allclose(fL, fR, atol=atol, rtol=0)
-                        phare_utilities.debug_print(
-                            f"checked {fn} : fL = {fL} and fR = {fR} and check = {check}"
-                        )
-                        if not check:
-                            not_periodic += [(fn, idir)]
-                        is_periodic &= check
-
-        if not is_periodic:
-            phare_utilities.debug_print(
+        if not_periodic:
+            warn(
                 "Warning: Simulation is periodic but some functions are not : ",
-                not_periodic,
-            )
-            if sim.strict:
-                raise RuntimeError("Simulation is not periodic")
-
-    def validate3d(self, sim, atol):
-        domain_box = Box([0] * sim.ndim, sim.cells)
-        layout = HybridGridLayoutFor(
-            domain_box, domain_box.lower, sim.dl, sim.interp_order
-        )
-        nbrDualGhosts = layout.nbrGhostsPrimal(sim.interp_order)
-        nbrPrimalGhosts = layout.nbrGhostsPrimal(sim.interp_order)
-        directions = ["X", "Y", "Z"]
-        domain = sim.simulation_domain()
-        bx = self.model_dict["bx"]
-        by = self.model_dict["by"]
-        bz = self.model_dict["bz"]
-        is_periodic = True
-        not_periodic = []
-
-        def getCoord(L, R, idir):
-            if idir == 0:
-                return (L, np.zeros_like(L), np.zeros_like(L)), (
-                    R,
-                    np.zeros_like(R),
-                    np.zeros_like(R),
-                )
-            elif idir == 1:
-                return (np.zeros_like(L), L, np.zeros_like(L)), (
-                    np.zeros_like(R),
-                    R,
-                    np.zeros_like(R),
-                )
-            else:
-                return (np.zeros_like(L), np.zeros_like(L), L), (
-                    np.zeros_like(R),
-                    np.zeros_like(R),
-                    R,
-                )
-
-        phare_utilities.debug_print("3d periodic validation")
-        for idir in np.arange(sim.ndim):
-            phare_utilities.debug_print("validating direction ...", idir)
-            if sim.periodicities[idir]:
-                phare_utilities.debug_print(f"direction {idir} is periodic?")
-                dual_left = (np.arange(-nbrDualGhosts, nbrDualGhosts) + 0.5) * sim.dl[
-                    idir
-                ]
-                dual_right = dual_left + domain[idir]
-                primal_left = (
-                    np.arange(-nbrPrimalGhosts, nbrPrimalGhosts) * sim.dl[idir]
-                )
-                primal_right = primal_left + domain[idir]
-
-                direction = directions[idir]
-
-                for b_i, b_name in zip((bx, by, bz), ("Bx", "By", "Bz")):
-                    if layout.qtyIsDual(b_name, direction):
-                        L, R = dual_left, dual_right
-                    else:
-                        L, R = primal_left, primal_right
-
-                    coordsL, coordsR = getCoord(L, R, idir)
-                    check = np.allclose(b_i(*coordsL), b_i(*coordsR), atol=atol, rtol=0)
-                    if not check:
-                        not_periodic += [(b_name, idir)]
-                    is_periodic &= check
-
-                for pop in self.populations:
-                    functions = ("density", "vx", "vy", "vz", "vthx", "vthy", "vthz")
-                    L, R = primal_left, primal_right
-                    coordsL, coordsR = getCoord(L, R, idir)
-
-                    for fn in functions:
-                        f = self.model_dict[pop][fn]
-                        fL = f(*coordsL)
-                        fR = f(*coordsR)
-                        check = np.allclose(fL, fR, atol=atol, rtol=0)
-                        phare_utilities.debug_print(
-                            f"checked {fn} : fL = {fL} and fR = {fR} and check = {check}"
-                        )
-                        if not check:
-                            not_periodic += [(fn, idir)]
-                        is_periodic &= check
-
-        if not is_periodic:
-            cpp.print_rank0(
-                "Warning: Simulation is periodic but some functions are not : ",
-                not_periodic,
+                sorted(not_periodic, key=lambda bad: bad[1]),  # by direction
             )
             if sim.strict:
                 raise RuntimeError("Simulation is not periodic")
