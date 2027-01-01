@@ -5,6 +5,7 @@ project(test-field-data-coarsen)
 
 set(SOURCES_INC
   test_weighter_coarsen.hpp
+  test_mean_coarsen.hpp
   )
 
 set(SOURCES_CPP test_coarsening_main.cpp)

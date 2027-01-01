@@ -28,7 +28,7 @@ public:
 
     void initialize(hierarchy_ptr const& hierarchy, int levelNumber, level_ptr const& oldLevel,
                     IPhysicalModelT& model, amr::IMessenger<IPhysicalModelT>& messenger,
-                    double initDataTime, bool isRegridding) override
+                    double initDataTime, bool isRegridding, bool initialTime) override
     {
         auto& mhdModel = static_cast<MHDModel&>(model);
         auto& level    = amr_types::getLevel(*hierarchy, levelNumber);
@@ -40,21 +40,21 @@ public:
             messenger.regrid(hierarchy, levelNumber, oldLevel, model, initDataTime);
             PHARE_LOG_STOP(3, "mhdLevelInitializer::initialize : regriding block");
         }
+        else if (initialTime)
+        {
+            PHARE_LOG_START(3, "mhdLevelInitializer::initialize : initial condition");
+            model.initialize(level);
+            if (isRootLevel(levelNumber))
+                messenger.fillRootGhosts(model, level, initDataTime);
+            else
+                messenger.initLevelGhosts(model, level, initDataTime);
+            PHARE_LOG_STOP(3, "mhdLevelInitializer::initialize : initial condition");
+        }
         else
         {
-            if (isRootLevel(levelNumber))
-            {
-                PHARE_LOG_START(3, "mhdLevelInitializer::initialize : root level init");
-                model.initialize(level);
-                messenger.fillRootGhosts(model, level, initDataTime);
-                PHARE_LOG_STOP(3, "mhdLevelInitializer::initialize : root level init");
-            }
-            else
-            {
-                PHARE_LOG_START(3, "mhdLevelInitializer::initialize : initlevel");
-                messenger.initLevel(hierarchy, model, level, initDataTime);
-                PHARE_LOG_STOP(3, "mhdLevelInitializer::initialize : initlevel");
-            }
+            PHARE_LOG_START(3, "mhdLevelInitializer::initialize : initlevel");
+            messenger.initLevel(hierarchy, model, level, initDataTime);
+            PHARE_LOG_STOP(3, "mhdLevelInitializer::initialize : initlevel");
         }
         mhdModel.initializeExternalField(level, initDataTime);
     }
