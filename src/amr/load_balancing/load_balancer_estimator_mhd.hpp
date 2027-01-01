@@ -31,6 +31,8 @@ public:
     // the implementation of a virtual class NEEDS a dtor
     ~LoadBalancerEstimatorMHD() = default;
 
+    bool isUniform() const override { return strat_->isUniform(); }
+
     void estimate(level_t& level, solver::IPhysicalModel<amr_types>& model) override
     {
         strat_->compute(level, model);

@@ -20,6 +20,9 @@ class LoadBalancerStrategy
 public:
     virtual ~LoadBalancerStrategy() {}
 
+    // whether every cell of a level weighs the same, i.e. the load is the number of cells
+    virtual bool isUniform() const { return false; }
+
     virtual void compute(level_t& level, PHARE::solver::IPhysicalModel<amr_types>& model) = 0;
 };
 

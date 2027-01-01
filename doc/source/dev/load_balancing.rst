@@ -43,8 +43,11 @@ What the partitioner sees
        ax.plot([0, 8], [-1.25, 1.1], alpha=0)
    finish(fig, axes)
 
-* ``LoadBalancerManager`` registers a cell variable with no ghosts and makes it the partitioner's
-  workload (:src:`src/amr/load_balancing/load_balancer_manager.hpp#L23-L45`); without it SAMRAI counts cells.
+* ``LoadBalancerManager`` registers a cell variable with no ghosts and, if any level weighs its cells
+  by particles, makes it the partitioner's workload
+  (:src:`src/amr/load_balancing/load_balancer_manager.hpp#L24-L53`); without it SAMRAI counts cells. All-MHD
+  and ``homogeneous`` runs count cells: a workload of 1 everywhere made SAMRAI balance twice at each regrid,
+  the second time by cutting slivers off patches already balanced within ``tol``.
 * Hybrid levels: particles per cell (``nppc``,
   :src:`src/amr/load_balancing/concrete_load_balancer_strategy_nppc.hpp#L78-L82`) or 1 (``homogeneous``);
   MHD levels: always 1 (:src:`src/simulator/simulator.hpp#L281-L301`).

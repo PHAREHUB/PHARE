@@ -31,6 +31,8 @@ public:
     {
     }
 
+    bool isUniform() const override { return true; }
+
     void compute(level_t& level, PHARE::solver::IPhysicalModel<amr_types>& model) override;
 
 

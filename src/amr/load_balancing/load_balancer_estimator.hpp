@@ -24,6 +24,9 @@ public:
 
     virtual ~LoadBalancerEstimator() = default;
 
+    // see LoadBalancerStrategy::isUniform
+    virtual bool isUniform() const = 0;
+
     virtual void estimate(SAMRAI::hier::PatchLevel& level,
                           solver::IPhysicalModel<amr::SAMRAI_Types>& model)
         = 0;
