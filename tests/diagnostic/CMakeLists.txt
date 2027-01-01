@@ -48,6 +48,12 @@ if(HighFive)
     endforeach()
   endforeach()
 
+  add_executable(test-h5-file test_h5_file.cpp)
+  target_include_directories(test-h5-file PRIVATE ${GTEST_INCLUDE_DIRS})
+  target_link_directories(test-h5-file PRIVATE ${HDF5_LIBRARY_PATH})
+  target_link_libraries(test-h5-file PRIVATE phare_diagnostic ${GTEST_LIBS} ${HDF5_LIBRARIES})
+  add_phare_test(test-h5-file ${CMAKE_CURRENT_BINARY_DIR})
+
   message(STATUS "diagnostic working directory " ${PHARE_PROJECT_DIR})
 
 endif()

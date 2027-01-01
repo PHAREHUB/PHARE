@@ -31,6 +31,39 @@ NO_DISCARD auto vector_for_dim()
         return std::vector<std::vector<std::vector<Data>>>();
 }
 
+#if defined(H5_HAVE_PARALLEL)
+/** Gives the metadata cache of a file a fixed size, the same on every rank.
+ *
+ * By default HDF5 resizes the cache of each rank from the accesses of that rank alone, and on the
+ * way evicts entries unused for a while, even those that were read collectively. A rank that lost
+ * such an entry waits, at the next collective creation, for a broadcast that the ranks which still
+ * have it never enter. Evictions made for lack of space spare these entries.
+ */
+struct FixedMetadataCache
+{
+    // the largest HDF5 accepts, an upper bound: memory is only taken by what is cached
+    static constexpr std::size_t size = 128 * 1024 * 1024;
+
+    void apply(hid_t const fileAccess) const
+    {
+        H5AC_cache_config_t config;
+        config.version = H5AC__CURR_CACHE_CONFIG_VERSION;
+        bool ok        = H5Pget_mdc_config(fileAccess, &config) >= 0;
+
+        config.set_initial_size = true;
+        config.initial_size = config.min_size = config.max_size = size;
+        config.incr_mode                                        = H5C_incr__off;
+        config.flash_incr_mode                                  = H5C_flash_incr__off;
+        config.decr_mode                                        = H5C_decr__off;
+
+        ok = ok and H5Pset_mdc_config(fileAccess, &config) >= 0;
+        if (!ok)
+            throw std::runtime_error("HDF5 refused the configuration of its metadata cache");
+    }
+};
+#endif
+
+
 class HighFiveFile
 {
 public:
@@ -42,6 +75,7 @@ public:
         {
 #if defined(H5_HAVE_PARALLEL)
             fapl.add(HighFive::MPIOFileAccess{MPI_COMM_WORLD, MPI_INFO_NULL});
+            fapl.add(FixedMetadataCache{});
 #else
             std::cout << "WARNING: PARALLEL HDF5 not available" << std::endl;
             if (mpi::size() > 1)
