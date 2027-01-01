@@ -81,10 +81,12 @@ void FluidDiagnosticWriter<H5Writer>::compute(DiagnosticProperties& diagnostic)
     auto const minLvl = this->h5Writer_.minLevel;
     auto const maxLvl = this->h5Writer_.maxLevel;
 
-    // the momentum tensors are not computed by the time loop: compute them now (dumps happen
-    // when all levels are at the same time)
+    // dumps happen when all levels are at the same time, as these need
     if (isLazyFluidQuantity(diagnostic))
         modelView.onLevels([&](auto& lvl) { modelView.fillMomentumTensors(lvl); }, minLvl, maxLvl);
+    else if (isDepositedBeforeRedraw(diagnostic))
+        modelView.onLevels([&](auto& lvl) { modelView.fillDensitiesAndFluxes(lvl); }, minLvl,
+                           maxLvl);
 }
 
 

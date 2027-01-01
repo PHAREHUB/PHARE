@@ -88,21 +88,30 @@ namespace core
 
         // the charge density of a population is its charge times its particle density,
         // which is complete (border sums, level ghost particles) when this is called
+        void computePopulationChargeDensities()
+        {
+            for (auto& pop : populations_)
+            {
+                auto const& particleDensity = pop.particleDensity();
+                std::transform(std::begin(particleDensity), std::end(particleDensity),
+                               std::begin(pop.chargeDensity()),
+                               [q = pop.charge()](Float const& n) { return q * n; });
+            }
+        }
+
         void computeChargeDensity()
         {
+            computePopulationChargeDensities();
+
             chargeDensity_.zero();
 
-            for (auto& pop : populations_)
+            for (auto const& pop : populations_)
             {
                 // we sum over all nodes contiguously, including ghosts
                 // nodes. This is more efficient and easier to code as we don't
                 // have to account for the field dimensionality.
 
-                auto const& particleDensity = pop.particleDensity();
-                auto& popDensity            = pop.chargeDensity();
-                std::transform(std::begin(particleDensity), std::end(particleDensity),
-                               std::begin(popDensity),
-                               [q = pop.charge()](Float const& n) { return q * n; });
+                auto const& popDensity = pop.chargeDensity();
                 std::transform(std::begin(chargeDensity_), std::end(chargeDensity_),
                                std::begin(popDensity), std::begin(chargeDensity_),
                                std::plus<Float>{});
@@ -173,6 +182,14 @@ namespace core
             computeChargeDensity();
             computeBulkVelocity();
             computeChargeFlux();
+        }
+
+        // for ions that changed since the time loop's deposit (HybridLazyMoments). Not the total
+        // charge density and charge fluxes: under a finer level they are coarsened from it
+        void computeMomentsNotCoarsened()
+        {
+            computePopulationChargeDensities();
+            computeBulkVelocity();
         }
 
         // sum_s q_s F_s, the charge flux on the moment nodes

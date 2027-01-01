@@ -61,6 +61,24 @@ def basicSimulatorArgs(dim: int, interp: int, **kwargs):
     return args
 
 
+def composite_mass(particles, time):
+    """mass of the plasma, from a hierarchy of domain particles: each cell is counted on the
+    finest level that covers it, in units of a level 0 cell at density 1"""
+    mass = 0
+    nbr_levels = particles.levelNbr(time)
+    for ilvl in range(nbr_levels):
+        finer = particles.level(ilvl + 1, time).patches if ilvl + 1 < nbr_levels else []
+        for patch in particles.level(ilvl, time).patches:
+            (patch_data,) = patch.patch_datas.values()
+            ions = patch_data.dataset
+            iCell = np.asarray(ions.iCells).reshape(ions.size(), -1) * 2
+            hidden = np.zeros(ions.size(), dtype=bool)
+            for box in (fine_patch.box for fine_patch in finer):
+                hidden |= np.all((iCell >= box.lower) & (iCell <= box.upper), axis=1)
+            mass += ions.weights[~hidden].sum() / 2 ** (ilvl * iCell.shape[1])
+    return mass
+
+
 def meshify(*xyz):
     if all(isinstance(v, np.ndarray) for v in xyz):
         return xyz

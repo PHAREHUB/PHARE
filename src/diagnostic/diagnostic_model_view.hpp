@@ -193,8 +193,17 @@ public:
     // the momentum tensors, computed for outputs only (HybridLazyMoments)
     void fillMomentumTensors(auto& lvl)
     {
-        this->model_.lazyMoments.fill(this->hierarchy_, this->model_.resourcesManager,
-                                      this->model_.state.ions, lvl.getLevelNumber());
+        this->model_.lazyMoments.fillMomentumTensors(this->hierarchy_,
+                                                     this->model_.resourcesManager,
+                                                     this->model_.state.ions, lvl.getLevelNumber());
+    }
+
+    // the ion densities and fluxes, from the ions as they are now (HybridLazyMoments)
+    void fillDensitiesAndFluxes(auto& lvl)
+    {
+        this->model_.lazyMoments.fillDensitiesAndFluxes(
+            this->hierarchy_, this->model_.resourcesManager, this->model_.state.ions,
+            lvl.getLevelNumber());
     }
 
     NO_DISCARD auto getCompileTimeResourcesViewList()

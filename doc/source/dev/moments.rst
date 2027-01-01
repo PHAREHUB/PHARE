@@ -15,8 +15,8 @@ are then added near patch borders, and the totals are formed, among them the ion
 Ohm's law reads: the charge flux averaged to the E edges.
 
 The time loop keeps the densities, the fluxes, the bulk velocity and that ion current up to
-date. Only the momentum tensors are computed when an output asks for them:
-:doc:`/dev/output_moments`.
+date. The momentum tensors, and the moments of the ions redrawn under a finer level, are
+computed when an output asks for them: :doc:`/dev/output_moments`.
 
 Where a particle deposits
 -------------------------
@@ -52,7 +52,7 @@ Where a particle deposits
 * **Deposit** domain and patch ghost particles on the moment (:term:`primal`) nodes:
   density += w·S, flux += w·v·S, S the particle shape, density and flux in one fused kernel
   (``Interpolator::operator()``,
-  :src:`src/core/numerics/interpolator/interpolator.hpp#L626-L648`).
+  :src:`src/core/numerics/interpolator/interpolator.hpp#L614-L635`).
 
 Deposit, then sum over patch borders
 ------------------------------------
@@ -185,7 +185,7 @@ averaged to the E edges. Then
 :math:`\sum_p q\,w_p\,\mathbf{v}_p\cdot\mathbf{E}(\mathbf{x}_p) = \sum_\text{edges}\mathbf{J}_i\cdot\mathbf{E}`,
 and :math:`\mathbf{J}_i` has the density's shape (average:
 :src:`src/core/data/ions/ions.hpp#L324-L335`; gather weights:
-:src:`src/core/numerics/interpolator/interpolator.hpp#L725-L762`). :issue:`1577`
+:src:`src/core/numerics/interpolator/interpolator.hpp#L702-L740`). :issue:`1577`
 (energy-conserving Ohm); maths: :doc:`/numerics/hybrid_ohm`.
 
 Sum in place, in one order

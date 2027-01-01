@@ -59,7 +59,7 @@ extensions = [
 ]
 
 # :src:`src/amr/.../file.hpp#L42` links to the code at the commit the docs were checked against.
-phare_doc_commit = "0d74114dca0877b366116b67f3caaa1fe54b6b62"
+phare_doc_commit = "658c39b26068b406478d2d92e2ef9c70d087e3b8"
 extlinks = {
     "src": (f"https://github.com/PHAREHUB/PHARE/blob/{phare_doc_commit}/%s", "%s"),
     # :pr:`1278` and :issue:`604` render as "#1278" / "#604", linked to GitHub

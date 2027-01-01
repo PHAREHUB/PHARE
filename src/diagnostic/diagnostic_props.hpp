@@ -65,6 +65,20 @@ NO_DISCARD inline bool isLazyFluidQuantity(DiagnosticProperties const& diagnosti
 }
 
 
+// the ion moments that the time loop computes from the ions before their redraw under a finer
+// level: their outputs compute them again there (amr::HybridLazyMoments). Not the total charge
+// density and charge flux, which are coarsened from the finer level
+NO_DISCARD inline bool isDepositedBeforeRedraw(DiagnosticProperties const& diagnostic)
+{
+    auto const& quantity = diagnostic.quantity;
+    bool const isOfPopulation
+        = quantity.starts_with("/ions/pop/") and not isLazyFluidQuantity(diagnostic);
+    return diagnostic.type == "fluid"
+           and (isOfPopulation or quantity == "/ions/mass_density"
+                or quantity == "/ions/bulkVelocity");
+}
+
+
 
 } // namespace PHARE::diagnostic
 

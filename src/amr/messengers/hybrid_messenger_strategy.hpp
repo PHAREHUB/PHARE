@@ -60,6 +60,10 @@ namespace amr
 
         virtual void removeLevel(int const levelNumber) = 0;
 
+        virtual void beforeLevelRemoval(hierarchy_ptr const& hierarchy, int const levelNumber,
+                                        IPhysicalModel& model)
+            = 0;
+
         virtual void regrid(hierarchy_ptr const& hierarchy, int const levelNumber,
                             level_ptr const& oldLevel, IPhysicalModel& model,
                             double const initDataTime)
@@ -120,9 +124,10 @@ namespace amr
         virtual void fillFluxBorders(IonsT& ions, level_t& level, double const fillTime)    = 0;
         virtual void fillDensityBorders(IonsT& ions, level_t& level, double const fillTime) = 0;
 
-        // ghost nodes of the total ion charge density and E-node charge flux, read by Ohm one
-        // node beyond the patch: same-level copies and, on level ghosts, coarse values refined in
-        // space and time (#1577)
+        // ghost nodes of the total ion charge density and charge flux, both on the moment nodes:
+        // same-level copies and, on level ghosts, coarse values refined in space and time. The flux
+        // is then averaged to the E nodes on this level: Ohm reads the density and this average
+        // one node beyond the patch (#1577)
         virtual void fillIonMomentGhosts(IonsT& ions, level_t& level, double const fillTime) = 0;
 
         // same, on a level being created or regridded: its inter-level schedules are built only

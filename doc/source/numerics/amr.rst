@@ -228,6 +228,11 @@ coarsens:
 * the ion charge density and charge flux, which live on the grid nodes: each coarse node takes
   the value of the fine node on top of it. The ion current Ohm's law reads is then averaged from
   this flux (:doc:`hybrid_ohm`);
+* some ions: in the coarse cells near the border of the fine level, the coarse
+  ions are replaced by a sample of the fine ones, of the same mass. Coarse ions
+  that leave the fine level, or that are split into its
+  :term:`level ghost particles <level ghost particle>`, then come from the fine
+  solution too (see :doc:`/user_guide/amr`, and :ref:`dev-coarsening-ions` for the algorithm);
 * the magnetic field is not averaged. The coarse level redoes its Faraday
   update over the coarse step with the fine electric field, averaged in time
   over the fine sub-steps, where the fine level exists (this is called

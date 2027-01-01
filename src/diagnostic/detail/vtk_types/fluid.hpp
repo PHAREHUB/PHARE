@@ -319,7 +319,10 @@ void FluidDiagnosticWriter<H5Writer>::write(DiagnosticProperties& diagnostic)
 template<typename H5Writer>
 void FluidDiagnosticWriter<H5Writer>::HybridFluidComputer::operator()()
 {
-    // to implement
+    auto& modelView = writer->h5Writer_.modelView();
+    if (isDepositedBeforeRedraw(diagnostic))
+        modelView.onLevels([&](auto& lvl) { modelView.fillDensitiesAndFluxes(lvl); },
+                           writer->h5Writer_.minLevel, writer->h5Writer_.maxLevel);
 }
 
 
@@ -374,7 +377,7 @@ void FluidDiagnosticWriter<H5Writer>::compute(DiagnosticProperties& diagnostic)
     }
     else if constexpr (solver::is_hybrid_model_v<Model_t>)
     {
-        // to implement
+        HybridFluidComputer{this, diagnostic}();
     }
 }
 

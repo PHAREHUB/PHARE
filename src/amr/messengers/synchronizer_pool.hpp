@@ -15,11 +15,12 @@ class SynchronizerPool
 public:
     template<typename Descriptor>
     void add(Descriptor const& descriptor,
-             std::shared_ptr<SAMRAI::hier::CoarsenOperator> const& coarsenOp, std::string key)
+             std::shared_ptr<SAMRAI::hier::CoarsenOperator> const& coarsenOp, std::string key,
+             std::shared_ptr<SAMRAI::xfer::VariableFillPattern> const& fillPattern = nullptr)
     {
         // check if key is in synchronizers_
         auto const [it, success] = synchronizers_.insert(
-            {key, Synchronizer<ResourcesManager>(descriptor, rm_, coarsenOp)});
+            {key, Synchronizer<ResourcesManager>(descriptor, rm_, coarsenOp, fillPattern)});
         if (!success)
             throw std::runtime_error(key + " is already registered");
     }
@@ -48,6 +49,15 @@ public:
         {
             synchronizer.sync(levelNumber);
         }
+    }
+
+
+
+    void syncTransient(std::shared_ptr<SAMRAI::hier::PatchLevel> const& coarse,
+                       std::shared_ptr<SAMRAI::hier::PatchLevel> const& fine)
+    {
+        for (auto& [_, synchronizer] : synchronizers_)
+            synchronizer.syncTransient(coarse, fine);
     }
 
     SynchronizerPool(std::shared_ptr<ResourcesManager> const& rm)
