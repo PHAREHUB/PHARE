@@ -166,6 +166,10 @@ class MHDSharedFacesTest(SimulatorTest):
                         )
                         for pd, offset in zip((pd0, pd1), offsets)
                     ]
+                    # assert_array_equal takes two NaN as equal
+                    self.assertTrue(
+                        np.isfinite(values).all(), f"level {ilvl} at t={time} on {box}"
+                    )
                     np.testing.assert_array_equal(
                         *values, err_msg=f"level {ilvl} at t={time} on {box}"
                     )

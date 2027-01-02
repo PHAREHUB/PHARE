@@ -8,7 +8,7 @@
 #include "core/data/grid/gridlayoutimplyee.hpp"
 
 #include "amr/data/field/refine/field_refine_operator.hpp"
-#include "amr/data/field/refine/coarse_cell_round_out.hpp"
+#include "amr/data/field/refine/whole_coarse_cells.hpp"
 #include "amr/data/field/refine/composite_field_refiner.hpp"
 #include "amr/data/field/refine/magnetic_composite_refiner.hpp"
 #include "amr/data/field/refine/magnetic_refine_patch_strategy.hpp"
@@ -276,7 +276,7 @@ TEST(magneticCompositeRefiner2D, sharedFaceTangentialChildrenAreDivBNeutral)
 }
 
 
-// ----- the whole-coarse-cell round-out -----------------------------------------------------------
+// ----- rounding to whole coarse cells -----------------------------------------------------------
 
 TEST(coarseCellRoundOut, parityHelpersAreFloorBasedOnNegativeIndices)
 {
@@ -288,17 +288,12 @@ TEST(coarseCellRoundOut, parityHelpersAreFloorBasedOnNegativeIndices)
     EXPECT_FALSE(isOddIndex(0));
     EXPECT_TRUE(isOddIndex(1));
 
-    EXPECT_EQ(roundDownToEven(-3), -4);
-    EXPECT_EQ(roundDownToEven(-2), -2);
-    EXPECT_EQ(roundDownToEven(-1), -2);
-    EXPECT_EQ(roundDownToEven(0), 0);
-    EXPECT_EQ(roundDownToEven(1), 0);
 
-    EXPECT_EQ(roundUpToOddIndex(-4), -3);
-    EXPECT_EQ(roundUpToOddIndex(-3), -3);
-    EXPECT_EQ(roundUpToOddIndex(-2), -1);
-    EXPECT_EQ(roundUpToOddIndex(-1), -1);
-    EXPECT_EQ(roundUpToOddIndex(0), 1);
+    EXPECT_EQ(roundDownToOddIndex(-4), -5);
+    EXPECT_EQ(roundDownToOddIndex(-3), -3);
+    EXPECT_EQ(roundDownToOddIndex(-2), -3);
+    EXPECT_EQ(roundDownToOddIndex(-1), -1);
+    EXPECT_EQ(roundDownToOddIndex(0), -1);
 
     EXPECT_EQ(roundUpToEvenIndex(-3), -2);
     EXPECT_EQ(roundUpToEvenIndex(-2), -2);
@@ -308,28 +303,19 @@ TEST(coarseCellRoundOut, parityHelpersAreFloorBasedOnNegativeIndices)
 }
 
 
-TEST(coarseCellRoundOut, cellAndFieldBoxesAgreeOnWholeCoarseCells)
+TEST(coarseCellRoundOut, roundingInKeepsOnlyWholeCoarseCells)
 {
-    // one cell row, the lower half of coarse row 32
-    auto const fill    = boxOf<2>({-2, 64}, {81, 64});
-    auto const rounded = roundCellBoxOutToCoarseCells<2>(fill);
-    EXPECT_TRUE(boxesEqual(rounded, boxOf<2>({-2, 64}, {81, 65})));
+    // negative, odd lower edges and an even upper edge (the shape a coarse-interpolation temporary
+    // takes)
+    EXPECT_TRUE(boxesEqual(roundCellBoxInToCoarseCells<2>(boxOf<2>({-1, 47}, {80, 63})),
+                           boxOf<2>({0, 48}, {79, 63})));
 
-    // negative, odd on both lower edges (the shape a coarse-interpolation temporary takes)
-    EXPECT_TRUE(boxesEqual(roundCellBoxOutToCoarseCells<2>(boxOf<2>({-1, 47}, {80, 63})),
-                           boxOf<2>({-2, 46}, {81, 63})));
+    // already whole coarse cells: unchanged
+    EXPECT_TRUE(boxesEqual(roundCellBoxInToCoarseCells<2>(boxOf<2>({-2, 64}, {81, 65})),
+                           boxOf<2>({-2, 64}, {81, 65})));
 
-    // a field box rounds to the field box of the rounded cell box: dual rows 2I..2J+1, primal
-    // nodes 2I..2J+2
-    std::array<QtyCentering, 2> bxCentering{QtyCentering::primal, QtyCentering::dual}; // Bx
-    EXPECT_TRUE(
-        boxesEqual(roundFieldBoxOutToCoarseCells<2>(boxOf<2>({-2, 64}, {82, 64}), bxCentering),
-                   boxOf<2>({-2, 64}, {82, 65})));
-
-    std::array<QtyCentering, 2> byCentering{QtyCentering::dual, QtyCentering::primal}; // By
-    EXPECT_TRUE(
-        boxesEqual(roundFieldBoxOutToCoarseCells<2>(boxOf<2>({-2, 64}, {81, 65}), byCentering),
-                   boxOf<2>({-2, 64}, {81, 66})));
+    // one cell row holds no whole coarse cell
+    EXPECT_TRUE(roundCellBoxInToCoarseCells<2>(boxOf<2>({-2, 64}, {81, 64})).empty());
 }
 
 
@@ -340,16 +326,16 @@ TEST(coarseCellRoundOut, wholeCoarseCellsMeansLowerEvenAndUpperOdd)
     EXPECT_FALSE(isWholeCoarseCells<2>(boxOf<2>({-3, 64}, {81, 65}))); // lower x odd
     EXPECT_FALSE(isWholeCoarseCells<2>(boxOf<2>({-2, 64}, {80, 65}))); // upper x even
     EXPECT_FALSE(isWholeCoarseCells<2>(boxOf<2>({-2, 64}, {81, 64}))); // upper y even
-    // a rounded-out box always satisfies it, negative indices included
-    EXPECT_TRUE(isWholeCoarseCells<2>(roundCellBoxOutToCoarseCells<2>(boxOf<2>({-3, -1}, {4, 6}))));
+    // a rounded box always satisfies it, negative indices included
+    EXPECT_TRUE(isWholeCoarseCells<2>(roundCellBoxInToCoarseCells<2>(boxOf<2>({-3, -1}, {4, 6}))));
 }
 
 
 // ----- magnetic prolongation over a misaligned fill box ------------------------------------------
 //
-// The regression these two guard: SAMRAI fill boxes are not unions of whole coarse cells, so a
-// magnetic postprocess reaching one coarse cell reads shared faces outside the box that were never
-// written — NaN B on the fine level, then NaN E, then a particle out of its patch.
+// SAMRAI fill boxes are not unions of whole coarse cells. A touch-up reaching outside the fill box
+// reads faces that were never written: NaN B on the fine level, then NaN E, then a particle out of
+// its patch.
 
 namespace
 {
@@ -416,9 +402,9 @@ std::array<Grid2D, 3> nanBFields(GridYee2D const& layout)
 } // namespace
 
 
-// A 1-cell-thick fill strip whose lower x is odd and whose single cell row is odd: every edge cuts
-// a coarse cell in half. Round-out (gather side and postprocess side) must make every reconstructed
-// interior face exist, be finite, and be div-free.
+// A fill box that cuts a coarse cell in half on three of its edges. The prolongation must write
+// every face of the whole coarse cells inside it, from faces of the fill box only, and make them
+// div-free.
 TEST(magneticProlongation2D, misalignedFillBoxReconstructsFiniteDivBFreeInteriorFaces)
 {
     auto const finePatch   = boxOf<2>({0, 0}, {15, 15});
@@ -427,8 +413,8 @@ TEST(magneticProlongation2D, misalignedFillBoxReconstructsFiniteDivBFreeInterior
     auto const fineLayout   = layoutOf(finePatch, 0.1);
     auto const coarseLayout = layoutOf(coarsePatch, 0.2);
 
-    // deliberately misaligned: lower x odd, upper x even, one cell row at odd y
-    auto const fill = boxOf<2>({1, 3}, {12, 3});
+    // deliberately misaligned: lower x odd, upper x even, lower y odd
+    auto const fill = boxOf<2>({1, 3}, {12, 7});
 
     auto fields = nanBFields(fineLayout);
 
@@ -455,9 +441,9 @@ TEST(magneticProlongation2D, misalignedFillBoxReconstructsFiniteDivBFreeInterior
     }
 
     // ---- reconstruct the interior faces, exactly as postprocessRefine does
-    auto const region = MagStrategy2D::reconstructionRegion(
-        fill, samrai_box_from(grow(fineLayout.AMRBox(), fieldGhosts)));
-    EXPECT_TRUE(boxesEqual(region, boxOf<2>({0, 2}, {13, 3}))); // rounded out, no clip needed
+    auto const whole  = boxOf<2>({2, 4}, {11, 7});
+    auto const region = MagStrategy2D::reconstructionRegion(fill, whole);
+    EXPECT_TRUE(boxesEqual(region, whole));
 
     MagStrategy2D::DivScratch scratch;
     MagStrategy2D::touchUpInteriorFaces(fields, fineLayout, region, scratch);
@@ -507,33 +493,34 @@ TEST(magneticProlongation2D, misalignedFillBoxReconstructsFiniteDivBFreeInterior
 
 
 // The box of a coarse-interpolation temporary is coarsen(unfilled), so its parity is arbitrary and
-// its allocation can cut coarse cells in half. There is no well-posed reconstruction for such a
-// cell, some of its inputs are faces outside the allocation, so the region leaves it out. What is
-// left still covers the temporary and the coarse cells around it that a prolongation reads.
-TEST(magneticProlongation2D, coarseCellsCutByTheAllocationAreLeftOut)
+// the edge of its fill box can cut coarse cells in half. They are left out if they are not read.
+TEST(magneticProlongation2D, coarseCellsCutByTheFillBoxAreLeftOut)
 {
-    // lower x odd and upper x even: with an even ghost width, both x edges of the allocation cut
-    // a coarse cell
-    auto const box        = boxOf<2>({-1, 0}, {14, 15});
-    auto const fineLayout = layoutOf(box, 0.1);
-    auto const ghostBox   = samrai_box_from(grow(fineLayout.AMRBox(), fieldGhosts));
-    ASSERT_FALSE(isWholeCoarseCells<2>(ghostBox));
+    // lower x odd and upper x even: with a ring of two cells, both x edges cut a coarse cell
+    auto const temporary = phare_box_from<2>(boxOf<2>({-1, 0}, {14, 15}));
+    auto const fill      = samrai_box_from(grow(temporary, 2));
+    auto const read      = samrai_box_from(grow(temporary, 1));
+    ASSERT_FALSE(isWholeCoarseCells<2>(fill));
 
-    auto const region = MagStrategy2D::reconstructionRegion(ghostBox, ghostBox);
+    auto const region = MagStrategy2D::reconstructionRegion(fill, read);
     EXPECT_TRUE(isWholeCoarseCells<2>(region));
-    EXPECT_TRUE(boxesEqual(region, boxOf<2>({ghostBox.lower(0) + 1, ghostBox.lower(1)},
-                                            {ghostBox.upper(0) - 1, ghostBox.upper(1)})));
+    EXPECT_TRUE(boxesEqual(region, boxOf<2>({-2, -2}, {15, 17})));
 
-    auto const readByTheFill = samrai_box_from(
-        grow(fineLayout.AMRBox(),
-             PHARE::amr::detail::CompositeFill<GridYee2D, Grid2D, 2>::coarseStencilWidth()));
-    EXPECT_TRUE(region.contains(readByTheFill));
+    // a strip of the outer ring holds no whole coarse cell, and nothing reads it
+    EXPECT_TRUE(MagStrategy2D::reconstructionRegion(boxOf<2>({-3, 0}, {-3, 15}), read).empty());
+}
 
-    // an aligned allocation is kept whole
-    auto const alignedLayout = layoutOf(boxOf<2>({0, 0}, {15, 15}), 0.1);
-    auto const alignedGhosts = samrai_box_from(grow(alignedLayout.AMRBox(), fieldGhosts));
-    EXPECT_TRUE(boxesEqual(MagStrategy2D::reconstructionRegion(alignedGhosts, alignedGhosts),
-                           alignedGhosts));
+
+TEST(magneticProlongation2D, cuttingACoarseCellThatIsReadThrows)
+{
+    auto const fill = boxOf<2>({-3, -2}, {16, 17});
+
+    // the ring is read too: the cells its x edges cut are missing
+    EXPECT_THROW(MagStrategy2D::reconstructionRegion(fill, fill), std::runtime_error);
+
+    // whole coarse cells lose nothing
+    auto const aligned = boxOf<2>({-2, -2}, {17, 17});
+    EXPECT_TRUE(boxesEqual(MagStrategy2D::reconstructionRegion(aligned, aligned), aligned));
 }
 
 

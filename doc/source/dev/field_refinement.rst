@@ -306,18 +306,17 @@ refiners, one touch-up).
 The tricks
 ----------
 
-Fill boxes are rounded out to whole coarse cells
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Coarse cells cut by a fill box are never read
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-**Problem.** Stage 2 needs all faces of a coarse cell; SAMRAI fill boxes can
-cut one in half.
+**Problem.** Stage 2 needs all faces of a coarse cell. SAMRAI fills the ghosts that reach past
+the next coarser level through a temporary, whose edge can cut a coarse cell in half.
 
-**Fix.** Stage 1 widens its region to whole coarse cells for each
-component's normal direction (``gatherRegion_``,
-:src:`src/amr/data/field/refine/magnetic_composite_refiner.hpp#L78-L93`).
-Stage 2 rounds out, clips, and throws if a coarse cell is only partly covered
-(``reconstructionRegion``,
-:src:`src/amr/data/field/refine/magnetic_refine_patch_strategy.hpp#L165-L198`).
+**Fix.** The B refiner declares one coarse cell more than stage 1 reads
+(``MagneticCompositeRefiner::coarseStencilWidth``,
+:src:`src/amr/data/field/refine/magnetic_composite_refiner.hpp`), so the cut cell lies beyond what
+is read. Stage 2 leaves it out, and throws if a cut cell would be read (``reconstructionRegion``,
+:src:`src/amr/data/field/refine/magnetic_refine_patch_strategy.hpp`).
 
 The order is a run-time choice
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -1,7 +1,8 @@
 #ifndef PHARE_AMR_MAGNETIC_REFINE_PATCH_STRATEGY_HPP
 #define PHARE_AMR_MAGNETIC_REFINE_PATCH_STRATEGY_HPP
 
-#include "amr/data/field/refine/coarse_cell_round_out.hpp"
+#include "amr/data/field/refine/whole_coarse_cells.hpp"
+#include "amr/data/field/refine/composite_field_refiner.hpp"
 #include "amr/data/field/refine/field_refine_patch_strategy.hpp"
 #include "amr/data/tensorfield/tensor_field_data_traits.hpp"
 #include "amr/resources_manager/amr_utils.hpp"
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <vector>
 
 namespace PHARE::amr
@@ -161,30 +163,34 @@ public:
     }
 
     /**
-     * @brief The region the touch-up over fill box `fine_box` must run over: `fine_box` rounded
-     * out to whole coarse cells, without the coarse cells the allocation cuts in half.
+     * @brief The region the touch-up over fill box `fine_box` runs over: the whole coarse cells
+     * inside it.
      *
-     * The touch-up reaches exactly one coarse cell, so it is self-consistent only over a union of
-     * whole coarse cells (coarse_cell_round_out.hpp). SAMRAI fill boxes are not: the edge of a
-     * recursive schedule's coarse-interpolation temporary can cut a coarse cell in half.
-     *
-     * Only such a temporary can have an allocation that cuts coarse cells: the patches of a refined
-     * level are made of whole coarse cells, and ghost widths are even (ghost_width_calculator.hpp).
-     * The cells left out are then in its outermost ghost layer, which no prolongation reads
-     * (MagneticCompositeRefiner::coarseStencilWidth).
+     * The touch-up of a coarse cell reads all the fine faces of that cell, so it needs the cell to
+     * be wholly filled (whole_coarse_cells.hpp). The edge of a coarse-interpolation temporary can
+     * cut a coarse cell in half. Such a cell is left out, which is only valid if nothing reads it:
+     * `read_box` is what will be read of the patch, and losing a part of it throws.
      */
     static SAMRAI::hier::Box reconstructionRegion(SAMRAI::hier::Box const& fine_box,
-                                                  SAMRAI::hier::Box const& ghost_box)
+                                                  SAMRAI::hier::Box const& read_box)
     {
-        return roundCellBoxOutToCoarseCells<dimension>(fine_box)
-               * roundCellBoxInToCoarseCells<dimension>(ghost_box);
+        auto const region = roundCellBoxInToCoarseCells<dimension>(fine_box);
+
+        SAMRAI::hier::BoxContainer lost;
+        if (auto const read = fine_box * read_box; !read.empty())
+            lost.pushBack(read);
+        if (!region.empty())
+            lost.removeIntersections(region);
+
+        if (!lost.empty())
+            throw std::runtime_error("magnetic prolongation: fill box " + to_str(fine_box)
+                                     + " cuts in half a coarse cell that is read, in "
+                                     + to_str(read_box));
+
+        return region;
     }
 
 
-
-
-    // Run over the whole-coarse-cell-rounded region so every subzoneDiv_ read lands on a fine
-    // face the stage-1 refinement actually wrote.
     void postprocessRefine(SAMRAI::hier::Patch& fine, SAMRAI::hier::Patch const& coarse,
                            SAMRAI::hier::Box const& fine_box,
                            SAMRAI::hier::IntVector const& ratio) override
@@ -194,16 +200,16 @@ public:
         auto& fields = VecFieldDataT::getFields(fine, data_id_);
 
         auto const layout = PHARE::amr::layoutFromPatch<gridlayout_type>(fine);
-        auto const region
-            = reconstructionRegion(fine_box, fine.getPatchData(data_id_)->getGhostBox());
+        auto const region = reconstructionRegion(fine_box, readBox_(fine));
 
-        touchUpInteriorFaces(fields, layout, region, scratch_);
+        if (!region.empty())
+            touchUpInteriorFaces(fields, layout, region, scratch_);
     }
 
 
     /**
      * @brief Add the divergence-equalizing correction over `region`, which must already be
-     * whole-coarse-cell rounded (reconstructionRegion): every read here lands on a fine face of
+     * made of whole coarse cells (reconstructionRegion): every read here lands on a fine face of
      * the coarse cell being corrected, and those exist only if the cell is wholly inside.
      */
     static void touchUpInteriorFaces(auto& fields, gridlayout_type const& layout,
@@ -282,6 +288,21 @@ public:
 
 
 private:
+    // What is read of a patch once refined: all of it on a level of the hierarchy, and only what
+    // the fill of the finer patch reads on a coarse-interpolation temporary.
+    static SAMRAI::hier::Box readBox_(SAMRAI::hier::Patch const& patch)
+    {
+        using Fill = detail::CompositeFill<gridlayout_type, typename VecFieldDataT::grid_type,
+                                           static_cast<std::size_t>(FieldRefinementOrder::Linear)>;
+
+        int const width = patch.inHierarchy()
+                              ? static_cast<int>(gridlayout_type::options.field_ghost_width)
+                              : Fill::coarseStencilWidth();
+
+        return SAMRAI::hier::Box::grow(patch.getBox(),
+                                       SAMRAI::hier::IntVector{patch.getDim(), width});
+    }
+
     // the directions other than `normal`, in increasing order
     template<std::size_t normal>
     static constexpr auto transverseDirections_()
