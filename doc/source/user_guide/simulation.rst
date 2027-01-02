@@ -166,10 +166,11 @@ settings.
 
 .. note::
 
-   With ``domain_size`` and ``dl``, the number of cells is
-   ``int(domain_size / dl)`` and ``dl`` is then adjusted so the box has
+   With ``domain_size`` and ``dl``, the number of cells is the whole part of
+   ``domain_size / dl`` and ``dl`` is then adjusted so the box has
    exactly the size you asked: ``domain_size=10.1, dl=0.2`` gives 50 cells of
-   size 0.202.
+   size 0.202. Floating-point rounding is ignored: ``domain_size=2.3, dl=0.1`` gives 23
+   cells, although ``2.3 / 0.1`` is 22.999999999999996 in the computer.
 
 
 Options

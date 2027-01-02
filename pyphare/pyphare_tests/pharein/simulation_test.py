@@ -4,6 +4,7 @@ from unittest import mock
 import numpy as np
 
 from pyphare.core import phare_utilities
+from pyphare.core.box import Box
 from pyphare.pharein import global_vars, simulation, tagging
 from pyphare.pharein.initialize import general, hybrid, mhd
 from pyphare.pharein.mhd_model import MHDModel
@@ -42,6 +43,56 @@ class TestSimulation(unittest.TestCase):
                 self.assertEqual(j.dl[d], domain_size[d] / float(cells[d]))
 
             global_vars.sim = None
+
+    def test_domain_size_and_dl_lose_no_cell_to_rounding(self):
+        for domain_size, dl, cells in (
+            (2.3, 0.1, 23),  # 22.999999999999996
+            (1.1, 0.1, 11),  # 11.0
+            (10.1, 0.2, 50),  # 50.5: not whole, the part of a cell is dropped
+            (2.2999, 0.1, 22),
+        ):
+            with self.subTest(domain_size=domain_size, dl=dl):
+                mesh_size, nbr_cells = simulation.check_domain(
+                    domain_size=domain_size, dl=dl
+                )
+                self.assertEqual([cells], nbr_cells)
+                self.assertEqual([domain_size / cells], mesh_size)
+
+    def boxes_simulation(self, refinement_boxes):
+        global_vars.sim = None
+        return simulation.Simulation(
+            time_step_nbr=1,
+            final_time=1.0,
+            cells=40,
+            dl=0.1,
+            refinement_boxes=refinement_boxes,
+        )
+
+    def test_refinement_boxes_accepted_forms(self):
+        for boxes in (
+            {"B0": [(10,), (20,)]},
+            {"B0": ([10], [20])},
+            {"B0": Box(10, 20)},
+            [Box(10, 20)],
+        ):
+            for level_key in ("L0", 0):
+                with self.subTest(boxes=boxes, level_key=level_key):
+                    sim = self.boxes_simulation({level_key: boxes})
+                    self.assertEqual({"L0": [Box(10, 20)]}, sim.refinement_boxes)
+                    self.assertEqual(2, sim.max_nbr_levels)
+
+    def test_refinement_boxes_unknown_form_raises(self):
+        for boxes in (
+            [(10,), (20,)],
+            Box(10, 20),
+            {"B0": Box(5, 9), "B1": [(10,), (20,)]},
+            {},
+        ):
+            with (
+                self.subTest(boxes=boxes),
+                self.assertRaisesRegex(ValueError, "accepted forms"),
+            ):
+                self.boxes_simulation({"L0": boxes})
 
     def test_boundaries_default_periodic(self):
         j = simulation.Simulation(

@@ -69,6 +69,16 @@ def re_numpify_simulation(sim):
     return sim
 
 
+def whole_cells(domain_size, mesh_size):
+    """
+    number of whole cells in domain_size. A ratio which is whole but for rounding is that whole
+    number: 2.3 / 0.1 is 22.999999999999996 and means 23 cells. The tolerance, 1e-12 of the ratio,
+    is thousands of roundings (1e-16 each), and far below any part of a cell meant by the user
+    """
+    ratio = domain_size / float(mesh_size)
+    return int(phare_utilities.snap_to(ratio, np.rint(ratio)))
+
+
 def check_domain(**kwargs):
     """
     check parameters relative to the domain and raise exceptions if they are not valid
@@ -96,7 +106,7 @@ def check_domain(**kwargs):
         dl = phare_utilities.listify(kwargs["dl"])
 
         cells = [
-            int(dom_size / float(mesh_size))
+            whole_cells(dom_size, mesh_size)
             for dom_size, mesh_size in zip(domain_size, dl)
         ]
 
@@ -271,12 +281,12 @@ def as_list_per_level(refinement_boxes):
         else:
             level_key = "L" + str(level_key)
 
+        list_per_level[level_key] = []
+
         if isinstance(boxes, list) and all(isinstance(box, Box) for box in boxes):
             list_per_level[level_key] = boxes
 
         elif isinstance(boxes, dict):
-            list_per_level[level_key] = []
-
             if all(isinstance(val, Box) for key, val in boxes.items()):
                 for box in boxes.values():
                     list_per_level[level_key] += [box]
@@ -285,6 +295,13 @@ def as_list_per_level(refinement_boxes):
                 for box_coords in boxes.values():
                     box_coords = [list(box_coord) for box_coord in box_coords]
                     list_per_level[level_key] += [Box(box_coords[0], box_coords[1])]
+
+        if not list_per_level[level_key]:
+            raise ValueError(
+                f"Error: refinement_boxes of {level_key} are empty or in an unknown form: {boxes},"
+                " accepted forms (here in 1D):"
+                " {'B0': [(10,), (19,)]}, {'B0': Box(10, 19)}, [Box(10, 19)]"
+            )
 
     return list_per_level
 
@@ -316,9 +333,6 @@ def check_refinement_boxes(ndim, **kwargs):
         boxes_per_level[refined_level_number] = [
             boxm.refine(box, refinement_ratio) for box in boxes
         ]
-
-        if len(boxes) == 0:
-            raise ValueError("Error - missing refinement boxes")
 
         for box_idx, ref_box in enumerate(boxes):
             for cmp_box in boxes[box_idx + 1 :]:
