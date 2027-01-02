@@ -581,6 +581,21 @@ def check_optional_keywords(**kwargs):
     return extra
 
 
+def check_resistivities_are_not_ignored(**kwargs):
+    """A run without hybrid model reads 'eta' and 'nu', not the options of the hybrid Ohm's law"""
+    model_options = phare_utilities.listify(kwargs.get("model_options", "HybridModel"))
+    if "HybridModel" in model_options:
+        return
+
+    mhd_name_of = {"resistivity": "eta", "hyper_resistivity": "nu"}
+    for hybrid_option, mhd_option in mhd_name_of.items():
+        if kwargs.get(hybrid_option, 0.0) != 0.0:
+            raise ValueError(
+                f"Error: '{hybrid_option}' is an option of the hybrid model, "
+                f"an MHD run takes '{mhd_option}'"
+            )
+
+
 def check_resistivity(**kwargs):
     resistivity = kwargs.get("resistivity", 0.0)
     if resistivity < 0.0:
@@ -809,6 +824,8 @@ def checker(func):
             kwargs["refinement_boxes"] = None
             kwargs["tagging_threshold"] = kwargs.get("tagging_threshold", 0.1)
 
+        # before the defaults are filled in: the one of hyper_resistivity is not zero
+        check_resistivities_are_not_ignored(**kwargs)
         kwargs["resistivity"] = check_resistivity(**kwargs)
 
         nu, hyper_mode = check_hyper_resistivity(**kwargs)
@@ -1131,8 +1148,10 @@ class Simulation:
           ``model_options``) particle b-spline order; omit it for a run with no hybrid
           model, where it has no meaning
         * **particle_pusher** (``str``), algo to push particles (default = "modifiedBoris")
-        * **resistivity** (``float``), default=0.0, Hybrid Ohm's law resistivity value
-        * **hyper_resistivity** (``float``), default=0.0001, Hybrid Ohm's law hyper-resistivity value
+        * **resistivity** (``float``), default=0.0, Hybrid Ohm's law resistivity value.
+          Not zero in a run without hybrid model: error, MHD takes ``eta``
+        * **hyper_resistivity** (``float``), default=0.0001, Hybrid Ohm's law hyper-resistivity value.
+          Not zero in a run without hybrid model: error, MHD takes ``nu``
         * **hyper_mode** (``str``), {"constant" (default), "spatial"}, "constant" uses `hyper_resistivity`
           as is; "spatial" scales it locally by ``(|B|/(n + 0.1) + 1) / 4**level``
 

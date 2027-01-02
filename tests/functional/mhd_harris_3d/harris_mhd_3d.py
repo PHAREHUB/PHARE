@@ -37,9 +37,7 @@ def config():
         max_nbr_levels=1,
         nesting_buffer=1,
         # tagging_threshold=0.5,
-        # hyper_resistivity=0.008,
         hyper_mode="spatial",
-        resistivity=0.001,
         diag_options={
             "format": "pharevtkhdf",
             "options": {"dir": diag_dir, "mode": "overwrite"},

@@ -224,8 +224,8 @@ More on the scheme options
   name) and are **case-sensitive**: write them exactly as in the list above.
   ``mhd_timestepper`` accepts any letter case.
 * In an MHD run the hyper-resistivity is ``nu`` and the resistivity ``eta``. The
-  hybrid options ``resistivity`` and ``hyper_resistivity`` are accepted in an
-  MHD run and have no effect.
+  hybrid options ``resistivity`` and ``hyper_resistivity`` stop the script of an
+  MHD run, unless they are zero.
 * ``max_mhd_level`` is meant for a future run mixing MHD and hybrid
   :term:`levels <level>`, which does not work yet: leave it at its default.
 * Which combinations of ``reconstruction``, ``limiter``, ``riemann`` and
@@ -307,7 +307,11 @@ Common mistakes
   1D ``Linear``/``VanLeer``/``Rusanov``), or set ``nu=0``.
 
 * ``resistivity`` **or** ``hyper_resistivity`` **in an MHD run.** Both are hybrid
-  options: an MHD run accepts them and ignores them. Use ``eta`` and ``nu``.
+  options. Use ``eta`` and ``nu``:
+
+  .. code-block:: text
+
+     ValueError: Error: 'resistivity' is an option of the hybrid model, an MHD run takes 'eta'
 
 * **No time stepper**:
 
