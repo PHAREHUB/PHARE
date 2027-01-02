@@ -201,7 +201,9 @@ All keys go in the ``restart_options`` dictionary of
      - none: normal start
    * - ``keep_last``
      - Keep only the ``N`` most recent restart folders in ``dir``; older ones
-       are deleted as new ones are written.
+       are deleted as new ones are written. Folders later than the present time
+       of the run, left by another run, are ignored until the run passes their
+       time; PHARE warns about them.
      - none: keep all
 
 .. tip::
