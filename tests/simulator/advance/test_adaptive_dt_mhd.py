@@ -125,6 +125,48 @@ class AdaptiveDtMHDTest(AdaptiveDtMHDTestBase):
                     [expected] * time_step_nbr,
                 )
 
+    def test_level0_step_is_shortened_when_it_spares_fine_substeps(self):
+        """
+        The stable dt of level 1 is 0.48 times the one of level 0, too short for 2 steps: SAMRAI
+        gives it 4, since a level that can be refined takes an even number, and level 2 takes 3
+        in each. With a level-0 step 5 % shorter, level 1 takes 2 steps and level 2 takes 4 in each.
+        """
+        cfl = 0.5
+        density, pressure, bx = 1.0, 1.0, 0.1  # bx: the one of box_sim
+        level0_stable_dt = uniform_stable_dt(
+            cfl, 5.0 / 3.0, density, (0, 0, 0), (bx, 0, 0), pressure, (DL, DL)
+        )
+        # diffusive limit of level 1: dt = cfl / (2 eta (1/dx^2 + 1/dy^2))
+        level1_dl = DL / 2
+        level1_stable_dt = 0.48 * level0_stable_dt
+        eta = cfl * level1_dl**2 / (4 * level1_stable_dt)
+
+        final_time = 5 * level0_stable_dt
+        diag_dir = "phare_outputs/adaptive_dt_mhd/shortened_level0_step"
+        self.register_diag_dir_for_cleanup(diag_dir)
+        ph.global_vars.sim = None
+        sim = box_sim(
+            3,
+            diag_dir,
+            lambda x, y: density + 0.0 * x,
+            lambda x, y: pressure + 0.0 * x,
+            time_step={"mode": "adaptive", "cfl_wave": cfl},
+            final_time=final_time,
+            eta=eta,
+            extra_diag_options={"fine_dump_lvl_max": 10},
+        )
+        # in the first step, the first substep of each level is not set by its stable dt;
+        # the last one is cut to the final time
+        settled_steps = run_steps(sim, final_time)[1:-1]
+
+        self.assertGreater(len(settled_steps), 2)
+        self.assertEqual(
+            finest_substeps(diag_dir, settled_steps), [8] * len(settled_steps)
+        )
+        for start, end in settled_steps:
+            self.assertGreater(end - start, 0.94 * level0_stable_dt)
+            self.assertLessEqual(end - start, 2 * level1_stable_dt)
+
     def test_level_created_by_regridding(self):
         lx = CELLS * DL
 

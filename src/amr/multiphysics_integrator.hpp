@@ -13,6 +13,7 @@
 #include "amr/solvers/solver.hpp"
 #include "amr/tagging/tagger.hpp"
 #include "amr/tagging/tag_filter.hpp"
+#include "amr/utilities/cheapest_coarse_step.hpp"
 
 #include "core/logger.hpp"
 #include "core/utilities/scratch.hpp"
@@ -594,6 +595,20 @@ namespace solver
             return levelDts_.at(0) = levelStableDt_(0, *hierarchy.getPatchLevel(0), time);
         }
 
+        /// the next step of level 0: its stable dt, or a shorter one that spares the finer levels
+        /// more cell updates than it costs. Refreshes levelDts_ of every level (collective).
+        double nextCoarseStep(AMR_Types::hierarchy_t& hierarchy, double const time)
+        {
+            std::vector<amr::SteppedLevel> levels;
+            for (int iLevel = 0; iLevel < hierarchy.getNumberOfLevels(); ++iLevel)
+            {
+                levelDts_.at(iLevel)
+                    = levelStableDt_(iLevel, *hierarchy.getPatchLevel(iLevel), time);
+                levels.push_back(steppedLevel_(hierarchy, iLevel));
+            }
+            return amr::cheapestCoarseStep(levels);
+        }
+
         /**
          * @brief Return the level 0 stable dt at startup: the one getLevelDt computed while
          * SAMRAI built the hierarchy, or computeStableDt on restart, where getLevelDt is not
@@ -645,7 +660,7 @@ namespace solver
          * The returned value is the dt bound SAMRAI uses for the next substeps of the level:
          * - constant mode: levelDts_[L], the constant dt of the level.
          * - adaptive mode, level 0: the step just taken. The next level-0 step is set by the
-         *   simulator (computeStableDt), so this value only updates SAMRAI's bookkeeping.
+         *   simulator (nextCoarseStep), so this value only updates SAMRAI's bookkeeping.
          * - adaptive mode, level > 0: the min between the coarser level's substep and the stable
          *   dt of the level at newTime.
          *
@@ -928,6 +943,29 @@ namespace solver
                 }
             }
             return dt;
+        }
+
+
+        /// how SAMRAI will step the level, from its stable dt in levelDts_
+        amr::SteppedLevel steppedLevel_(AMR_Types::hierarchy_t const& hierarchy,
+                                        int const iLevel) const
+        {
+            // The stable dts move during the step: without this margin, a level whose steps just
+            // fit would end the coarse step with more of them. 1 % is a guess of that move, paid by
+            // a level-0 step about 1 % shorter. Level 0 needs no margin: its step is chosen.
+            double constexpr margin = 0.01;
+            // SAMRAI's regrid interval for a refinement ratio of 2
+            int constexpr stepsBetweenRegrids = 2;
+
+            auto const stableDt = levelDts_.at(iLevel);
+            auto const nbrCells
+                = static_cast<double>(hierarchy.getPatchLevel(iLevel)->getGlobalNumberOfCells());
+            if (iLevel == 0)
+                return {.stableDt = stableDt, .nbrCells = nbrCells};
+            return {.stableDt = (1. - margin) * stableDt,
+                    .nbrCells = nbrCells,
+                    .stepsMultipleOf
+                    = hierarchy.levelCanBeRefined(iLevel) ? stepsBetweenRegrids : 1};
         }
 
 
