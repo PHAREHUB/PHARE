@@ -85,6 +85,10 @@ The "no" blocks are accepted, but ``pharevtkhdf`` silently writes nothing for
 them. If you asked for
 particles and see no file, check ``diag_options["format"]``.
 
+A block that the model of the run never writes stops the script:
+``MHDDiagnostics`` in a hybrid run; ``FluidDiagnostics``, ``ParticleDiagnostics``
+and ``InfoDiagnostics`` in an MHD run.
+
 All blocks take the parameters documented on
 :class:`~pyphare.pharein.diagnostics.Diagnostics`: ``quantity`` (what to
 write) and ``write_timestamps`` and/or ``elapsed_timestamps`` (when to write;

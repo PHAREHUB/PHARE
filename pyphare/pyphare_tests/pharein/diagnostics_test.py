@@ -43,6 +43,41 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertEqual([0.0, 0.5, 1.0], list(diagnostics.write_timestamps))
         self.assertEqual([30, 60], list(diagnostics.elapsed_timestamps))
 
+    def simulation_with(self, *models):
+        ph.global_vars.sim = None
+        return ph.Simulation(
+            time_step=0.1,
+            final_time=1.0,
+            cells=40,
+            dl=0.3,
+            model_options=list(models),
+            reconstruction="Linear",
+            limiter="VanLeer",
+            riemann="Rusanov",
+            mhd_timestepper="TVDRK2",
+        )
+
+    def test_diagnostics_not_written_by_the_model_raise(self):
+        for model, diagnostics_class, quantity in (
+            ("MHDModel", ph.InfoDiagnostics, "particle_count"),
+            ("MHDModel", ph.FluidDiagnostics, "mass_density"),
+            ("HybridModel", ph.MHDDiagnostics, "rho"),
+        ):
+            self.simulation_with(model)
+            with (
+                self.subTest(diagnostics_class.__name__),
+                self.assertRaisesRegex(ValueError, f"not written .*{model} writes"),
+            ):
+                diagnostics_class(quantity=quantity, write_timestamps=[0.0])
+
+    def test_run_with_both_models_writes_the_diagnostics_of_each(self):
+        sim = self.simulation_with("HybridModel", "MHDModel")
+        ph.InfoDiagnostics(quantity="particle_count", write_timestamps=[0.0])
+        ph.FluidDiagnostics(quantity="mass_density", write_timestamps=[0.0])
+        ph.MHDDiagnostics(quantity="rho", write_timestamps=[0.0])
+        ph.MetaDiagnostics(quantity="tags", write_timestamps=[0.0])
+        self.assertEqual(4, len(sim.diagnostics))
+
 
 if __name__ == "__main__":
     unittest.main()

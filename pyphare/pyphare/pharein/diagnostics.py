@@ -154,6 +154,25 @@ def try_cpp_build_config():
         return {}
 
 
+# same lists as registerDiagnostics (src/diagnostic/diagnostic_manager.hpp), which skips any other
+# type without a message
+types_written_by = {
+    "HybridModel": ("fluid", "electromag", "particle", "meta", "info"),
+    "MHDModel": ("mhd", "meta", "electromag"),
+}
+
+
+def check_a_model_writes(diagnostics_type):
+    models = global_vars.sim.model_options
+    if not any(diagnostics_type in types_written_by[model] for model in models):
+        written = "; ".join(
+            f"{model} writes {', '.join(types_written_by[model])}" for model in models
+        )
+        raise ValueError(
+            f"Error: '{diagnostics_type}' diagnostics are not written in this run: {written}"
+        )
+
+
 class Diagnostics:
     """
     Base parameters shared by every diagnostics block below
@@ -183,6 +202,8 @@ class Diagnostics:
     def __init__(self, name, **kwargs):
         if global_vars.sim is None:
             raise RuntimeError("A simulation must be created before adding diagnostics")
+
+        check_a_model_writes(self.type)
 
         self.name = name
         self.path = kwargs["path"]
