@@ -1227,19 +1227,6 @@ class Simulation:
             return self.restart_options["restart_time"] is not None
         return False
 
-    def __getattr__(
-        self, name
-    ):  # stops pylint complaining about dynamic class attributes not existing
-        ...
-
-    # dill serialization uses __getattr__
-    #  but without these it causes errors
-    def __getstate__(self):
-        return vars(self)
-
-    def __setstate__(self, state):
-        vars(self).update(state)
-
     # ------------------------------------------------------------------------------
 
     def add_diagnostics(self, diag):

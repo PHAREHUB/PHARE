@@ -73,6 +73,15 @@ class TestSimulation(unittest.TestCase):
         )
         self.assertEqual(0.01, s.time_stepper.time_step)
 
+    def test_unknown_attribute_is_an_error(self):
+        # final_time is an option, but it is kept in the time stepper
+        s = simulation.Simulation(
+            time_step_nbr=1000, cells=80, domain_size=10, final_time=10
+        )
+        for name in ("no_such_option", "final_time"):
+            with self.subTest(name), self.assertRaisesRegex(AttributeError, name):
+                getattr(s, name)
+
     # ---- physical outer boundary conditions ----------------------------------
 
     def _mhd_kwargs(self, **overrides):
