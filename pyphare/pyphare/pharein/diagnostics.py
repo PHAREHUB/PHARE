@@ -64,16 +64,9 @@ def diagnostics_checker(func):
         if len(wrong_kwds) > 0:
             raise RuntimeError("Error: invalid arguments - " + " ".join(wrong_kwds))
 
-        try:
-            # just take mandatory arguments from the dict
-            # since if we arrived here we are sure they are there
+        kwargs["path"] = kwargs.get("path", "./")
 
-            kwargs["path"] = kwargs.get("path", "./")
-
-            return func(diagnostics_object, name, **kwargs)
-
-        except ValueError as msg:
-            print(msg)
+        return func(diagnostics_object, name, **kwargs)
 
     return wrapper
 
