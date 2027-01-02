@@ -13,7 +13,7 @@
 
 #include "amr/resources_manager/amr_utils.hpp"
 #include "amr/utilities/box/amr_box.hpp"
-#include "coarse_cell_round_out.hpp"
+#include "whole_coarse_cells.hpp"
 #include "field_refiner_kernel.hpp"
 
 #include <SAMRAI/hier/Box.h>
@@ -186,8 +186,8 @@ namespace detail
  * @brief Runtime field-refinement kernel: the composite fill over exactly the overlap SAMRAI hands
  * it.
  *
- * Every quantity but B refines this way. B needs its gather widened to whole coarse cells, which
- * is its own kernel (magnetic_composite_refiner.hpp).
+ * Every quantity but B refines this way. B declares a wider stencil to SAMRAI, which is its own
+ * kernel (magnetic_composite_refiner.hpp).
  */
 template<typename GridLayoutT, typename FieldT, std::size_t order>
 class CompositeFieldRefiner final : public IFieldRefineKernel<GridLayoutT, FieldT>

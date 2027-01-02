@@ -27,9 +27,8 @@ constexpr inline std::uint32_t roundUpToEven(std::uint32_t n)
  * - Particle-mesh interpolation: (interp_order + 1) / 2
  * - One extra layer for particles that may leave cells
  * - Rounded to even so the ghost box stays a whole-coarse-cell union (lower even / upper odd) at
- *   refinement ratio 2 — the invariant the magnetic touch-up's fill-box round-out clips
- *   against (see coarse_cell_round_out.hpp and
- *   MagneticRefinePatchStrategy::reconstructionRegion)
+ *   refinement ratio 2 — what the magnetic touch-up needs on a refined level (see
+ *   whole_coarse_cells.hpp and MagneticRefinePatchStrategy::reconstructionRegion)
  */
 template<std::uint32_t interp_order>
 constexpr std::uint32_t nbrGhostsFromInterpOrder()
@@ -51,9 +50,8 @@ constexpr std::uint32_t nbrGhostsFromInterpOrder()
  * Ghost cells are needed for:
  * - Reconstruction stencil width
  * - Rounded to even so the ghost box stays a whole-coarse-cell union (lower even / upper odd) at
- *   refinement ratio 2 — the invariant the magnetic touch-up's fill-box round-out clips
- *   against (see coarse_cell_round_out.hpp and
- *   MagneticRefinePatchStrategy::reconstructionRegion)
+ *   refinement ratio 2 — what the magnetic touch-up needs on a refined level (see
+ *   whole_coarse_cells.hpp and MagneticRefinePatchStrategy::reconstructionRegion)
  *
  * There is no layer for J: ampere computes it on the ghost box shrinked by one, and only the
  * non-ideal electric field reads it, on the domain edges: resistivity at the edge, Hall and the

@@ -278,12 +278,12 @@ At a **regrid**, the new level is made by copying B from the old fine level wher
 two overlap and refining it from the coarse level elsewhere; the refinement only writes
 the faces that are still empty
 (:src:`src/amr/data/field/refine/composite_field_refiner.hpp#L173-L179`). The copied
-regions are made of whole coarse cells (fine boxes are, with ratio 2), and, in the
-temporary data that SAMRAI builds for the interpolation, the B copies are rounded out to
-whole coarse cells so that neighbouring pieces agree on shared faces
-(:src:`src/amr/data/field/refine/coarse_cell_round_out.hpp#L108-L125`). A refinement that
-would cut a coarse cell in half stops the run with an error instead
-(:src:`src/amr/data/field/refine/magnetic_refine_patch_strategy.hpp#L180-L198`). Where a
+regions are made of whole coarse cells (fine boxes are, with ratio 2). The temporary data that
+SAMRAI builds for the interpolation can cut a coarse cell in half at its edge; it is one coarse
+cell wider than what the refinement reads, so that neighbouring pieces agree on shared faces
+(:src:`src/amr/data/field/refine/magnetic_composite_refiner.hpp`). A refinement that would read a
+cut coarse cell stops the run with an error instead
+(:src:`src/amr/data/field/refine/magnetic_refine_patch_strategy.hpp`). Where a
 refined cell touches copied data, the copied faces are the mean of what the coarse level
 holds, because synchronization (below) keeps them so: the junction is consistent.
 
