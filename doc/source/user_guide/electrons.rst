@@ -133,7 +133,7 @@ In ``Simulation``:
 temperature.
 
 MHD runs have their own dissipation keywords (``eta``, ``nu``): see
-:doc:`mhd_inputs`.
+:doc:`mhd_inputs`. A hybrid run stops with an error if one of them is not zero.
 
 
 Common mistakes

@@ -581,6 +581,23 @@ def check_optional_keywords(**kwargs):
     return extra
 
 
+def check_resistivities_are_not_ignored(**kwargs):
+    """Each model reads its own names: an option of a model that the run lacks would do nothing"""
+    model_options = phare_utilities.listify(kwargs.get("model_options", "HybridModel"))
+
+    for option, its_model, name_in_the_other_model in (
+        ("resistivity", "HybridModel", "eta"),
+        ("hyper_resistivity", "HybridModel", "nu"),
+        ("eta", "MHDModel", "resistivity"),
+        ("nu", "MHDModel", "hyper_resistivity"),
+    ):
+        if its_model not in model_options and kwargs.get(option, 0.0) != 0.0:
+            raise ValueError(
+                f"Error: '{option}' is an option of {its_model}, "
+                f"this run takes '{name_in_the_other_model}'"
+            )
+
+
 def check_resistivity(**kwargs):
     resistivity = kwargs.get("resistivity", 0.0)
     if resistivity < 0.0:
@@ -809,6 +826,8 @@ def checker(func):
             kwargs["refinement_boxes"] = None
             kwargs["tagging_threshold"] = kwargs.get("tagging_threshold", 0.1)
 
+        # before the defaults are filled in: the one of hyper_resistivity is not zero
+        check_resistivities_are_not_ignored(**kwargs)
         kwargs["resistivity"] = check_resistivity(**kwargs)
 
         nu, hyper_mode = check_hyper_resistivity(**kwargs)
@@ -1125,14 +1144,17 @@ class Simulation:
         These parameters only apply to a Hybrid simulation, i.e. one declared with
         ``model_options=["HybridModel"]`` (the default, paired with a
         :class:`~pyphare.pharein.MaxwellianFluidModel` block instead of an
-        :class:`~pyphare.pharein.MHDModel` one). They are ignored on pure-MHD runs.
+        :class:`~pyphare.pharein.MHDModel` one). A pure-MHD run reads only
+        ``hyper_mode``, refuses the two resistivities when not zero, and ignores the others.
 
         * **interp_order** (``int``), 1, 2 or 3 (default=1 if "HybridModel" is among
           ``model_options``) particle b-spline order; omit it for a run with no hybrid
           model, where it has no meaning
         * **particle_pusher** (``str``), algo to push particles (default = "modifiedBoris")
-        * **resistivity** (``float``), default=0.0, Hybrid Ohm's law resistivity value
-        * **hyper_resistivity** (``float``), default=0.0001, Hybrid Ohm's law hyper-resistivity value
+        * **resistivity** (``float``), default=0.0, Hybrid Ohm's law resistivity value.
+          Not zero in a run without hybrid model: error, MHD takes ``eta``
+        * **hyper_resistivity** (``float``), default=0.0001, Hybrid Ohm's law hyper-resistivity value.
+          Not zero in a run without hybrid model: error, MHD takes ``nu``
         * **hyper_mode** (``str``), {"constant" (default), "spatial"}, "constant" uses `hyper_resistivity`
           as is; "spatial" scales it locally by ``(|B|/(n + 0.1) + 1) / 4**level``
 
@@ -1161,7 +1183,9 @@ class Simulation:
         * **max_mhd_level** (``int``), default=0, number of AMR levels evolved with MHD. Must be <= `max_nbr_levels`; for an MHD simulation it is typically set equal to `max_nbr_levels` (every level is MHD).
         * **gamma** (``float``), default=5/3, adiabatic index (heat capacity ratio) of the MHD fluid.
         * **eta** (``float``), default=0.0, MHD resistivity.
+          Not zero in a run without MHD model: error, hybrid takes ``resistivity``
         * **nu** (``float``), default=0.0, MHD hyper-resistivity.
+          Not zero in a run without MHD model: error, hybrid takes ``hyper_resistivity``
         * **hall** (``bool``), default=False, whether the Hall term is included in the MHD Ohm's law.
         * **reconstruction** (``str``), spatial reconstruction scheme used by the MHD finite-volume solver (e.g. "WENOZ").
         * **limiter** (``str``), slope limiter used with the reconstruction scheme (e.g. "None").

@@ -280,8 +280,8 @@ Common mistakes
   combination cannot be compiled — use ``"None"`` except with ``Linear``.
 * **Wrong case, for example** ``"weno3"`` — "No module named ..." at start-up — use the
   exact names above.
-* **Setting** ``hyper_resistivity`` **in an MHD run** — no effect on MHD — that option is the
-  hybrid one; MHD uses ``nu``.
+* **Setting** ``hyper_resistivity`` **in an MHD run** — the script stops, unless it is zero —
+  that option is the hybrid one; MHD uses ``nu``.
 * ``nu > 0`` **without** ``hall=True`` — the run stops with
   ``hyper-resistivity (nu > 0) requires the Hall term to be enabled``.
 * **Expecting a density or pressure floor** — there is none: a negative pressure is not
