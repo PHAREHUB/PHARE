@@ -125,6 +125,14 @@ def validate_elapsed_timestamps(clazz, key, **kwargs):
     return timestamps
 
 
+def merge_timestamps(timestamps, other_timestamps):
+    """Both lists in one, sorted, each time once"""
+    merged = np.sort(np.concatenate((timestamps, other_timestamps)))
+    # closer than 1e-10 is the same time: assumed smaller than any realistic dt
+    is_new = np.diff(merged, prepend=-np.inf) > 1e-10
+    return merged[is_new]
+
+
 # ------------------------------------------------------------------------------
 
 
@@ -164,8 +172,9 @@ class Diagnostics:
 
     Declaring two diagnostics blocks of the same type with the same
     `quantity` (and, where relevant, the same `population_name`) does not
-    create two independent diagnostics: it extends the existing one's list
-    of timestamps with the new ones instead.
+    create two independent diagnostics: it adds the new times to the
+    `write_timestamps` and `elapsed_timestamps` of the existing one, which
+    keeps its other options.
     """
     h5_flush_never = 0
     cpp_dep_vers = try_cpp_dep_vers()
@@ -219,21 +228,17 @@ class Diagnostics:
 
         # if a diag already is registered we just concatenate the timestamps
         addIt = True
-        registered_diags = global_vars.sim.diagnostics
-        for diagname, diag in registered_diags.items():
+        for diag in global_vars.sim.diagnostics.values():
             if self.quantity == diag.quantity:
                 print(
                     f"{diag.name} already registered {self.quantity}, merging timestamps"
                 )
-                my_times = self.write_timestamps
-                existing_times = diag.write_timestamps
-                new_times = np.concatenate((my_times, existing_times))
-                new_times.sort()
-                mask = np.ones(len(new_times), dtype=bool)
-                mask[1:] = (
-                    np.diff(new_times) > 1e-10
-                )  # assumed smaller than any realistic dt
-                global_vars.sim.diagnostics[diagname].write_timestamps = new_times[mask]
+                diag.write_timestamps = merge_timestamps(
+                    diag.write_timestamps, self.write_timestamps
+                )
+                diag.elapsed_timestamps = merge_timestamps(
+                    diag.elapsed_timestamps, self.elapsed_timestamps
+                )
                 addIt = False
                 break  # there can be only one
 

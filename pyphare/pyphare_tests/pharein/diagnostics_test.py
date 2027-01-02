@@ -1,3 +1,4 @@
+import datetime
 import unittest
 
 from pyphare import pharein as ph
@@ -27,6 +28,20 @@ class DiagnosticsTest(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, message),
             ):
                 diagnostics_class(write_timestamps=[0.0], **options)
+
+    def test_quantity_declared_twice_keeps_the_times_of_both(self):
+        ph.ElectromagDiagnostics(
+            quantity="B", write_timestamps=[0.0, 0.5], elapsed_timestamps=[60]
+        )
+        ph.ElectromagDiagnostics(
+            quantity="B",
+            write_timestamps=[0.5, 1.0],
+            elapsed_timestamps=[datetime.timedelta(seconds=30), 60],
+        )
+
+        (diagnostics,) = self.sim.diagnostics.values()
+        self.assertEqual([0.0, 0.5, 1.0], list(diagnostics.write_timestamps))
+        self.assertEqual([30, 60], list(diagnostics.elapsed_timestamps))
 
 
 if __name__ == "__main__":

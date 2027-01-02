@@ -47,8 +47,10 @@ You read the files back with ``pharesee`` (see :doc:`/data_analysis/reading_data
 
 Declaring the same quantity (and, for per-population diagnostics, the same
 population) twice does not create a duplicate: it just extends the existing
-one's list of output times (only ``write_timestamps`` are merged). Each block can be declared as many times as you
-like, for instance once per quantity or once per population.
+one's lists of output times, ``write_timestamps`` and ``elapsed_timestamps``. The
+other options keep the values of the first declaration. Each block can be
+declared as many times as you like, for instance once per quantity or once per
+population.
 
 Which blocks exist
 ------------------
