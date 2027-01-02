@@ -56,9 +56,24 @@ public:
                    sourceFieldBox, ratio);
     }
 
-    int coarseStencilWidth() const override { return Fill::coarseStencilWidth(); }
+    /**
+     * @brief One coarse cell more than the fill reads, so that SAMRAI's temporaries hold whole
+     * cells of the next coarser level wherever a prolongation reads them.
+     *
+     * A coarse-interpolation temporary extends this width past the cells to refine, and its edge
+     * can cut a cell of the next coarser level in half. The touch-up over a cut cell would read a
+     * face SAMRAI may not have copied, while a neighbouring temporary holds the copy: two patches
+     * would then get different values for the same fine face. With one more cell, either the cell
+     * is whole, and SAMRAI copies all its faces, or it is cut but lies beyond what the fill reads.
+     */
+    int coarseStencilWidth() const override { return ringWidth_; }
 
 private:
+    static constexpr int ringWidth_ = Fill::coarseStencilWidth() + 1;
+
+    static_assert(static_cast<int>(GridLayoutT::options.field_ghost_width) >= ringWidth_,
+                  "the ghost cells of a coarse-interpolation temporary must hold its ring");
+
     /**
      * @brief The fine region to gather for an overlap: whole coarse cells, so the stage-2 touch-up
      * finds every face it reads already written.

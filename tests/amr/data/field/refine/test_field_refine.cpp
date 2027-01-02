@@ -506,27 +506,34 @@ TEST(magneticProlongation2D, misalignedFillBoxReconstructsFiniteDivBFreeInterior
 }
 
 
-// When the fill box already reaches the allocation, round-out is clipped back and can leave a
-// coarse cell half-covered. There is no well-posed reconstruction for such a cell — some of its
-// inputs are faces nothing ever wrote — so it is rejected rather than silently skipped. Reaching
-// it needs a misaligned allocation: field_ghost_width >= fill_ring + 1 holds in every supported
-// configuration.
-TEST(magneticProlongation2D, halfCoveredCoarseCellsAreRejected)
+// The box of a coarse-interpolation temporary is coarsen(unfilled), so its parity is arbitrary and
+// its allocation can cut coarse cells in half. There is no well-posed reconstruction for such a
+// cell, some of its inputs are faces outside the allocation, so the region leaves it out. What is
+// left still covers the temporary and the coarse cells around it that a prolongation reads.
+TEST(magneticProlongation2D, coarseCellsCutByTheAllocationAreLeftOut)
 {
-    // a coarse-interpolation temporary: its box is coarsen(unfilled), so its parity is arbitrary.
-    // lower x odd and upper x even ⇒ the allocated box is misaligned in x whatever the ghost width,
-    // and a fill box reaching that edge cannot be rounded out inside the allocation.
-    auto const fineLayout = layoutOf(boxOf<2>({-1, 0}, {14, 15}), 0.1);
+    // lower x odd and upper x even: with an even ghost width, both x edges of the allocation cut
+    // a coarse cell
+    auto const box        = boxOf<2>({-1, 0}, {14, 15});
+    auto const fineLayout = layoutOf(box, 0.1);
     auto const ghostBox   = samrai_box_from(grow(fineLayout.AMRBox(), fieldGhosts));
+    ASSERT_FALSE(isWholeCoarseCells<2>(ghostBox));
 
-    EXPECT_FALSE(isWholeCoarseCells<2>(ghostBox));
-    EXPECT_THROW(MagStrategy2D::reconstructionRegion(ghostBox, ghostBox), std::runtime_error);
+    auto const region = MagStrategy2D::reconstructionRegion(ghostBox, ghostBox);
+    EXPECT_TRUE(isWholeCoarseCells<2>(region));
+    EXPECT_TRUE(boxesEqual(region, boxOf<2>({ghostBox.lower(0) + 1, ghostBox.lower(1)},
+                                            {ghostBox.upper(0) - 1, ghostBox.upper(1)})));
 
-    // an aligned allocation of the same size is accepted, so it really is the parity that is
-    // rejected
+    auto const readByTheFill = samrai_box_from(
+        grow(fineLayout.AMRBox(),
+             PHARE::amr::detail::CompositeFill<GridYee2D, Grid2D, 2>::coarseStencilWidth()));
+    EXPECT_TRUE(region.contains(readByTheFill));
+
+    // an aligned allocation is kept whole
     auto const alignedLayout = layoutOf(boxOf<2>({0, 0}, {15, 15}), 0.1);
     auto const alignedGhosts = samrai_box_from(grow(alignedLayout.AMRBox(), fieldGhosts));
-    EXPECT_NO_THROW(MagStrategy2D::reconstructionRegion(alignedGhosts, alignedGhosts));
+    EXPECT_TRUE(boxesEqual(MagStrategy2D::reconstructionRegion(alignedGhosts, alignedGhosts),
+                           alignedGhosts));
 }
 
 

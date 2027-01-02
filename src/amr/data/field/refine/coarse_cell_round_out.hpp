@@ -24,7 +24,7 @@ namespace PHARE::amr
  * Hence the invariant: the region a magnetic prolongation runs over must be a union of whole
  * coarse cells, so that every touch-up input is in the region and was written. SAMRAI fill
  * boxes do not satisfy it: a recursive schedule's coarse-interpolation temporary plus its ring of
- * d_max_stencil_width = 1 cell always cuts a coarse cell in half.
+ * d_max_stencil_width cells can cut a coarse cell in half.
  *
  * A cell box is a union of whole coarse cells in a direction iff its lower index is even and its
  * upper index is odd. The corresponding field box, per direction, is
@@ -65,6 +65,20 @@ NO_DISCARD SAMRAI::hier::Box roundCellBoxOutToCoarseCells(SAMRAI::hier::Box box)
         auto const dir = static_cast<SAMRAI::hier::Box::dir_t>(d);
         box.setLower(dir, roundDownToEven(box.lower(dir)));
         box.setUpper(dir, roundUpToOddIndex(box.upper(dir)));
+    }
+    return box;
+}
+
+
+//! largest union of whole coarse cells inside the given cell box
+template<std::size_t dim>
+NO_DISCARD SAMRAI::hier::Box roundCellBoxInToCoarseCells(SAMRAI::hier::Box box)
+{
+    for (std::size_t d = 0; d < dim; ++d)
+    {
+        auto const dir = static_cast<SAMRAI::hier::Box::dir_t>(d);
+        box.setLower(dir, roundUpToEvenIndex(box.lower(dir)));
+        box.setUpper(dir, roundUpToOddIndex(box.upper(dir) - 1));
     }
     return box;
 }
