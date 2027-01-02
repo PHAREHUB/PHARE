@@ -86,8 +86,7 @@ private:
      * overlap arrives already clipped to the allocation, so rounding can push it back out. Widening
      * the gather is safe because the fill writes only still-NaN fine indices, and the fine indices
      * rounded in share the coarse anchors, and the stencil reach, of those already gathered. Faces
-     * a rounded B copy already wrote (copiesWholeCoarseCells) are kept, so the touch-up reads
-     * same-level data wherever it exists.
+     * already copied from same-level data are kept.
      */
     static SAMRAI::hier::Box
     gatherRegion_(SAMRAI::hier::Box const& overlap,

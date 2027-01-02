@@ -43,10 +43,9 @@ void linear_time_interpolate(Dst& fieldDest, auto const& fieldSrcOld, auto const
 /**
  * @brief Call `interpolate(localDestBox, localSrcBox)` over every destination box of `overlap`.
  *
- * The overlap is used rather than SAMRAI's `where` (the source mask), because a B overlap rounded
- * out to whole coarse cells (FieldGeometry::calculateOverlap) extends past it. Under a periodic
- * offset the destination data is a temporary located in source space, so the destination boxes
- * are inverse-transformed, as in FieldData::packStream.
+ * The overlap is exactly what the transaction fills, whereas SAMRAI's `where` is the source mask, a
+ * cell box. Under a periodic offset the destination data is a temporary located in source space, so
+ * the destination boxes are inverse-transformed, as in FieldData::packStream.
  */
 void interpolateOverOverlap(FieldOverlap const& overlap, SAMRAI::hier::Box const& ghostBox,
                             SAMRAI::hier::Box const& srcGhostBox, auto&& interpolate)
