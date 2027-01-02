@@ -157,7 +157,9 @@ Restart files that lack data are refused
    decision is shared by all ranks
    (``mpi::any``), so none is left waiting for one that stopped (``checkRestartRestoredAllData_``,
    :src:`src/amr/multiphysics_integrator.hpp#L376-L417`). Files written before :issue:`1577`
-   (no ion current on the E edges) cannot be loaded.
+   (no ion current on the E edges) cannot be loaded. The work arrays of the solver are allocated
+   before that check, so the file may lack them: the solver writes them before it reads them
+   (``allocateWorkArrays_``).
 
 A restarted run takes the times of the run it continues
    **Problem.** PHARE computed each step end itself (``dt × n``, or a compensated sum) and

@@ -151,12 +151,15 @@ How it works
   that wrote the restart: ``cells``, ``dl`` and ``max_nbr_levels`` are compared,
   and PHARE stops if one differs. Nothing else is compared: keep every other
   setting identical too (model, populations, ``interp_order``, scheme options,
-  ``time_step``); only ``final_time`` (or ``time_step_nbr``), the diagnostics
-  and the restart options should change.
+  ``time_step``); only ``final_time`` (or ``time_step_nbr``), the diagnostics,
+  the restart options and the MHD terms listed below should change.
 * **Restart files from an older PHARE.** A restart file restores only the data it
   contains. If it lacks data this version needs (for example files written before the ion
   current on the electric-field positions, :doc:`/numerics/hybrid_ohm`), PHARE stops with an
   error that names the missing data. Restart from a file written by the same version.
+* **Adding a resistivity (MHD).** ``eta``, or ``hall`` with or without ``nu``, can be switched on
+  at the restart even if the run that wrote the file had none: the new term acts from the
+  restart time on.
 * Give ``timestamps`` as multiples of ``time_step`` (the simulation only
   passes through multiples of ``time_step``), in ascending order, between the
   start time and ``final_time``.
