@@ -122,11 +122,12 @@ Restarts
   SAMRAI open ``nodes.<current number of ranks>``: restart with the same
   number of ranks.
 * Load: ``restart_time="auto"`` picks the latest saved time
-  (:src:`pyphare/pyphare/pharein/restarts.py#L61-L66`, :src:`pyphare/pyphare/pharein/restarts.py#L84-L95`); only ``cells``,
+  (:src:`pyphare/pyphare/pharein/restarts.py#L87-L92`, :src:`pyphare/pyphare/pharein/restarts.py#L110-L116`); only ``cells``,
   ``dl``, ``max_nbr_levels`` are compared with the saved run
-  (:src:`pyphare/pyphare/pharein/restarts.py#L189-L209`).
-* ``keep_last`` deletes older time folders after a new restart
-  (:src:`pyphare/pyphare/pharein/restarts.py#L17-L54`).
+  (:src:`pyphare/pyphare/pharein/restarts.py#L210-L230`).
+* ``keep_last`` deletes older time folders after a new restart, never those
+  later than the present time
+  (:src:`pyphare/pyphare/pharein/restarts.py#L17-L80`).
 
 The tricks
 ----------

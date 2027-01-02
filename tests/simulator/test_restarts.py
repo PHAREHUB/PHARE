@@ -2,6 +2,7 @@ import contextlib
 import copy
 import datetime
 import unittest
+import warnings
 from datetime import timedelta
 from pathlib import Path
 from time import sleep
@@ -550,6 +551,47 @@ class RestartsTest(SimulatorTest):
             self.assertAlmostEqual(dirs[i], time_step * idx)
 
         self.assertEqual(0.01, ph.restarts.restart_time(simput["restart_options"]))
+
+    def test_keep_last_after_going_back(self):
+        """
+        restarts at steps 2, 4, 5 and 6, then the run goes back to step 2 and writes 3 and 4:
+        keep_last=2 keeps these two, and the later ones it did not write
+        """
+        simput = dup(dict(cells=10, time_step_nbr=6))
+        time_step = simput["time_step"]
+        simput["restart_options"]["timestamps"] = time_step * np.array([2, 4, 5, 6])
+        sim = self.simulation(**simput)
+        setup_model(sim)
+        Simulator(sim).run().reset()
+
+        simput["time_step_nbr"] = 2
+        simput["restart_options"].update(
+            dir=sim.restart_options["dir"],
+            restart_time=2 * time_step,
+            timestamps=time_step * np.array([3, 4]),
+            keep_last=2,
+        )
+        sim = self.simulation(**simput)
+        setup_model(sim)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("default")
+            Simulator(sim).run().reset()
+
+        restart_dirs = Path(sim.restart_options["dir"]).glob("0*")
+        self.assertEqual(
+            ["00000.00300", "00000.00400", "00000.00500", "00000.00600"],
+            sorted(path.name for path in restart_dirs),
+        )
+        later_warnings = [w for w in caught if "later than" in str(w.message)]
+        self.assertEqual(1 if cpp.mpi_rank() == 0 else 0, len(later_warnings))
+
+    def test_only_the_next_directory_name_is_later(self):
+        for present_time in (0.00002, 0.0000151, 0.0000249, 0.000025, 1234.56789):
+            name = ph.restarts.format_time(present_time)
+            next_name = ph.restarts.format_time(float(name) + 1e-5)
+            with self.subTest(present_time=present_time):
+                self.assertTrue(ph.restarts.not_later(float(name), present_time))
+                self.assertFalse(ph.restarts.not_later(float(next_name), present_time))
 
 
 if __name__ == "__main__":

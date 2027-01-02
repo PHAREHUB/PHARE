@@ -17,41 +17,67 @@ def format_time(time):
 def dump(simulator, time, time_step):
     new_restart_made = simulator.cpp_sim.dump_restarts(time, time_step)
     if new_restart_made:
-        try_delete_obsolete_restarts(simulator)
+        try_delete_obsolete_restarts(simulator, time)
 
 
-def try_delete_obsolete_restarts(simulator):
-    sim = simulator.simulation
-    restart_options = sim.restart_options
+def try_delete_obsolete_restarts(simulator, present_time):
+    restart_options = simulator.simulation.restart_options
 
     if "keep_last" not in restart_options:
         return  # nothing to do
 
-    keep_last = restart_options["keep_last"]
     directory = restart_dir(restart_options)
+    saved_times = saved_restart_times(directory)
+    times_until_now = [time for time in saved_times if not_later(time, present_time)]
 
-    dirs = []
+    if len(times_until_now) < len(saved_times):
+        warn_of_later_restarts(directory, latest_time=saved_times[-1])
+
+    nbr_obsolete = max(0, len(times_until_now) - restart_options["keep_last"])
+    for obsolete_time in times_until_now[:nbr_obsolete]:
+        remove_restart(directory, obsolete_time)
+
+
+def saved_restart_times(directory):
+    """ascending; directories whose name is not a time are ignored"""
+    times = []
     for path_object in Path(directory).iterdir():
         if path_object.is_dir():
             with contextlib.suppress(ValueError):
-                dirs.append(float(path_object.name))
+                times.append(float(path_object.name))
+    return sorted(times)
 
-    if len(dirs) < keep_last:
-        return  # nothing to do
 
-    dirs = sorted(dirs)
-    to_rm = len(dirs) - keep_last
-    assert to_rm >= 0
+def not_later(saved_time, present_time):
+    """saved_time comes from a directory name, rounded to 5 decimals: the restart just written
+    may look later than it is. No relative tolerance: at large times it would reach the next name"""
+    largest_name_rounding, drift_of_summed_steps = 5e-6, 1e-9
+    return saved_time <= present_time + largest_name_rounding + drift_of_summed_steps
 
+
+def remove_restart(directory, time):
     import shutil
 
-    for i in range(to_rm):
-        try:
-            shutil.rmtree(str(Path(directory) / format_time(dirs[i])))
-        except OSError as e:
-            import warnings
+    try:
+        shutil.rmtree(str(Path(directory) / format_time(time)))
+    except OSError as e:
+        import warnings
 
-            warnings.warn(f"Failed to remove restart directory {dirs[i]}: {e}")
+        warnings.warn(f"Failed to remove restart directory {time}: {e}")
+
+
+def warn_of_later_restarts(directory, latest_time):
+    """called at each restart written, normally shown once: python skips an identical warning"""
+    import warnings
+
+    from pyphare import cpp
+
+    if cpp.mpi_rank() == 0:
+        warnings.warn(
+            f"{directory} has restarts later than the present time of this run, up to "
+            f"{format_time(latest_time)}: they belong to another run. 'keep_last' ignores them "
+            "until this run passes their time, and restart_time='auto' would start from the latest"
+        )
 
 
 def restart_dir(restart_options):
@@ -86,13 +112,8 @@ def find_latest_time_from_restarts(restart_options):
     if not Path(directory).is_dir():
         return None
 
-    dirs = []
-    for path_object in Path(directory).iterdir():
-        if path_object.is_dir():
-            with contextlib.suppress(ValueError):
-                dirs.append(float(path_object.name))
-
-    return None if len(dirs) == 0 else sorted(dirs)[-1]
+    times = saved_restart_times(directory)
+    return times[-1] if times else None
 
 
 # ------------------------------------------------------------------------------
