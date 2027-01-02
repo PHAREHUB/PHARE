@@ -431,8 +431,8 @@ namespace solver
                 {
                     messenger.registerLevel(hierarchy, ilvl);
 
-                    for (auto& patch : *hierarchy->getPatchLevel(ilvl))
-                        load_balancer_manager_->allocate(*patch, restartTime_);
+                    // before checkRestartRestoredAllData_: the file may lack the work arrays
+                    allocateWorkArrays_(*hierarchy->getPatchLevel(ilvl), restartTime_);
                 }
                 // before model.allocate, which would allocate what the file lacks, and before
                 // anything reads the ions, starting with the load balancer estimate below
@@ -1120,6 +1120,24 @@ namespace solver
             auto& solver      = getSolver_(iLevel);
 
             MessengerRegistration::registerQuantities(messenger, coarseModel, fineModel, solver);
+        }
+
+
+
+
+        // The solver writes its work arrays before it reads them, so a restart file may lack some:
+        // e.g. the non-ideal electric field, if only the restarted run has a resistivity or the
+        // Hall term. Arrays restored from the file are kept.
+        void allocateWorkArrays_(SAMRAI::hier::PatchLevel& level, double const time)
+        {
+            auto& model  = getModel_(level.getLevelNumber());
+            auto& solver = getSolver_(level.getLevelNumber());
+
+            for (auto& patch : level)
+            {
+                load_balancer_manager_->allocate(*patch, time);
+                solver.allocate(model, *patch, time);
+            }
         }
 
 
