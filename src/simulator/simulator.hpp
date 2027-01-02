@@ -592,10 +592,10 @@ double Simulator<opts>::advance()
         if (timeStepType_ == core::TimeStepType::adaptive)
         {
             double constexpr sliver = 1e-6;
-            double const stable     = multiphysInteg_->computeStableDt(*hierarchy_, currentTime_);
+            double const nextDt     = multiphysInteg_->nextCoarseStep(*hierarchy_, currentTime_);
             double const remaining  = finalTime_ - currentTime_;
-            last                    = remaining - stable <= sliver * stable;
-            dt_                     = last ? remaining : stable;
+            last                    = remaining - nextDt <= sliver * nextDt;
+            dt_                     = last ? remaining : nextDt;
         }
 
         if (last)

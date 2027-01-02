@@ -57,7 +57,8 @@ step four times smaller.
 all MPI ranks of a wave limit (fast magnetosonic speed, flow speed and, with Hall, a
 whistler speed at the grid scale) and, when the resistivity is not zero, a diffusive limit.
 The formulas are on :doc:`mhd_time_integration`. The coarsest level computes its stable
-step before each of its steps and takes it as its step. Each finer level computes its own
+step before each of its steps and takes it as its step, or a shorter one when this spares
+the finer levels more work than it costs (:doc:`/dev/subcycling`). Each finer level computes its own
 after each of its sub-steps and uses it to size the next ones (below, and
 :doc:`/dev/subcycling`) (:pr:`1570`).
 

@@ -915,8 +915,9 @@ class Simulation:
 
           * **cfl_wave** (``float``), hyperbolic/wave CFL coefficient. Normalized so 1 is
             the stability limit; choose in (0, 1]. In Hall MHD, the wave speed includes the
-            whistler speed at the grid scale. With mesh refinement, each level advances at
-            its own stable time step.
+            whistler speed at the grid scale. With mesh refinement, each level takes steps
+            no longer than its own stable time step; level 0 takes a shorter one when this spares
+            the finer levels more work than it costs.
           * **cfl_diffusive** (``float``), diffusive CFL coefficient. Normalized so 1 is
             the diffusion stability limit; choose in (0, 1]. Defaults to ``cfl_wave``. Only
             relevant when resistivity is non-zero.

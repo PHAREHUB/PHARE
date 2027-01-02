@@ -72,10 +72,14 @@ number of sub-steps :math:`n`.
   limit tends to :math:`\Delta x^2` on fine grids; faster waves on the fine
   level give more.
 * The first sub-step of a level, after start-up or after the regrid that
-  created it, has no stable step yet and uses the fixed-step bound: ½ of the
+  created it, does not use its stable step yet but the fixed-step bound: ½ of the
   coarse step without Hall, ¼ with Hall.
-* Level 0 takes its own stable step (``computeStableDt``); the finer levels do
-  not shorten it.
+* Level 0 takes its own stable step, or a shorter one when that lowers the cell
+  updates of all levels per unit of time (``nextCoarseStep``,
+  :src:`src/amr/utilities/cheapest_coarse_step.hpp`). Example: when the stable
+  step of level 1 is 0.48 of the level-0 one, level 1 takes 4 steps (the even
+  number above 2.08), and every finer level follows. With a level-0 step 5 %
+  shorter, level 1 takes 2.
 * The run stops with an error when a level's stable step is more than
   ``fine_level_substeps_max`` (default 1000) times smaller than its coarser
   level's, when the level-0 stable step is more than ``level0_dt_shrink_max``

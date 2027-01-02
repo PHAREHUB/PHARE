@@ -51,8 +51,8 @@ What every rank must do together
 
    * - Collective call (step order)
      - Code
-   * - adaptive ``dt``: one ``mpi::min`` per stable step, on level 0 before each step and on
-       each finer level after each of its sub-steps
+   * - adaptive ``dt``: one ``mpi::min`` per stable step, on every level before each step
+       of level 0 and on each finer level after each of its sub-steps
      - ``MultiPhysicsIntegrator::levelStableDt_`` (:pr:`1570`)
    * - level 0 load gather (``auto`` only, when due)
      - ``tolerance_rebalance_check`` (:src:`src/amr/wrappers/integrator.hpp#L135-L141`), :doc:`load_balancing`
