@@ -64,16 +64,9 @@ def diagnostics_checker(func):
         if len(wrong_kwds) > 0:
             raise RuntimeError("Error: invalid arguments - " + " ".join(wrong_kwds))
 
-        try:
-            # just take mandatory arguments from the dict
-            # since if we arrived here we are sure they are there
+        kwargs["path"] = kwargs.get("path", "./")
 
-            kwargs["path"] = kwargs.get("path", "./")
-
-            return func(diagnostics_object, name, **kwargs)
-
-        except ValueError as msg:
-            print(msg)
+        return func(diagnostics_object, name, **kwargs)
 
     return wrapper
 
@@ -132,6 +125,14 @@ def validate_elapsed_timestamps(clazz, key, **kwargs):
     return timestamps
 
 
+def merge_timestamps(timestamps, other_timestamps):
+    """Both lists in one, sorted, each time once"""
+    merged = np.sort(np.concatenate((timestamps, other_timestamps)))
+    # closer than 1e-10 is the same time: assumed smaller than any realistic dt
+    is_new = np.diff(merged, prepend=-np.inf) > 1e-10
+    return merged[is_new]
+
+
 # ------------------------------------------------------------------------------
 
 
@@ -153,6 +154,25 @@ def try_cpp_build_config():
         return {}
 
 
+# same lists as registerDiagnostics (src/diagnostic/diagnostic_manager.hpp), which skips any other
+# type without a message
+types_written_by = {
+    "HybridModel": ("fluid", "electromag", "particle", "meta", "info"),
+    "MHDModel": ("mhd", "meta", "electromag"),
+}
+
+
+def check_a_model_writes(diagnostics_type):
+    models = global_vars.sim.model_options
+    if not any(diagnostics_type in types_written_by[model] for model in models):
+        written = "; ".join(
+            f"{model} writes {', '.join(types_written_by[model])}" for model in models
+        )
+        raise ValueError(
+            f"Error: '{diagnostics_type}' diagnostics are not written in this run: {written}"
+        )
+
+
 class Diagnostics:
     """
     Base parameters shared by every diagnostics block below
@@ -171,8 +191,9 @@ class Diagnostics:
 
     Declaring two diagnostics blocks of the same type with the same
     `quantity` (and, where relevant, the same `population_name`) does not
-    create two independent diagnostics: it extends the existing one's list
-    of timestamps with the new ones instead.
+    create two independent diagnostics: it adds the new times to the
+    `write_timestamps` and `elapsed_timestamps` of the existing one, which
+    keeps its other options.
     """
     h5_flush_never = 0
     cpp_dep_vers = try_cpp_dep_vers()
@@ -181,6 +202,8 @@ class Diagnostics:
     def __init__(self, name, **kwargs):
         if global_vars.sim is None:
             raise RuntimeError("A simulation must be created before adding diagnostics")
+
+        check_a_model_writes(self.type)
 
         self.name = name
         self.path = kwargs["path"]
@@ -226,21 +249,17 @@ class Diagnostics:
 
         # if a diag already is registered we just concatenate the timestamps
         addIt = True
-        registered_diags = global_vars.sim.diagnostics
-        for diagname, diag in registered_diags.items():
+        for diag in global_vars.sim.diagnostics.values():
             if self.quantity == diag.quantity:
                 print(
                     f"{diag.name} already registered {self.quantity}, merging timestamps"
                 )
-                my_times = self.write_timestamps
-                existing_times = diag.write_timestamps
-                new_times = np.concatenate((my_times, existing_times))
-                new_times.sort()
-                mask = np.ones(len(new_times), dtype=bool)
-                mask[1:] = (
-                    np.diff(new_times) > 1e-10
-                )  # assumed smaller than any realistic dt
-                global_vars.sim.diagnostics[diagname].write_timestamps = new_times[mask]
+                diag.write_timestamps = merge_timestamps(
+                    diag.write_timestamps, self.write_timestamps
+                )
+                diag.elapsed_timestamps = merge_timestamps(
+                    diag.elapsed_timestamps, self.elapsed_timestamps
+                )
                 addIt = False
                 break  # there can be only one
 

@@ -47,8 +47,10 @@ You read the files back with ``pharesee`` (see :doc:`/data_analysis/reading_data
 
 Declaring the same quantity (and, for per-population diagnostics, the same
 population) twice does not create a duplicate: it just extends the existing
-one's list of output times (only ``write_timestamps`` are merged). Each block can be declared as many times as you
-like, for instance once per quantity or once per population.
+one's lists of output times, ``write_timestamps`` and ``elapsed_timestamps``. The
+other options keep the values of the first declaration. Each block can be
+declared as many times as you like, for instance once per quantity or once per
+population.
 
 Which blocks exist
 ------------------
@@ -82,6 +84,10 @@ Which blocks exist
 The "no" blocks are accepted, but ``pharevtkhdf`` silently writes nothing for
 them. If you asked for
 particles and see no file, check ``diag_options["format"]``.
+
+A block that the model of the run never writes stops the script:
+``MHDDiagnostics`` in a hybrid run; ``FluidDiagnostics``, ``ParticleDiagnostics``
+and ``InfoDiagnostics`` in an MHD run.
 
 All blocks take the parameters documented on
 :class:`~pyphare.pharein.diagnostics.Diagnostics`: ``quantity`` (what to
@@ -380,11 +386,9 @@ simulation. See :doc:`/getting_started/build` to switch it on.
 Common mistakes
 ---------------
 
-* ``Error: 'Bx' not a valid electromag diagnostics : E, B`` — wrong
-  ``quantity``. This is only **printed**: the script goes on and that
-  diagnostic is silently not registered, so read the start of your log.
-  The same holds for the next messages.
-* ``Error: cannot use density without population name`` (for ``flux``:
+* ``ValueError: Error: 'Bx' not a valid electromag diagnostics : E, B, B0`` — wrong
+  ``quantity``.
+* ``ValueError: Error: cannot use density without population name`` (for ``flux``:
   ``Error: missing population_name``) — ``density`` and ``flux`` need
   ``population_name="protons"``.
 * ``AttributeError: 'NoneType' object has no attribute 'populations'`` — declare
@@ -392,9 +396,9 @@ Common mistakes
 * ``RuntimeError: Error: ElectromagDiagnostics.write_timestamps is inconsistent
   with simulation.time_step`` — a time that is not a multiple of
   ``time_step``. Some such times are not caught, so check your list yourself.
-* ``'charge_flux' is only available for the ions as a whole`` — remove
+* ``ValueError: 'charge_flux' is only available for the ions as a whole`` — remove
   ``population_name``.
-* ``Error: population 'alpha' not in simulation initial model`` — the name
+* ``ValueError: Error: population 'alpha' not in simulation initial model`` — the name
   must be one declared in ``MaxwellianFluidModel``.
 * ``RuntimeError: Error: missing parameters - one required (non-empty):
   write_timestamps, elapsed_timestamps`` — give at least one of them.
