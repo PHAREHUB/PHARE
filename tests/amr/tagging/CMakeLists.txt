@@ -43,3 +43,19 @@ target_link_libraries(test-tag-filter PRIVATE
   ${GTEST_LIBS})
 
 add_no_mpi_phare_test(test-tag-filter ${CMAKE_CURRENT_BINARY_DIR})
+
+
+
+
+add_executable(test-concrete-tagger test_concrete_tagger.cpp)
+
+target_include_directories(test-concrete-tagger PRIVATE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+  ${GTEST_INCLUDE_DIRS}
+  )
+
+target_link_libraries(test-concrete-tagger PRIVATE
+  phare_amr
+  ${GTEST_LIBS})
+
+add_no_mpi_phare_test(test-concrete-tagger ${CMAKE_CURRENT_BINARY_DIR})
