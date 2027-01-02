@@ -585,6 +585,14 @@ class RestartsTest(SimulatorTest):
         later_warnings = [w for w in caught if "later than" in str(w.message)]
         self.assertEqual(1 if cpp.mpi_rank() == 0 else 0, len(later_warnings))
 
+    def test_only_the_next_directory_name_is_later(self):
+        for present_time in (0.00002, 0.0000151, 0.0000249, 0.000025, 1234.56789):
+            name = ph.restarts.format_time(present_time)
+            next_name = ph.restarts.format_time(float(name) + 1e-5)
+            with self.subTest(present_time=present_time):
+                self.assertTrue(ph.restarts.not_later(float(name), present_time))
+                self.assertFalse(ph.restarts.not_later(float(next_name), present_time))
+
 
 if __name__ == "__main__":
     unittest.main()

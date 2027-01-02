@@ -49,9 +49,10 @@ def saved_restart_times(directory):
 
 
 def not_later(saved_time, present_time):
-    """saved_time comes from a directory name, rounded to 5 decimals:
-    the restart just written may look later than it is"""
-    return phare_utilities.fp_less_equal(saved_time, present_time, atol=1e-5)
+    """saved_time comes from a directory name, rounded to 5 decimals: the restart just written
+    may look later than it is. No relative tolerance: at large times it would reach the next name"""
+    largest_name_rounding, drift_of_summed_steps = 5e-6, 1e-9
+    return saved_time <= present_time + largest_name_rounding + drift_of_summed_steps
 
 
 def remove_restart(directory, time):
