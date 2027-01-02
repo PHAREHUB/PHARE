@@ -311,7 +311,7 @@ Common mistakes
 
   .. code-block:: text
 
-     ValueError: Error: 'resistivity' is an option of the hybrid model, an MHD run takes 'eta'
+     ValueError: Error: 'resistivity' is an option of HybridModel, this run takes 'eta'
 
 * **No time stepper**:
 

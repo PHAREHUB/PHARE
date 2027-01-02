@@ -110,6 +110,46 @@ class TestSimulation(unittest.TestCase):
         )
         self.assertEqual(0.01, s.eta)
 
+    def _hybrid_kwargs(self, **overrides):
+        kwargs = dict(time_step_nbr=1, cells=80, domain_size=10, final_time=1.0)
+        kwargs.update(overrides)
+        return kwargs
+
+    def test_mhd_resistivities_refused_in_a_run_without_mhd(self):
+        for mhd_option, hybrid_option in (
+            ("eta", "resistivity"),
+            ("nu", "hyper_resistivity"),
+        ):
+            global_vars.sim = None
+            with (
+                self.subTest(mhd_option),
+                self.assertRaisesRegex(
+                    ValueError, f"'{mhd_option}'.*'{hybrid_option}'"
+                ),
+            ):
+                simulation.Simulation(**self._hybrid_kwargs(**{mhd_option: 0.001}))
+
+    def test_zero_mhd_resistivities_accepted_in_a_run_without_mhd(self):
+        s = simulation.Simulation(
+            **self._hybrid_kwargs(eta=0.0, nu=0.0, resistivity=0.01)
+        )
+        self.assertEqual(0.01, s.resistivity)
+
+    def test_a_run_with_both_models_takes_the_resistivities_of_both(self):
+        s = simulation.Simulation(
+            **self._mhd_kwargs(
+                model_options=["MHDModel", "HybridModel"],
+                resistivity=0.01,
+                hyper_resistivity=0.02,
+                eta=0.03,
+                nu=0.04,
+            )
+        )
+        self.assertEqual(
+            (0.01, 0.02, 0.03, 0.04),
+            (s.resistivity, s.hyper_resistivity, s.eta, s.nu),
+        )
+
     def test_boundaries_default_none(self):
         # without a domain_boundaries dict every location is periodic and defaults to 'none'
         global_vars.sim = None
