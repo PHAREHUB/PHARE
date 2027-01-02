@@ -67,5 +67,11 @@ class HybridInitialization1DTest(HybridInitializationTest):
         self._test_density_decreases_as_1overSqrtN(ndim, **kwargs)
 
 
+class MHDInitialization1DTest(MHDInitializationTest):
+    def test_primitives_are_as_provided_by_user(self):
+        print(f"{self._testMethodName}_{ndim}d")
+        self._test_primitives_are_as_provided_by_user(ndim)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -69,5 +69,11 @@ class Initialization2DTest(MHDInitializationTest, HybridInitializationTest):
         )
 
 
+class MHDInitialization2DTest(MHDInitializationTest):
+    def test_primitives_are_as_provided_by_user(self):
+        print(f"{self._testMethodName}_{ndim}d")
+        self._test_primitives_are_as_provided_by_user(ndim)
+
+
 if __name__ == "__main__":
     unittest.main()
