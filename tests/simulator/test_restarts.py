@@ -108,6 +108,20 @@ def setup_model(sim, ppc=100):
     return model
 
 
+def setup_mhd_model():
+    """a magnetic field along the sides of a 4 x 2 domain, that varies along each of them"""
+    amplitude, kx, ky = 0.1, np.pi / 2, np.pi
+
+    # curl of Az = amplitude sin(kx x) sin(ky y)
+    def bx(x, y):
+        return amplitude * ky * np.sin(kx * x) * np.cos(ky * y)
+
+    def by(x, y):
+        return -amplitude * kx * np.cos(kx * x) * np.sin(ky * y)
+
+    ph.MHDModel(density=1.0, vx=0.0, vy=0.0, vz=0.0, bx=bx, by=by, bz=0.0, p=1.0)
+
+
 timestep = 0.001
 out = "phare_outputs/restarts"
 simArgs = dict(
@@ -304,6 +318,31 @@ class RestartsTest(SimulatorTest):
                             f"{name} t={key} {path} differs",
                         )
 
+    def run_then_restart(self, simput, setup, restart_time):
+        """
+        runs simput, then restarts it from restart_time, to the same final time.
+        setup(sim) declares the model and the diagnostics of both runs.
+        Returns the diagnostics directory of each.
+        """
+        simput["restart_options"]["timestamps"] = [restart_time]
+        sim = self.simulation(**simput)
+        setup(sim)
+        Simulator(sim).run().reset()
+        diag_dir = sim.diag_options["options"]["dir"]
+        restarted_diag_dir = diag_dir + "_n2"
+
+        del simput["restart_options"]["timestamps"]
+        simput["restart_options"]["dir"] = diag_dir
+        simput["restart_options"]["restart_time"] = restart_time
+        simput["diag_options"]["options"]["dir"] = restarted_diag_dir
+        ph.global_vars.sim = None
+        sim = ph.Simulation(**simput)
+        setup(sim)
+        Simulator(sim).run().reset()
+        self.register_diag_dir_for_cleanup(restarted_diag_dir)
+
+        return diag_dir, restarted_diag_dir
+
     @data(
         ({"L0": {"B0": [[10], [19]]}},),  # 2 levels
         ({"L0": {"B0": [[10], [29]]}, "L1": {"B0": [[26], [45]]}},),  # 3 levels
@@ -334,27 +373,54 @@ class RestartsTest(SimulatorTest):
         restart_time = time_step * restart_idx
         timestamps = time_step * np.arange(restart_idx, time_step_nbr + 1)
 
-        # continuous run, saves a restart at step 9
-        simput["restart_options"]["timestamps"] = [restart_time]
-        sim = self.simulation(**simput)
-        model = setup_model(sim)
-        dump_all_diags(model.populations, timestamps=timestamps)
-        Simulator(sim).run().reset()
-        diag_dir0 = sim.diag_options["options"]["dir"]
-        diag_dir1 = diag_dir0 + "_n2"
+        def setup(sim):
+            model = setup_model(sim)
+            dump_all_diags(model.populations, timestamps=timestamps)
 
-        # restarted run, from step 9 to the same final time
-        simput["restart_options"]["dir"] = diag_dir0
-        simput["restart_options"]["restart_time"] = restart_time
-        del simput["restart_options"]["timestamps"]
-        simput["diag_options"]["options"]["dir"] = diag_dir1
-        ph.global_vars.sim = None
-        sim = ph.Simulation(**simput)
-        model = setup_model(sim)
-        dump_all_diags(model.populations, timestamps=timestamps)
-        Simulator(sim).run().reset()
-        self.register_diag_dir_for_cleanup(diag_dir1)
+        diag_dir0, diag_dir1 = self.run_then_restart(simput, setup, restart_time)
+        self.check_h5_bitwise(diag_dir0, diag_dir1, timestamps)
 
+    def test_mhd_restart_keeps_the_boundary_conditions(self):
+        """
+        The boundaries set the normal B of their ghosts so that div B is zero there: this
+        takes the mesh size of each direction, which must still be known after a restart.
+        With dx = dy the sizes cancel out and the test would see nothing.
+        """
+        time_step, restart_idx, time_step_nbr = 0.01, 2, 4
+        out_dir = f"{out}/mhd_boundaries"
+
+        simput = dict(
+            time_step=time_step,
+            final_time=time_step * time_step_nbr,
+            cells=(20, 20),
+            dl=(0.2, 0.1),
+            model_options=["MHDModel"],
+            reconstruction="WENOZ",
+            limiter="None",
+            riemann="Rusanov",
+            mhd_timestepper="TVDRK3",
+            domain_boundaries={
+                "xlower": {"type": "open"},
+                "xupper": {"type": "reflective"},
+                "ylower": {"type": "open"},
+                "yupper": {"type": "reflective"},
+            },
+            diag_options=dict(
+                format="phareh5", options=dict(dir=out_dir, mode="overwrite")
+            ),
+            restart_options=dict(dir=out_dir, mode="overwrite"),
+        )
+        timestamps = time_step * np.array([restart_idx, time_step_nbr])
+
+        def setup(sim):
+            setup_mhd_model()
+            ph.ElectromagDiagnostics(quantity="B", write_timestamps=timestamps)
+            for quantity in ["rho", "rhoV", "P"]:
+                ph.MHDDiagnostics(quantity=quantity, write_timestamps=timestamps)
+
+        diag_dir0, diag_dir1 = self.run_then_restart(
+            simput, setup, restart_time=timestamps[0]
+        )
         self.check_h5_bitwise(diag_dir0, diag_dir1, timestamps)
 
     @data(

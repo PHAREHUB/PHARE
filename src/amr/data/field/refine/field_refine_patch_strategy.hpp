@@ -3,6 +3,7 @@
 
 #include "amr/data/field/field_data_traits.hpp"
 #include "amr/data/tensorfield/tensor_field_data_traits.hpp"
+#include "amr/resources_manager/amr_utils.hpp"
 
 #include "core/boundary/boundary_defs.hpp"
 #include "core/data/vecfield/vecfield.hpp"
@@ -101,7 +102,9 @@ public:
     void setPhysicalBoundaryConditions(SAMRAI::hier::Patch& patch, double const fill_time,
                                        SAMRAI::hier::IntVector const& ghost_width_to_fill) override
     {
-        gridlayout_type const& gridLayout = ScalarOrTensorFieldDataT::getLayout(patch, data_id_);
+        // not the layout kept by the field data: SAMRAI makes the data of a restart file before it
+        // gives the patch its geometry, so that one has a mesh size of 1 and its origin at 0
+        auto const gridLayout = layoutFromPatch<gridlayout_type>(patch);
 
         assert(ghost_width_to_fill <= SAMRAI::hier::IntVector(
                    static_cast<SAMRAI::tbox::Dimension>(static_cast<int>(dimension)),
