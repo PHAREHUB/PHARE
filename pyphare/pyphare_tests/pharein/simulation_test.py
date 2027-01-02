@@ -1,4 +1,5 @@
 import unittest
+import warnings
 from unittest import mock
 
 import numpy as np
@@ -163,6 +164,15 @@ class TestSimulation(unittest.TestCase):
                 **overrides,
             )
         )
+
+    def test_slow_inflow_warns_with_the_gamma_of_the_run(self):
+        # sound speed sqrt(gamma), no magnetic field: 1.05 or 1.41
+        no_field = (0.0, 0.0, 0.0)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self._inflow_sim(velocity=1.2, B=no_field, gamma=1.1)
+        with self.assertWarnsRegex(UserWarning, "fast magnetosonic speed 1.41"):
+            self._inflow_sim(velocity=1.2, B=no_field, gamma=2.0)
 
     def test_inflow_consistent_normal_b_accepted(self):
         s = self._inflow_sim()

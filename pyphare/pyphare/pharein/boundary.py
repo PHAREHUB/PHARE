@@ -16,6 +16,7 @@ a dict[location] -> Boundary stored as Simulation.domain_boundaries.
 
 import math
 import numbers
+import warnings
 from abc import ABC
 from dataclasses import InitVar, dataclass, fields
 from inspect import signature
@@ -137,6 +138,17 @@ class SuperMagnetofastInflowBoundary(Boundary):
         self.velocity = _normalize_inflow_velocity(location, self.velocity, ndim)
         self.B = _normalize_inflow_vector(location, "B", self.B, ndim)
 
+    def fast_speed(self, gamma, direction):
+        """Fast magnetosonic speed of the inflow along direction: 'x', 'y' or 'z'"""
+        normal_B = self.B[_BOUNDARY_NORMAL_INDEX[direction]]
+        sound2 = gamma * self.pressure / self.density
+        alfven2 = sum(b**2 for b in self.B) / self.density
+        normal_alfven2 = normal_B**2 / self.density
+        # written so that round-off cannot make it negative:
+        # (sound2 + alfven2)^2 - 4 sound2 normal_alfven2
+        discriminant = (sound2 - alfven2) ** 2 + 4 * sound2 * (alfven2 - normal_alfven2)
+        return math.sqrt((sound2 + alfven2 + math.sqrt(discriminant)) / 2)
+
     def populate_dict(self, dp, bc_path, ndim):
         super().populate_dict(dp, bc_path, ndim)
         dp.add_double(f"{bc_path}/density", self.density)
@@ -238,6 +250,28 @@ def resolve_boundaries(ndim, **kwargs):
             resolved[location] = ctor(**params)
 
     return periodicities, resolved
+
+
+def warn_if_inflow_is_not_superfast(domain_boundaries, gamma):
+    """
+    The whole state is imposed at a super-magnetofast inflow. This is right only if no wave
+    can leave the domain against the flow: the fast wave, the fastest without Hall, must be
+    slower than it. Hall whistlers, faster at small scales, are not checked.
+    """
+    for location, boundary in domain_boundaries.items():
+        if not isinstance(boundary, SuperMagnetofastInflowBoundary):
+            continue
+
+        direction = location[0]
+        speed = abs(boundary.velocity[_BOUNDARY_NORMAL_INDEX[direction]])
+        fast_speed = boundary.fast_speed(gamma, direction)
+        if speed <= fast_speed:
+            warnings.warn(
+                f"the inflow at '{location}' enters at {speed:g}, not faster than the fast "
+                f"magnetosonic speed {fast_speed:g}: the state imposed there can reflect "
+                f"waves that should leave the domain",
+                stacklevel=3,  # the line of the script that makes the Simulation
+            )
 
 
 def _add_inflow_vector(dp, bc_path, key, vec):
