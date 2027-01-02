@@ -9,6 +9,8 @@
 #include "tagger_strategy.hpp"
 #include "amr/physical_models/hybrid_model.hpp"
 #include "amr/types/amr_types.hpp"
+#include "core/data/grid/gridlayout.hpp"
+#include "core/utilities/box/box_spans.hpp"
 
 #include <SAMRAI/pdat/CellData.h>
 
@@ -86,20 +88,12 @@ void ConcreteTagger<Model>::tag(PHARE::solver::IPhysicalModel<amr_t>& model, pat
                 = std::make_shared<typename Map_value_type::element_type>(layout.nbrCells());
         }
 
-        auto nbrCells = layout.nbrCells();
-        auto tagsv    = core::NdArrayView<Model::dimension, int>(concreteModel.tags[key]->data(),
-                                                                 layout.nbrCells());
-        auto tagsvF   = core::NdArrayView<Model::dimension, int, false>(tags, layout.nbrCells());
-        if constexpr (Model::dimension == 2)
-        {
-            for (auto iTag_x = 0u; iTag_x < nbrCells[0]; ++iTag_x)
-            {
-                for (auto iTag_y = 0u; iTag_y < nbrCells[1]; ++iTag_y)
-                {
-                    tagsv(iTag_x, iTag_y) = tagsvF(iTag_x, iTag_y);
-                }
-            }
-        }
+        auto tagsv  = core::NdArrayView<Model::dimension, int>(concreteModel.tags[key]->data(),
+                                                               layout.nbrCells());
+        auto tagsvF = core::NdArrayView<Model::dimension, int, false>(tags, layout.nbrCells());
+        // not one copy of the memory: SAMRAI's tags are in Fortran order, the saved ones in C order
+        core::for_each_point(core::boxFromNbrCells(layout.nbrCells()),
+                             [&](auto const& cell) { tagsv(cell) = tagsvF(cell); });
     }
     else
         throw std::runtime_error("invalid tagging strategy");
