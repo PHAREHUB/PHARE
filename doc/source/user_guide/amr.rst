@@ -223,7 +223,9 @@ read from ``pyphare/pharein/simulation.py``.
      - Dictionary, level by level. Keys ``"L0"``, ``"L1"``, ... (an integer key
        such as ``0`` also works). Each value is a dictionary from a name you
        choose (``"B0"``, ...) to a pair ``[(lower), (upper)]`` of cell
-       numbers, both included. Each level you list creates the level above
+       numbers, both included. A ``Box`` instead of each pair, for all the
+       boxes of the level, or a list of ``Box`` instead of the dictionary, is
+       also accepted; any other form stops the script. Each level you list creates the level above
        it. Used only with ``refinement="boxes"``: with ``"tagging"`` it is
        silently ignored.
      - None: no refinement, one level. Boxes of one level must not overlap, and
