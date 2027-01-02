@@ -79,7 +79,9 @@ the magnetic field at the surface of a perfect conductor.
 ### Super-magnetofast inflow
 
 Imposes a uniform inflow state. It is valid when the inflow speed normal to the boundary exceeds the
-fast magnetosonic speed, so that all characteristics enter the domain. Parameters:
+fast magnetosonic speed, so that all characteristics enter the domain. A slower inflow only gives a
+Python warning: the run starts, but the boundary can reflect waves. With `hall=True`, whistlers can be faster than this
+speed: that is not checked. Parameters:
 
 - `density`, `pressure`: finite positive scalars;
 - `velocity`: a 3-vector, or a scalar giving the inward normal speed (its sign is set from the side

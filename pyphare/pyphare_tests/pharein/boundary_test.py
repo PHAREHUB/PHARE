@@ -1,4 +1,5 @@
 import unittest
+import warnings
 
 from pyphare.pharein import boundary
 
@@ -207,6 +208,52 @@ class TestInflowOutflowData(unittest.TestCase):
             self._resolve(
                 xlower={"type": "open", "density": 1.0},
                 xupper={"type": "open"},
+            )
+
+
+class TestInflowSpeed(unittest.TestCase):
+    # sound speed 1 and Alfven speed sqrt(3)
+    gamma = 5.0 / 3.0
+    density, pressure = 1.0, 0.6
+
+    def _warn_if_slow(self, location, velocity, B):
+        inflow = boundary.SuperMagnetofastInflowBoundary(
+            density=self.density,
+            pressure=self.pressure,
+            velocity=velocity,
+            B=B,
+            location=location,
+            ndim=2,
+        )
+        boundary.warn_if_inflow_is_not_superfast({location: inflow}, self.gamma)
+
+    def test_only_an_inflow_slower_than_the_fast_wave_warns(self):
+        root3 = 3**0.5
+        for location, B, fast_speed in (
+            ("xlower", [0.0, root3, 0.0], 2.0),  # across B: sqrt(1 + 3)
+            ("xlower", [root3, 0.0, 0.0], root3),  # along B: the Alfven speed
+            ("yupper", [root3, 0.0, 0.0], 2.0),  # the normal is the one of the boundary
+        ):
+            with self.subTest(location=location, B=B):
+                with self.assertWarnsRegex(UserWarning, location):
+                    self._warn_if_slow(location, 0.99 * fast_speed, B)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error")
+                    self._warn_if_slow(location, 1.01 * fast_speed, B)
+
+    def test_the_speed_along_the_boundary_does_not_count(self):
+        with self.assertWarns(UserWarning):
+            self._warn_if_slow("xlower", [1.0, 10.0, 0.0], [0.0, 3**0.5, 0.0])
+
+    def test_open_and_reflective_boundaries_do_not_warn(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            boundary.warn_if_inflow_is_not_superfast(
+                {
+                    "xlower": boundary.OpenBoundary(),
+                    "xupper": boundary.ReflectiveBoundary(),
+                },
+                self.gamma,
             )
 
 

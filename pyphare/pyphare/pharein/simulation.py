@@ -828,6 +828,7 @@ def checker(func):
         kwargs["gamma"] = gamma
         kwargs["eta"] = eta
         kwargs["nu"] = nu
+        boundary.warn_if_inflow_is_not_superfast(kwargs["domain_boundaries"], gamma)
 
         hall = check_mhd_terms(**kwargs)
         kwargs["hall"] = hall
